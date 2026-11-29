@@ -9,7 +9,7 @@ podman image exists "$image"
 podman run --rm -i --pull=never --network=none --read-only \
     --cap-drop=all --security-opt=no-new-privileges --init \
     --memory=1g --memory-swap=1g --pids-limit=96 \
-    --tmpfs /home/user:rw,nosuid,nodev,noexec,size=128m,mode=0700,uid=1001,gid=0 \
+    --tmpfs /home/user:rw,nosuid,nodev,noexec,size=128m,mode=1777 \
     --entrypoint python "$image" - <<'PY'
 import importlib.metadata
 import os
@@ -24,6 +24,9 @@ assert importlib.metadata.version("open-terminal") == "0.18.8"
 assert os.getuid() == 1001
 assert os.statvfs("/app").f_flag & os.ST_RDONLY
 assert not os.path.exists("/dev/nvidia0")
+assert os.access("/home/user", os.W_OK), "Disposable home tmpfs is not writable"
+# Only this isolated test uses a root-owned sticky writable tmpfs.
+# The persistent deployment will have a correctly owned private workspace.
 key = secrets.token_urlsafe(32)
 path = "/tmp/ai-contained-m2-test.sock"
 env = dict(os.environ, OPEN_TERMINAL_API_KEY=key,
