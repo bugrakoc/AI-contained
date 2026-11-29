@@ -1,40 +1,51 @@
 # Architecture
 
-## Decision: monolithic replaceable runtime
+## Approved decision
 
-One rootless Podman runtime container bundles Ollama, Open WebUI, Open Terminal, approved execution dependencies and a lightweight supervisor. No separate inference, harness, execution or gateway containers in the baseline. Optional web tools are planned as part of this deployment, only if their internal egress isolation can be enforced. Simplicity, reproducibility and recovery by container replacement take priority over independent component deployment.
+Four containers, grouped by trust boundary rather than one container per application. A single deployment interface manages the stack. No custom permanently running host-side service. The earlier monolithic and three-container proposals are superseded.
 
 ```text
-Browser -> loopback -> [ AI-contained container ]
-                        supervisor
-                        Open WebUI -> Ollama (CPU/GPU)
-                                   -> Open Terminal -> restricted worker
-                                   -> optional web tools (gated)
-                        persistent data mounts
-Host operator -> lifecycle/provisioning CLI -> approved image and manifests
-Host metadata-only update checker -> notification to operator
+Browser -> authenticated loopback -> Core (Open WebUI + Ollama)
+                                      |-- restricted execution API -> Execution
+                                      |-- restricted agent API <-> Cloud agents
+                                      |-- restricted web API -> Connectivity
+Cloud agents -> approved provider endpoints only
+Connectivity -> constrained web / release metadata endpoints
+Operator -> on-demand CLI -> rootless Podman / approved images / manifests
 ```
 
-The host CLI and optional host user-systemd metadata checker are outside the runtime trust boundary; they are not additional always-running application containers. Build/provisioning jobs are temporary operator-controlled maintenance activities. Runtime must not have their sockets, credentials, writable configuration or authority.
+Arrows describe allowed application operations, not a claim that a bridge network is directional. Cloud-to-local delegation reaches a narrow Core endpoint, not the general Open WebUI management API. Actual packet and API restrictions are release gates.
 
-## Image and processes
+## Container responsibilities
 
-Pin all upstream source/image/package versions and integrity information; build a single versioned image, or approved derivative with additional packages. No runtime pull, installer or self-update. Review licenses and redistribution requirements. Choose a small supervisor with proper child reaping, signal forwarding, dependency ordering, bounded restart behavior, and health checks for each service. Stop cleanly before stateful replacement. CPU baseline and optional NVIDIA CDI profile. Container GPU device exposure is container-wide by default; restrict worker access where demonstrably enforceable and document residual exposure. Do not claim GPU is accessible only to Ollama without tests.
+- **Core (ai-contained-core):** Open WebUI, Ollama and local delegation/disclosure interface. Ollama binds only to internal loopback; no externally published inference or administration endpoint. GPU CDI is exposed only to Core. Protect model weights with read-only runtime storage where compatible; separate writable caches. Model provisioning is operator-initiated. A small supervisor must manage bundled processes, health and graceful shutdown.
+- **Execution (ai-contained-execution):** restricted Open Terminal, Python/shell, approved PDF/OCR/document/data/media tools, private workspace. Non-root worker; no direct internet, GPU, model store, chat database, cloud credentials or engine socket. Agent-authored scripts are allowed in the workspace. Extra packages are baked into a reviewed derivative image, not installed into persistent writable executable paths.
+- **Cloud agents (ai-contained-cloud):** official, pinned Codex CLI and Claude Code CLI, compatible agent adapter (evaluate restricted Open Terminal integration), separate per-provider credential storage and limited scratch space. No private workspace or general connectivity credentials. Restrict native shell, file and MCP tools to the minimum needed for orchestration. Allow provider authentication/inference endpoints only; no unrestricted internet or package installation. See cloud.md.
+- **Connectivity (ai-contained-connectivity):** optional Brave Search, bounded web fetch, quarantine for downloads and metadata-only update detection. No local private volumes or cloud subscription credentials. Disable arbitrary shell execution and arbitrary proxying. Default-off service capabilities; operator-approved import of downloaded binaries. Separate credentials by service identity where possible.
 
-## Persistent data and recovery
+## Networking
 
-Use namespaced independent data volumes for models, inference caches, UI database/configuration and knowledge data, and workspace. Keep secrets and approved package/lock manifests under operator control outside agent-writable storage. Mount each volume at explicit paths; use read-only access where supported and separate writable cache/state. Do not persist system binaries, Python site-packages, plugin code, supervisor configuration or executable search paths in writable shared data. Audit upstream writable locations, startup hooks and caches for code loading. Model and cache preservation does not imply arbitrary cached code is trusted.
+Use distinct internal networks between Core and each satellite, with no shared all-services bridge, plus separately controlled external access for Cloud and Connectivity. This is a proposed topology; prove actual rootless network/firewall/API enforcement on Fedora. No direct Execution-to-Cloud or Execution-to-Connectivity access. Satellite access to Core is limited to specifically authorized endpoints. Core/Execution have no direct internet. Bind only authenticated WebUI to host loopback. Do not expose management endpoints or engine sockets. Test IPv4, IPv6, DNS, host/gateway routes, redirects, lateral access, and indirect proxy routes. An internal Podman network alone is not an asymmetric firewall. Do not enable a feature if required restrictions cannot be enforced.
 
-Repair/reinstall stops the runtime and recreates only owned container resources from the exact approved local image, retaining volumes and package manifests. No new image pull or data deletion during repair. Update and rollback retain or restore compatible state; snapshot before migrations, never assume old binaries can read a new database. Validate backups and recovery. Cache clearing and factory reset are explicit, separately scoped operations; uninstall preserves data by default. If the approved image is missing, fail closed and offer operator-initiated reprovisioning rather than downloading silently. Existing Ollama/Goose resources are untouched.
+## Operating modes
 
-## Internal trust boundaries
+| Mode | Core | Execution | Cloud agents | Connectivity |
+| --- | --- | --- | --- | --- |
+| Local only (default) | on | on | off | off |
+| Local + web | on | on | off | on |
+| Hybrid orchestration | on | on | on | off |
+| Fully connected | on | on | on | on |
 
-A single outer container is a host isolation boundary, NOT an isolation boundary between its services. Shared network namespace means localhost APIs are reachable by default; different UIDs alone do not fix TCP access. Use separate service identities, restrictive filesystem permissions, private authenticated interfaces and a restricted execution worker (e.g. tested process-level sandbox with network denial and minimal mounts). Evaluate feasibility under rootless Podman, SELinux, dropped capabilities and no-new-privileges; do not silently add privileges or disable SELinux. Deny worker access to management APIs, service secrets/state, executable stores, host and unauthorized egress. Keep runtime offline by default. Publish only authenticated WebUI on loopback. If enforceable internal confinement is unavailable, do not enable autonomous shell execution; return to the operator for an architecture decision. No automatic fallback to multiple service containers.
+Cloud and web use require separate explicit operator opt-in. Strict offline means both online containers stopped and no external runtime requests. A separately enabled, scheduled metadata-only check may temporarily start Connectivity; strict offline disables it. No automatic switch to cloud or web. Authentication, provider choice, API budgets and disclosure approvals are not implied by enabling a container.
 
-## Software and updates
+## Storage and recovery
 
-Agent submits structured request; trusted operator UI outside agent control displays exact package/version/source, dependency closure and impact. Approval binds to reviewed plan. Host provisioner builds an approved derivative image (no raw agent commands), then replaces the runtime while retaining data. Record lock manifest and rollback image. Package changes affect the shared runtime image; verify no dependency conflicts or unexpected startup hooks, and re-run all service tests. Use isolated dependency environments where feasible.
+Independent namespaced volumes: Core models, inference caches, UI/chat/knowledge data; Execution workspace; Cloud provider-specific credentials and scratch; Connectivity credentials, download quarantine and advisory cache. Operator owns approved software/model manifests, configuration and approval records outside agent-writable paths. No broad home mounts, host credentials, socket or session bus. Use explicit imports/exports. No shared writable executable paths, plugin directories or startup hooks. Review cache code-loading behavior.
 
-Metadata checker is host-side, least privilege, no workspace or container-engine access, no downloads of executable artifacts or ability to invoke provisioning. Configurable schedule, strict offline opt-out. Explicit update command reviews/downloads/applies approved artifacts.
+Repair recreates one or all containers from approved local images and retains volumes. Missing approved image fails closed; no download during repair. Back up state before migrations; rollback restores compatible images and state snapshots as needed. Uninstall preserves data by default; purge/reset requires separately scoped confirmation. Do not overwrite existing Ollama or Goose resources.
 
-Optional web retrieval requires worker egress denial and constrained trusted retrieval interfaces even though services share the container; if not enforceable, keep the online feature disabled and seek operator decision. No unrestricted web-to-executable path.
+## Management
+
+Rootless Podman Quadlet/user systemd for lifecycle. Trusted on-demand CLI handles install, plan/dry-run, start/stop, mode selection, status/doctor, repair, backup, check, explicit update, rollback, software approval and uninstall. No custom resident host daemon. Build/provisioning activities are operator-initiated and temporary, not accessible to agents. Pin reviewed images and dependency closures; no runtime pulls or automatic self-updates. Preserve upstream licenses and notices. Fedora first; CPU baseline and NVIDIA CDI profile, no silent SELinux relaxation.
+
+Automatic update checks belong to Connectivity, with no engine socket or authority to download executable artifacts, apply updates or trigger provisioning. Display findings to operator; explicit update command reviews and downloads approved artifacts. Package requests are structured, with exact source/version/dependency plan, scoped authorization and rollback; provisioner never executes arbitrary agent commands.

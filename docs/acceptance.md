@@ -1,23 +1,26 @@
 # Planned acceptance tests (none executed)
 
-Record commit, pinned digests, platform, commands and sanitized evidence. Mandatory skipped tests are not passes.
+Record exact commit, pinned artifacts, platform, commands and sanitized evidence. Mandatory skipped tests are not passes. Use synthetic private data and disposable credentials where appropriate.
 
-| Gate | Test |
-| --- | --- |
-| M1 | Exactly one application runtime container; inspect rootless status, capabilities, SELinux, mounts, GPU exposure and loopback authentication. |
-| M1 | Supervisor handles dependencies, child reaping, service failure, health and graceful shutdown; no uncontrolled restart loop. |
-| M1 | Deny public/host network routes including IPv6; raw inference and terminal ports not published. |
-| M1 | Offline restart without image pulls, plugin installs, model downloads or updates; persistent config cannot bypass boundaries. |
-| M1 | Chat, streaming, vision, tool-call formatting and CPU/NVIDIA inference work. |
-| M2 | Workspace code, PDF/OCR and document outputs work; attempts to install packages/download executables without approval fail. |
-| M2 | From execution worker, deny engine socket, credentials, service state, UI admin, inference management, host files, other service processes and unauthorized networks including shared localhost; test filesystem permissions, GPU exposure and resource limits. Autonomous shell remains disabled if internal confinement fails. |
-| M2 | Writable caches and data cannot inject unapproved startup code or packages into trusted services. |
-| M3 | Host update checker can obtain metadata but cannot pull images, download packages, apply updates or invoke provisioner. Offline opt-out makes no external requests. |
-| M3 | Explicit update command reviews exact artifacts and applies approved changes; failed update rolls back with compatible state; no runtime pull. |
-| M3 | Package request shows full plan; rejection/no approval does nothing; replay, tampering, dependency drift and agent direct calls fail. Approved derivative image retains all services' functionality and recorded packages after repair. |
-| M3 | Delete/recreate only owned runtime container from local approved image; verify volumes, model/cache file hashes (when quiescent), chats, knowledge, workspace and approved package manifest retained; no network pulls or unapproved data migration. |
-| M3 | Missing approved image fails closed; corrupt data is diagnosed, not silently deleted; reset/purge requires explicit confirmation. |
-| M3 | Dry-run, repeat installation, collisions, backups/restore, rollback across schema migrations and data-preserving uninstall validated. Existing stack untouched. |
-| M4 | Web interfaces resist private destinations, redirects, DNS rebinding and credential leakage; worker cannot use direct egress; binary imports require approval. |
+| ID | Gate | Test |
+| --- | --- | --- |
+| A01 | M1 | Rootless Core, SELinux enforcing, capability and mount restrictions, only authenticated loopback UI published; Ollama binds internal loopback. |
+| A02 | M1 | No external network/host routes including IPv6, no runtime pulls, automatic dependency/model installs or plugin bypasses. |
+| A03 | M1 | CPU/NVIDIA chat, streaming, vision, tool-call formatting; supervisor health and graceful shutdown; read-only model storage and writable cache behavior verified. |
+| A04 | M2 | Execution has no GPU, private Core state, host files, engine socket or unauthorized Core endpoints; no direct or indirect internet. |
+| A05 | M2 | Approved code/PDF/OCR/document tools work; autonomous package acquisition fails; resource limits and cleanup verified. |
+| A06 | M3 | Install dry-run, idempotency, collision detection and no host changes without approval; existing stack untouched. |
+| A07 | M3 | Repair each container and full stack from approved local images; verify volumes, models, caches, chats, workspace, manifests and eventually credentials retained; no pulls. Missing image fails closed. |
+| A08 | M3 | Package approval binds exact plan; reject/no approval, replay, tampering, dependency drift and agent direct calls do nothing; approved image survives repair; rollback tested. |
+| A09 | M3 | Explicit update downloads/applies reviewed artifacts; failed update restores compatible image/state; backup/restore and data-preserving uninstall; scoped purge separately confirmed. |
+| A10 | M4 | Connectivity has no engine socket, private workspace or cloud credentials; search/fetch deny host/private/metadata addresses, redirect/rebinding bypasses and oversized responses. |
+| A11 | M4 | Checker receives metadata only, cannot acquire executable artifacts or apply updates; strict offline disables checks; binary download quarantine and operator import verified. |
+| A12 | M5 | Official subscription sign-in and persistent credential recovery; no paid API requirement or fallback; provider terms/entitlements reviewed. |
+| A13 | M5 | Cloud provider-only egress, no general web, private volumes, web credentials or unauthorized Core API; separate provider credential access tested; native agent shell/tool restrictions and nested sandbox verified without weakening outer controls. |
+| A14 | M5 | Delegation targets only authorized local models; bounded scope, iterations, time/output and retries; no recursion or paid delegation; local tools work without raw traces sent to cloud. |
+| A15 | M5 | All four operating profiles verified; cloud and web separate opt-in; stopped optional containers and denied bypass paths; no silent mode switching. |
+| A16 | M6 | Synthetic sensitive markers test initial cloud prompts, delegated responses, attachments, background tasks, history, logs and alternate outbound paths; required actual-content approval cannot be bypassed. |
+| A17 | M6 | Measure local/hybrid workload reliability, latency, memory/VRAM, output quality and cloud usage where observable. No unmeasured savings claim. |
+| A18 | M6 | Clean Fedora install, existing-stack coexistence, recovery, licensing and maintainer manual acceptance. |
 
-No claim of completed security assurance.
+If cloud disclosure controls or internal API/egress restrictions fail, keep the affected functionality disabled. No claim of completed security assurance.

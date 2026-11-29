@@ -1,15 +1,24 @@
 # AI-contained
 
-A reproducible, security-first local AI agent deployment for Linux.
+A reproducible, security-first local and hybrid AI agent deployment for Linux.
 
-One installation, one rootless Podman runtime container, one lifecycle interface. Fedora with SELinux enforcing is the initial target.
+One installation and lifecycle interface, four purpose-built rootless Podman containers. Fedora with SELinux enforcing is the initial target.
 
-**Status: design foundation only. No working deployment or security validation yet.**
+**Status: architecture approved; design foundation only. No working deployment or security validation yet.**
 
-The runtime image bundles Ollama (CPU and NVIDIA CDI), Open WebUI, Open Terminal, approved execution tools and a lightweight process supervisor. Optional web tools are subject to connectivity and security gates. Persistent volumes store models, caches, UI state, knowledge and workspace independently of container replacement. An operator-owned package manifest records approved additions; software is baked into a reproducible derivative image, not persisted as arbitrary writable executables.
+| Container | Responsibility |
+| --- | --- |
+| Core | Open WebUI, Ollama, local inference and controlled delegation |
+| Execution | Open Terminal, approved computation tools and private workspace |
+| Cloud agents | Official Codex and Claude Code subscription integrations, restricted agent adapter |
+| Connectivity | Search, fetch, quarantined downloads and metadata-only update detection |
 
-Repair/reinstall recreates the container from the approved local image without deleting data. Automatic update detection is metadata-only; downloads and updates require an explicit operator command. Additional packages require explicit human authorization. The trusted host lifecycle CLI and metadata checker remain outside the runtime container, not additional application containers.
+Local-only operation is the default. Cloud and general web access are separately opt-in. No paid inference API key or cloud subscription is required for local use. Subscription-based access is planned through the official CLIs and their supported authentication flows, subject to provider terms and limits.
 
-See [architecture](docs/architecture.md), [security policy](docs/security.md), [roadmap](ROADMAP.md) and [acceptance tests](docs/acceptance.md).
+Persistent data is independent of container replacement. Repair/reinstall retains data by default. Updates may be detected automatically, but downloading and applying software updates requires an explicit operator command. Additional software requires explicit human authorization.
+
+No custom resident host daemon; use a trusted on-demand management CLI and standard rootless Podman Quadlet/systemd units. No telemetry.
+
+See [architecture](docs/architecture.md), [security policy](docs/security.md), [roadmap](ROADMAP.md), [cloud integration design](docs/cloud.md) and [acceptance tests](docs/acceptance.md).
 
 Project code is GPLv3. Upstream software retains its respective license; review distribution and branding requirements before publishing bundled artifacts.
