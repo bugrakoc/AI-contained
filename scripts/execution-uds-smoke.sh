@@ -12,13 +12,17 @@ umask 077
 shared=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/ai-contained-m2-uds.XXXXXXXX")
 server="ai-contained-m2-uds-test-${shared##*.}"
 started=false
+relay_dir=''
 cleanup() {
     if [[ $started == true ]]; then
         podman rm -f "$server" >/dev/null || { echo "Cleanup failed: $server; retained $shared" >&2; return 1; }
     fi
     rm -rf -- "$shared"
+    if [[ -n "$relay_dir" ]]; then rm -rf -- "$relay_dir"; fi
 }
 trap cleanup EXIT
+relay_dir=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/ai-contained-m2-relay.XXXXXXXX")
+cp -- "$(dirname "$0")/../core/execution_relay.py" "$relay_dir/relay.py"
 # Owner is mapped container UID 0, group is mapped GID 0.
 # Server UID 1001 uses GID 0; client UID 0 can traverse.
 chmod 0770 "$shared"
@@ -51,11 +55,13 @@ echo "Server SELinux: $(podman inspect --format '{{.ProcessLabel}}' "$server")"
 podman run --rm -i --pull=never --network=none --read-only \
     --cap-drop=all --security-opt=no-new-privileges --init \
     --memory=1g --memory-swap=1g --pids-limit=96 \
-    --user 0:0 -v "$shared:/ipc:ro,z" -e OPEN_TERMINAL_API_KEY \
+    --user 0:0 -v "$shared:/ipc:ro,z" -v "$relay_dir/relay.py:/relay.py:ro,Z" -e OPEN_TERMINAL_API_KEY \
     --entrypoint python "$client_image" - <<'PY'
 import asyncio
 import os
 import stat
+import subprocess
+import sys
 import aiohttp
 
 async def main():
@@ -78,7 +84,45 @@ async def main():
         print("PASS authenticated command round trip via aiohttp")
     print("PASS client socket-directory mount read-only")
 
+async def relay_test():
+    process = subprocess.Popen([sys.executable, "/relay.py"])
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as client:
+            for _ in range(40):
+                if process.poll() is not None:
+                    raise RuntimeError("Relay exited")
+                try:
+                    async with client.get("http://127.0.0.1:18081/health") as r:
+                        assert r.status == 200, r.status
+                    break
+                except aiohttp.ClientConnectionError:
+                    await asyncio.sleep(0.25)
+            else:
+                raise RuntimeError("Relay startup timed out")
+            headers = {"Authorization": "Bearer " + os.environ["OPEN_TERMINAL_API_KEY"]}
+            async with client.post("http://127.0.0.1:18081/execute", json={"command": "true"}) as r:
+                assert r.status == 401, r.status
+            async with client.post("http://127.0.0.1:18081/execute?wait=5", headers=headers,
+                                   json={"command": "printf M2_RELAY_OK"}) as r:
+                assert r.status == 200, r.status
+                response = await r.json()
+                assert response["exit_code"] == 0 and "M2_RELAY_OK" in str(response["output"]), response
+            print("PASS loopback HTTP relay with authentication")
+            async with client.ws_connect("http://127.0.0.1:18081/events") as ws:
+                await ws.send_json({"type": "auth", "token": "invalid"})
+                msg = await ws.receive(timeout=5)
+                assert msg.type == aiohttp.WSMsgType.CLOSE and msg.data == 4001, msg
+            print("PASS WebSocket handshake and invalid-auth rejection through relay")
+    finally:
+        process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
 asyncio.run(main())
+asyncio.run(relay_test())
 PY
 unset OPEN_TERMINAL_API_KEY
 echo 'Cross-container smoke test passed.'
