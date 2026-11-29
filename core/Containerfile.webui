@@ -15,6 +15,6 @@ ENV ENABLE_CODE_EXECUTION=false ENABLE_CODE_INTERPRETER=false ENABLE_OPENAI_API=
 ENV CORS_ALLOW_ORIGIN=http://127.0.0.1:18080
 ENV DATA_DIR=/app/backend/data XDG_CACHE_HOME=/cache
 EXPOSE 8080
-HEALTHCHECK --interval=30s --timeout=8s --start-period=300s --retries=3 CMD ["python","-c","import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=5).close()"]
+# Runtime health checks are configured in Quadlet (OCI images lack HEALTHCHECK).
 # Do not use upstream start.sh, which has conditional runtime installation paths.
 ENTRYPOINT ["python","/opt/ai-contained/webui_start.py"]

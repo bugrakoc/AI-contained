@@ -87,6 +87,11 @@ NoNewPrivileges=true
 RunInit=true
 PidsLimit=384
 PodmanArgs=--no-hosts --memory=20g --memory-swap=20g
+HealthCmd=["python","/opt/ai-contained/health.py"]
+HealthInterval=30s
+HealthTimeout=8s
+HealthStartPeriod=120s
+HealthRetries=3
 Volume=$name-models:/models:ro
 Volume=$name-ollama-state:/root/.ollama:rw
 $gpu
@@ -119,6 +124,11 @@ NoNewPrivileges=true
 RunInit=true
 PidsLimit=128
 PodmanArgs=--no-hosts --memory=4g --memory-swap=4g
+HealthCmd=["python","-c","import urllib.request; urllib.request.build_opener(urllib.request.ProxyHandler({})).open('http://127.0.0.1:8080/health', timeout=5).close()"]
+HealthInterval=30s
+HealthTimeout=8s
+HealthStartPeriod=300s
+HealthRetries=3
 Volume=$name-ui:/app/backend/data:rw
 Volume=$name-cache:/cache:rw
 Secret=$name-webui-key,type=env,target=WEBUI_SECRET_KEY
