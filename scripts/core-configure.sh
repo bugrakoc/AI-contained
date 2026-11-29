@@ -131,6 +131,13 @@ Pull=never
 Network=$name.network
 IP=10.203.71.3
 PublishPort=127.0.0.1:18080:8080
+# Upstream copies bundled static assets at startup; use Podman's writable temporary filesystem.
+Environment=STATIC_DIR=/tmp/ai-contained-static
+# Avoid spending inference on optional interface tasks. Retrieval query generation is unchanged.
+Environment=ENABLE_TITLE_GENERATION=false
+Environment=ENABLE_TAGS_GENERATION=false
+Environment=ENABLE_FOLLOW_UP_GENERATION=false
+Environment=ENABLE_AUTOCOMPLETE_GENERATION=false
 ReadOnly=true
 DropCapability=all
 NoNewPrivileges=true
