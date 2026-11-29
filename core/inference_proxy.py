@@ -45,7 +45,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(403)
             return
         allowed = GET if self.command == "GET" else POST
-        if self.path not in allowed:
+        # BaseHTTPRequestHandler normalizes leading // before dispatch.
+        # Compare the original request target too, never authorize an alias.
+        parts = self.requestline.split()
+        if len(parts) != 3 or parts[1] != self.path or self.path not in allowed:
             self.send_error(403)
             return
         if self.headers.get("Transfer-Encoding") or len(self.headers.get_all("Content-Length", [])) > 1:

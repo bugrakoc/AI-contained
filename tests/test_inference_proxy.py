@@ -66,6 +66,15 @@ class ProxyTests(unittest.TestCase):
             self.assertEqual(self.request(method, path)[0], 403, (method, path))
         self.assertEqual(self.backend.calls, [])
 
+    def test_noncanonical_targets_denied(self):
+        for method, path in (("GET", "///api/version"), ("POST", "//api/chat"),
+                             ("GET", "/api/%76ersion"), ("GET", "/api/./version"),
+                             ("GET", "/api/version/"), ("GET", "/api/version?"),
+                             ("POST", "//api/pull")):
+            with self.subTest(method=method, path=path):
+                self.assertEqual(self.request(method, path)[0], 403)
+        self.assertEqual(self.backend.calls, [])
+
     def test_oversized_and_transfer_encoding_denied(self):
         self.assertEqual(self.request("POST", "/api/chat", headers={"Content-Length": str(65*1024*1024)})[0], 413)
         self.assertEqual(self.request("POST", "/api/chat", headers={"Transfer-Encoding": "chunked"})[0], 400)

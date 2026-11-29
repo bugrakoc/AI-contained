@@ -11,7 +11,10 @@ mapfile -t refs < <(grep -vE '^(#|$)' core/upstream.lock)
 for ref in "${refs[@]}"; do
   [[ "$ref" =~ ^docker\.io/openwebui/open-webui@sha256:[0-9a-f]{64}$ ]] || exit 1
 done
-printf 'Approved candidate bases:\n%s\n' "${refs[@]}"
+# Fail closed before downloads if local proxy tests fail.
+python3 -m unittest discover -s tests -v
+printf 'Approved candidate bases:\n'
+printf '  %s\n' "${refs[@]}"
 read -r -p 'Type BUILD to download and build both images: ' answer
 [[ "$answer" == BUILD ]] || exit 1
 for i in 0 1; do
