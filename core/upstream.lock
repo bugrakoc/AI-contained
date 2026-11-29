@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Docker Hub published multi-platform index, 0.13.5-ollama (2026-11-25).
+# https://hub.docker.com/layers/openwebui/open-webui/0.13.5-ollama/images/sha256-a9dde41c06125cd221aacc596b77426a3bfee31041812298b8cbc41cc56faccf
+# Index digest, NOT the arm64 manifest digest on that page.
+# amd64 manifest selection and bundled Ollama version must be verified on host.
+docker.io/openwebui/open-webui@sha256:fd46d1d97c6b71d23de366735607f4bdfd0278d69e1bdf588bbd44a00cdbf36a
