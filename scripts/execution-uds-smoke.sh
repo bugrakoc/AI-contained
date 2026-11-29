@@ -113,6 +113,15 @@ async def relay_test():
                 msg = await ws.receive(timeout=5)
                 assert msg.type == aiohttp.WSMsgType.CLOSE and msg.data == 4001, msg
             print("PASS WebSocket handshake and invalid-auth rejection through relay")
+            async with client.ws_connect("http://127.0.0.1:18081/events") as ws:
+                await ws.send_json({"type": "auth", "token": os.environ["OPEN_TERMINAL_API_KEY"]})
+                await ws.send_json({"type": "subscribe", "path": "."})
+                assert (await ws.receive_json(timeout=10))["type"] == "fs:ready"
+                async with client.post("http://127.0.0.1:18081/execute?wait=5", headers=headers,
+                                       json={"command": "printf test > m2-ws-probe.txt"}) as r:
+                    assert r.status == 200 and (await r.json())["exit_code"] == 0
+                assert (await ws.receive_json(timeout=10))["type"] == "fs:change"
+            print("PASS authenticated WebSocket filesystem events through relay")
     finally:
         process.terminate()
         try:
