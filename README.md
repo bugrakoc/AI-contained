@@ -4,7 +4,7 @@ A reproducible, security-first local and hybrid AI agent deployment for Linux.
 
 One installation and lifecycle interface, five standalone rootless Podman containers organized into four logical components. Fedora with SELinux enforcing is the initial target.
 
-**Status: M1 split-Core candidate; initial Fedora NVIDIA deployment and isolation tests passed. Cleanup regression and final acceptance pending; not production-ready.**
+**Status: M1 split-Core development candidate; Fedora NVIDIA runtime and targeted cleanup regression passed. Maintainer acceptance pending; CPU/fresh-install and release validation remain open. Not production-ready.**
 
 | Component | Responsibility |
 | --- | --- |
