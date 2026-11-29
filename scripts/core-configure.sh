@@ -11,9 +11,22 @@ case "$1" in
   cpu) gpu='' ;;
   nvidia)
     nvidia-ctk cdi list | grep 'nvidia.com/gpu=' >/dev/null
+    if [[ "$(getsebool container_use_xserver_devices)" != 'container_use_xserver_devices --> on' ]]; then
+      echo 'NVIDIA mode requires container_use_xserver_devices=on on the tested Fedora policy.' >&2
+      echo 'This is a host-wide device-class permission. Review it and, if approved, run:' >&2
+      echo '  sudo setsebool container_use_xserver_devices on' >&2
+      echo 'No host policy is changed by this script.' >&2
+      exit 1
+    fi
     gpu='AddDevice=nvidia.com/gpu=all' ;;
   *) exit 2 ;;
 esac
+inference_ram_gib=${AI_CONTAINED_INFERENCE_RAM_GIB:-20}
+webui_ram_gib=${AI_CONTAINED_WEBUI_RAM_GIB:-4}
+for amount in "$inference_ram_gib" "$webui_ram_gib"; do
+  [[ "$amount" =~ ^[1-9][0-9]{0,3}$ ]] || { echo 'RAM limits must be positive integer GiB values.' >&2; exit 2; }
+done
+printf 'RAM limits: inference %s GiB, WebUI %s GiB (no additional swap).\n' "$inference_ram_gib" "$webui_ram_gib"
 for component in inference webui; do
   id=$(podman image inspect --format '{{.Id}}' "localhost/ai-contained-$component:m1")
   [[ "$id" =~ ^(sha256:)?[0-9a-f]{64}$ ]] || exit 1
@@ -72,8 +85,8 @@ cat > "$qdir/$name-inference.container" <<EOF
 [Unit]
 Description=AI-contained M1 Ollama and inference filter
 PartOf=$name.target
-StartLimitIntervalSec=600
-StartLimitBurst=3
+StartLimitIntervalSec=60
+StartLimitBurst=5
 
 [Container]
 ContainerName=$name-inference
@@ -86,7 +99,7 @@ DropCapability=all
 NoNewPrivileges=true
 RunInit=true
 PidsLimit=384
-PodmanArgs=--no-hosts --memory=20g --memory-swap=20g
+PodmanArgs=--no-hosts --memory=${inference_ram_gib}g --memory-swap=${inference_ram_gib}g
 HealthCmd=["python","/opt/ai-contained/health.py"]
 HealthInterval=30s
 HealthTimeout=8s
@@ -108,8 +121,8 @@ Description=AI-contained M1 Open WebUI
 PartOf=$name.target
 Wants=$name-inference.service
 After=$name-inference.service
-StartLimitIntervalSec=600
-StartLimitBurst=3
+StartLimitIntervalSec=60
+StartLimitBurst=5
 
 [Container]
 ContainerName=$name-webui
@@ -123,7 +136,7 @@ DropCapability=all
 NoNewPrivileges=true
 RunInit=true
 PidsLimit=128
-PodmanArgs=--no-hosts --memory=4g --memory-swap=4g
+PodmanArgs=--no-hosts --memory=${webui_ram_gib}g --memory-swap=${webui_ram_gib}g
 HealthCmd=["python","-c","import urllib.request; urllib.request.build_opener(urllib.request.ProxyHandler({})).open('http://127.0.0.1:8080/health', timeout=5).close()"]
 HealthInterval=30s
 HealthTimeout=8s
@@ -138,6 +151,8 @@ Secret=$name-admin-password,type=env,target=WEBUI_ADMIN_PASSWORD
 [Service]
 Restart=on-failure
 RestartSec=10
+SuccessExitStatus=143
+RestartForceExitStatus=143
 TimeoutStartSec=420
 TimeoutStopSec=45
 EOF
@@ -153,4 +168,4 @@ After=$name-inference.service $name-webui.service
 EOF
 systemctl --user daemon-reload
 systemctl --user cat "$name-inference.service" "$name-webui.service" "$name.target" >/dev/null
-echo "Configured. Review both Quadlets and the target. Start with: systemctl --user start $name.target"
+echo "Configured. Review both Quadlets and the target. Start with: bash scripts/core-manage.sh start"

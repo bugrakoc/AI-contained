@@ -22,6 +22,7 @@ podman run --rm --pull=never --network=none --read-only --cap-drop=all --securit
   --entrypoint /bin/sh "$id" -ec '
     test -d /source/models/manifests && test -d /source/models/blobs
     test -z "$(ls -A /dest)" || { echo "Target not empty; aborting." >&2; exit 1; }
-    cp -a /source/models/. /dest/
+    cp -a --no-preserve=context,xattr /source/models/. /dest/
   '
-echo 'Copy complete. Original volume was mounted read-only. Verify model list and inference.'
+bash "$(dirname "$0")/core-verify-import.sh" "$source_volume"
+echo 'Copy and verification complete. Verify model list and inference.'
