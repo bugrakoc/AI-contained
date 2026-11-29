@@ -1,4 +1,4 @@
-# Planned acceptance tests (none executed)
+# Acceptance tests and evidence
 
 Record exact commit, pinned artifacts, platform, commands and sanitized evidence. Mandatory skipped tests are not passes. Use synthetic private data and disposable credentials where appropriate.
 
@@ -24,3 +24,7 @@ Record exact commit, pinned artifacts, platform, commands and sanitized evidence
 | A18 | M6 | Clean Fedora install, existing-stack coexistence, recovery, licensing and maintainer manual acceptance. |
 
 If cloud disclosure controls or internal API/egress restrictions fail, keep the affected functionality disabled. No claim of completed security assurance.
+
+## M1 development evidence — 2026-11-30
+
+See [M1 runtime evidence and limitations](M1.md). Final tested repository revision: `ab5c6af`. NVIDIA development regression passed on the existing Fedora 44 deployment, with maintainer acceptance pending. A01: tested confinement, authentication, mounts, GPU separation and inference filtering passed. A02: tested IPv4/IPv6/DNS isolation and management-route denials passed; gateway all-port isolation and comprehensive bypass/package acquisition tests remain open. A03: NVIDIA inference, streaming, vision, synthetic tool call, health, persistence and independent restart passed; explicit synchronized shutdown passed. CPU profile and fresh install/import regression remain untested. These are scoped results, not complete passes of every broad release gate. A04–A18 not executed. Retain outstanding gates before public release.
