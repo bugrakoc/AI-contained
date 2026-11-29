@@ -147,7 +147,8 @@ mkdir -p "$sdir"
 cat > "$sdir/$name.target" <<EOF
 [Unit]
 Description=AI-contained M1 Core
-Requires=$name-inference.service $name-webui.service
+# Wants starts both services without propagating their individual restarts back to the target.
+Wants=$name-inference.service $name-webui.service
 After=$name-inference.service $name-webui.service
 EOF
 systemctl --user daemon-reload
