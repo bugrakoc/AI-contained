@@ -2,7 +2,8 @@
 """Local Ollama API allowlist. Not a sandbox for trusted Core processes."""
 import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import socket
+import os
+import threading
 
 GET = frozenset(("/", "/api/version", "/api/tags", "/api/ps"))
 POST = frozenset(("/api/show", "/api/chat", "/api/generate", "/api/embed", "/api/embeddings"))
@@ -39,6 +40,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send_error(403)
 
     def forward(self):
+        client = os.environ.get("INFERENCE_CLIENT")
+        if client and self.client_address[0] not in (client, "127.0.0.1"):
+            self.send_error(403)
+            return
         allowed = GET if self.command == "GET" else POST
         if self.path not in allowed:
             self.send_error(403)
@@ -86,5 +91,12 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    with ThreadingHTTPServer(("127.0.0.1", 11435), Handler) as server:
-        server.serve_forever()
+    # A local health listener and a single private interface listener.
+    bind = os.environ.get("INFERENCE_BIND", "127.0.0.1")
+    with ThreadingHTTPServer(("127.0.0.1", 11435), Handler) as local:
+        if bind == "127.0.0.1":
+            local.serve_forever()
+        else:
+            with ThreadingHTTPServer((bind, 11435), Handler) as remote:
+                threading.Thread(target=local.serve_forever, daemon=True).start()
+                remote.serve_forever()

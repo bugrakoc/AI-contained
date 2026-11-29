@@ -10,10 +10,10 @@ target=ai-contained-m1-models
 podman volume exists "$source_volume"
 podman volume exists "$target"
 [[ "$(podman volume inspect --format '{{index .Labels "io.ai-contained.milestone"}}' "$target")" == M1 ]] || exit 1
-if podman container exists ai-contained-m1-core; then
+if podman container exists ai-contained-m1-core || podman container exists ai-contained-m1-inference; then
   echo 'Stop M1 Core and ensure its container has been removed before import.' >&2; exit 1
 fi
-id=$(podman image inspect --format '{{.Id}}' localhost/ai-contained-core:m1)
+id=$(podman image inspect --format '{{.Id}}' localhost/ai-contained-inference:m1)
 printf 'Copy %s/models to %s. Ensure the source model store is quiescent and disk space is available.\n' "$source_volume" "$target"
 read -r -p 'Type COPY to continue: ' answer
 [[ "$answer" == COPY ]] || exit 1

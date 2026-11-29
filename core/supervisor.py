@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Start Core services, fail as a unit, and shut down child process groups."""
+"""Start inference services, fail as a unit, and shut down child process groups."""
 import os
 import signal
 import subprocess
@@ -59,25 +59,12 @@ def shutdown():
 def main():
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
-    if not os.environ.get("WEBUI_SECRET_KEY"):
-        print("Missing required WebUI secret", file=sys.stderr)
-        return 1
-    if not os.environ.get("WEBUI_ADMIN_EMAIL") or not os.environ.get("WEBUI_ADMIN_PASSWORD"):
-        print("Missing operator bootstrap credentials", file=sys.stderr)
-        return 1
-    # Do not give Ollama or the proxy WebUI credentials.
-    worker_env = {k: v for k, v in os.environ.items()
-                  if k not in ("WEBUI_SECRET_KEY", "WEBUI_ADMIN_EMAIL", "WEBUI_ADMIN_PASSWORD")}
     try:
-        start(["ollama", "serve"], worker_env)
+        start(["ollama", "serve"])
         wait_ready("http://127.0.0.1:11434/api/version", 90)
-        start([sys.executable, "/opt/ai-contained/inference_proxy.py"], worker_env)
+        start([sys.executable, "/opt/ai-contained/inference_proxy.py"])
         wait_ready("http://127.0.0.1:11435/api/version", 20)
-        start([sys.executable, "-m", "uvicorn", "open_webui.main:app",
-               "--host", "0.0.0.0", "--port", "8080", "--workers", "1",
-               "--no-proxy-headers"])
-        wait_ready("http://127.0.0.1:8080/health", 300)
-        print("Core services ready", flush=True)
+        print("Inference services ready", flush=True)
         while not STOP:
             if any(p.poll() is not None for p in CHILDREN):
                 raise RuntimeError("Core service exited")

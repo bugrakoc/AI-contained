@@ -14,14 +14,18 @@ case "$1" in
     gpu='AddDevice=nvidia.com/gpu=all' ;;
   *) exit 2 ;;
 esac
-id=$(podman image inspect --format '{{.Id}}' localhost/ai-contained-core:m1)
-[[ "$id" =~ ^(sha256:)?[0-9a-f]{64}$ ]] || exit 1
+for component in inference webui; do
+  id=$(podman image inspect --format '{{.Id}}' "localhost/ai-contained-$component:m1")
+  [[ "$id" =~ ^(sha256:)?[0-9a-f]{64}$ ]] || exit 1
+  if [[ $component == inference ]]; then inference_id=$id; else webui_id=$id; fi
+done
 qdir="${XDG_CONFIG_HOME:-$HOME/.config}/containers/systemd"
 name=ai-contained-m1
-for f in "$qdir/$name.container" "$qdir/$name.network"; do
+sdir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+for f in "$qdir/$name.container" "$qdir/$name.network" "$qdir/$name-inference.container" "$qdir/$name-webui.container" "$sdir/$name.target"; do
   [[ ! -e "$f" && ! -L "$f" ]] || { echo "Existing unit: $f; aborting." >&2; exit 1; }
 done
-if podman container exists "$name-core" || podman network exists "$name-net"; then
+if podman container exists "$name-core" || podman container exists "$name-inference" || podman container exists "$name-webui" || podman network exists "$name-net"; then
   echo 'Runtime name collision; aborting.' >&2; exit 1
 fi
 for volume in models ollama-state ui cache; do
@@ -41,7 +45,7 @@ read -r -s -p 'Local administrator password (at least 12 characters): ' password
 read -r -s -p 'Repeat password: ' confirm; echo
 [[ "$password" == "$confirm" ]] || { echo 'Passwords differ.' >&2; exit 1; }
 unset confirm
-printf 'Will create four new named volumes, three secrets and two user Quadlets. No service starts yet.\n'
+printf 'Will create four new named volumes, three secrets and three user Quadlets and a systemd target. No service starts yet.\n'
 read -r -p 'Type CONFIGURE to continue: ' answer
 [[ "$answer" == CONFIGURE ]] || exit 1
 mkdir -p "$qdir"
@@ -61,33 +65,65 @@ Driver=bridge
 Internal=true
 DisableDNS=true
 IPv6=false
+Subnet=10.203.71.0/29
+Gateway=10.203.71.1
 EOF
-cat > "$qdir/$name.container" <<EOF
+cat > "$qdir/$name-inference.container" <<EOF
 [Unit]
-Description=AI-contained M1 Core (development)
+Description=AI-contained M1 Ollama and inference filter
+PartOf=$name.target
 StartLimitIntervalSec=600
 StartLimitBurst=3
 
 [Container]
-ContainerName=$name-core
-Image=$id
+ContainerName=$name-inference
+Image=$inference_id
 Pull=never
 Network=$name.network
+IP=10.203.71.2
+ReadOnly=true
+DropCapability=all
+NoNewPrivileges=true
+RunInit=true
+PidsLimit=384
+PodmanArgs=--no-hosts --memory=20g --memory-swap=20g
+Volume=$name-models:/models:ro
+Volume=$name-ollama-state:/root/.ollama:rw
+$gpu
+
+[Service]
+Restart=on-failure
+RestartSec=10
+TimeoutStartSec=180
+TimeoutStopSec=45
+EOF
+cat > "$qdir/$name-webui.container" <<EOF
+[Unit]
+Description=AI-contained M1 Open WebUI
+PartOf=$name.target
+Wants=$name-inference.service
+After=$name-inference.service
+StartLimitIntervalSec=600
+StartLimitBurst=3
+
+[Container]
+ContainerName=$name-webui
+Image=$webui_id
+Pull=never
+Network=$name.network
+IP=10.203.71.3
 PublishPort=127.0.0.1:18080:8080
 ReadOnly=true
 DropCapability=all
 NoNewPrivileges=true
 RunInit=true
-PidsLimit=512
-PodmanArgs=--no-hosts --memory=24g --memory-swap=24g
-Volume=$name-models:/models:ro
-Volume=$name-ollama-state:/root/.ollama:rw
+PidsLimit=128
+PodmanArgs=--no-hosts --memory=4g --memory-swap=4g
 Volume=$name-ui:/app/backend/data:rw
 Volume=$name-cache:/cache:rw
 Secret=$name-webui-key,type=env,target=WEBUI_SECRET_KEY
 Secret=$name-admin-email,type=env,target=WEBUI_ADMIN_EMAIL
 Secret=$name-admin-password,type=env,target=WEBUI_ADMIN_PASSWORD
-$gpu
 
 [Service]
 Restart=on-failure
@@ -95,7 +131,15 @@ RestartSec=10
 TimeoutStartSec=420
 TimeoutStopSec=45
 EOF
+# Native targets belong in the user systemd directory, not the Quadlet directory.
+sdir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+mkdir -p "$sdir"
+cat > "$sdir/$name.target" <<EOF
+[Unit]
+Description=AI-contained M1 Core
+Requires=$name-inference.service $name-webui.service
+After=$name-inference.service $name-webui.service
+EOF
 systemctl --user daemon-reload
-systemctl --user cat "$name.service" >/dev/null
-printf 'Configured. Review %s/%s.container before starting.\n' "$qdir" "$name"
-echo 'Provision models first if desired, then: systemctl --user start ai-contained-m1.service'
+systemctl --user cat "$name-inference.service" "$name-webui.service" "$name.target" >/dev/null
+echo "Configured. Review both Quadlets and the target. Start with: systemctl --user start $name.target"

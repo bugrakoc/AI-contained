@@ -4,9 +4,9 @@ Record exact commit, pinned artifacts, platform, commands and sanitized evidence
 
 | ID | Gate | Test |
 | --- | --- | --- |
-| A01 | M1 | Rootless Core, SELinux enforcing, capability and mount restrictions, only authenticated loopback UI published; Ollama binds internal loopback. |
+| A01 | M1 | Rootless Core, SELinux enforcing, capability and mount restrictions, only authenticated loopback UI published; separate namespaces and mounts, GPU only on inference, raw Ollama loopback inaccessible from WebUI, allowlisted inference API accessible only on the private network. |
 | A02 | M1 | No external network/host routes including IPv6, no runtime pulls, automatic dependency/model installs or plugin bypasses. |
-| A03 | M1 | CPU/NVIDIA chat, streaming, vision, tool-call formatting; supervisor health and graceful shutdown; read-only model storage and writable cache behavior verified. |
+| A03 | M1 | CPU/NVIDIA chat, streaming, vision, tool-call formatting; separate health checks, independent WebUI restart without unloading Ollama, inference restart and systemd target graceful shutdown; read-only model storage and writable cache behavior verified. |
 | A04 | M2 | Execution has no GPU, private Core state, host files, engine socket or unauthorized Core endpoints; no direct or indirect internet. |
 | A05 | M2 | Approved code/PDF/OCR/document tools work; autonomous package acquisition fails; resource limits and cleanup verified. |
 | A06 | M3 | Install dry-run, idempotency, collision detection and no host changes without approval; existing stack untouched. |

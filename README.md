@@ -2,13 +2,13 @@
 
 A reproducible, security-first local and hybrid AI agent deployment for Linux.
 
-One installation and lifecycle interface, four purpose-built rootless Podman containers. Fedora with SELinux enforcing is the initial target.
+One installation and lifecycle interface, five standalone rootless Podman containers organized into four logical components. Fedora with SELinux enforcing is the initial target.
 
-**Status: architecture approved; design foundation only. No working deployment or security validation yet.**
+**Status: M1 split-Core candidate; runtime testing pending. No working deployment or security validation yet.**
 
-| Container | Responsibility |
+| Component | Responsibility |
 | --- | --- |
-| Core | Open WebUI, Ollama, local inference and controlled delegation |
+| Core | Separate Open WebUI and Ollama/inference-filter containers, local inference and controlled delegation |
 | Execution | Open Terminal, approved computation tools and private workspace |
 | Cloud agents | Official Codex and Claude Code subscription integrations, restricted agent adapter |
 | Connectivity | Search, fetch, quarantined downloads and metadata-only update detection |

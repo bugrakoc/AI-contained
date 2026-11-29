@@ -2,10 +2,10 @@
 
 ## Approved decision
 
-Four containers, grouped by trust boundary rather than one container per application. A single deployment interface manages the stack. No custom permanently running host-side service. The earlier monolithic and three-container proposals are superseded.
+Five standalone containers grouped into four logical components; Core is split into WebUI and inference. No Podman pods. A single deployment interface manages the stack. No custom permanently running host-side service. The earlier monolithic and three-container proposals are superseded.
 
 ```text
-Browser -> authenticated loopback -> Core (Open WebUI + Ollama)
+Browser -> authenticated loopback -> Core (WebUI -> filtered Ollama)
                                       |-- restricted execution API -> Execution
                                       |-- restricted agent API <-> Cloud agents
                                       |-- restricted web API -> Connectivity
@@ -16,16 +16,16 @@ Operator -> on-demand CLI -> rootless Podman / approved images / manifests
 
 Arrows describe allowed application operations, not a claim that a bridge network is directional. Cloud-to-local delegation reaches a narrow Core endpoint, not the general Open WebUI management API. Actual packet and API restrictions are release gates.
 
-## Container responsibilities
+## Component responsibilities
 
-- **Core (ai-contained-core):** Open WebUI, Ollama and local delegation/disclosure interface. Ollama binds only to internal loopback; no externally published inference or administration endpoint. GPU CDI is exposed only to Core. Protect model weights with read-only runtime storage where compatible; separate writable caches. Model provisioning is operator-initiated. A small supervisor must manage bundled processes, health and graceful shutdown.
+- **Core:** two independent containers: WebUI (UI, secrets, cache, future delegation) and inference (Ollama, read-only model store, writable Ollama state, exclusive GPU CDI). Raw Ollama binds only to its own loopback. An allowlist proxy in inference listens on a private two-member network for WebUI, not host ports. WebUI has no model mounts or GPU; inference has no UI state or UI secrets. An inference supervisor manages Ollama and the proxy; a user systemd target manages both containers.
 - **Execution (ai-contained-execution):** restricted Open Terminal, Python/shell, approved PDF/OCR/document/data/media tools, private workspace. Non-root worker; no direct internet, GPU, model store, chat database, cloud credentials or engine socket. Agent-authored scripts are allowed in the workspace. Extra packages are baked into a reviewed derivative image, not installed into persistent writable executable paths.
 - **Cloud agents (ai-contained-cloud):** official, pinned Codex CLI and Claude Code CLI, compatible agent adapter (evaluate restricted Open Terminal integration), separate per-provider credential storage and limited scratch space. No private workspace or general connectivity credentials. Restrict native shell, file and MCP tools to the minimum needed for orchestration. Allow provider authentication/inference endpoints only; no unrestricted internet or package installation. See cloud.md.
 - **Connectivity (ai-contained-connectivity):** optional Brave Search, bounded web fetch, quarantine for downloads and metadata-only update detection. No local private volumes or cloud subscription credentials. Disable arbitrary shell execution and arbitrary proxying. Default-off service capabilities; operator-approved import of downloaded binaries. Separate credentials by service identity where possible.
 
 ## Networking
 
-Use distinct internal networks between Core and each satellite, with no shared all-services bridge, plus separately controlled external access for Cloud and Connectivity. This is a proposed topology; prove actual rootless network/firewall/API enforcement on Fedora. No direct Execution-to-Cloud or Execution-to-Connectivity access. Satellite access to Core is limited to specifically authorized endpoints. Core/Execution have no direct internet. Bind only authenticated WebUI to host loopback. Do not expose management endpoints or engine sockets. Test IPv4, IPv6, DNS, host/gateway routes, redirects, lateral access, and indirect proxy routes. An internal Podman network alone is not an asymmetric firewall. Do not enable a feature if required restrictions cannot be enforced.
+Use a dedicated internal inference network with only WebUI and inference attached; satellites never join it. Use distinct internal networks between WebUI and each satellite, with no shared all-services bridge, plus separately controlled external access for Cloud and Connectivity. This is a proposed topology; prove actual rootless network/firewall/API enforcement on Fedora. No direct Execution-to-Cloud or Execution-to-Connectivity access. Satellite access to Core is limited to specifically authorized endpoints. Core/Execution have no direct internet. Bind only authenticated WebUI to host loopback. Do not expose management endpoints or engine sockets. Test IPv4, IPv6, DNS, host/gateway routes, redirects, lateral access, and indirect proxy routes. An internal Podman network alone is not an asymmetric firewall. Do not enable a feature if required restrictions cannot be enforced.
 
 ## Operating modes
 
@@ -40,7 +40,7 @@ Cloud and web use require separate explicit operator opt-in. Strict offline mean
 
 ## Storage and recovery
 
-Independent namespaced volumes: Core models, inference caches, UI/chat/knowledge data; Execution workspace; Cloud provider-specific credentials and scratch; Connectivity credentials, download quarantine and advisory cache. Operator owns approved software/model manifests, configuration and approval records outside agent-writable paths. No broad home mounts, host credentials, socket or session bus. Use explicit imports/exports. No shared writable executable paths, plugin directories or startup hooks. Review cache code-loading behavior.
+Independent namespaced volumes: inference models and state; WebUI cache and UI/chat/knowledge data; Execution workspace; Cloud provider-specific credentials and scratch; Connectivity credentials, download quarantine and advisory cache. Operator owns approved software/model manifests, configuration and approval records outside agent-writable paths. No broad home mounts, host credentials, socket or session bus. Use explicit imports/exports. No shared writable executable paths, plugin directories or startup hooks. Review cache code-loading behavior.
 
 Repair recreates one or all containers from approved local images and retains volumes. Missing approved image fails closed; no download during repair. Back up state before migrations; rollback restores compatible images and state snapshots as needed. Uninstall preserves data by default; purge/reset requires separately scoped confirmation. Do not overwrite existing Ollama or Goose resources.
 
