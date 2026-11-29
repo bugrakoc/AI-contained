@@ -1,0 +1,51 @@
+# Architecture
+
+## Approved decision
+
+Five standalone containers grouped into four logical components; Core is split into WebUI and inference. No Podman pods. A single deployment interface manages the stack. No custom permanently running host-side service. The earlier monolithic and three-container proposals are superseded.
+
+```text
+Browser -> authenticated loopback -> Core (WebUI -> filtered Ollama)
+                                      |-- restricted execution API -> Execution
+                                      |-- restricted agent API <-> Cloud agents
+                                      |-- restricted web API -> Connectivity
+Cloud agents -> approved provider endpoints only
+Connectivity -> constrained web / release metadata endpoints
+Operator -> on-demand CLI -> rootless Podman / approved images / manifests
+```
+
+Arrows describe allowed application operations, not a claim that a bridge network is directional. Cloud-to-local delegation reaches a narrow Core endpoint, not the general Open WebUI management API. Actual packet and API restrictions are release gates.
+
+## Component responsibilities
+
+- **Core:** two independent containers: WebUI (UI, secrets, cache, future delegation) and inference (Ollama, read-only model store, writable Ollama state, exclusive GPU CDI). Raw Ollama binds only to its own loopback. An allowlist proxy in inference listens on a private two-member network for WebUI, not host ports. WebUI has no model mounts or GPU; inference has no UI state or UI secrets. An inference supervisor manages Ollama and the proxy; a user systemd target manages both containers.
+- **Execution (ai-contained-execution):** restricted Open Terminal, Python/shell, approved PDF/OCR/document/data/media tools, private workspace. Non-root worker; no direct internet, GPU, model store, chat database, cloud credentials or engine socket. Agent-authored scripts are allowed in the workspace. Extra packages are baked into a reviewed derivative image, not installed into persistent writable executable paths.
+- **Cloud agents (ai-contained-cloud):** official, pinned Codex CLI and Claude Code CLI, compatible agent adapter (evaluate restricted Open Terminal integration), separate per-provider credential storage and limited scratch space. No private workspace or general connectivity credentials. Restrict native shell, file and MCP tools to the minimum needed for orchestration. Allow provider authentication/inference endpoints only; no unrestricted internet or package installation. See cloud.md.
+- **Connectivity (ai-contained-connectivity):** optional Brave Search, bounded web fetch, quarantine for downloads and metadata-only update detection. No local private volumes or cloud subscription credentials. Disable arbitrary shell execution and arbitrary proxying. Default-off service capabilities; operator-approved import of downloaded binaries. Separate credentials by service identity where possible.
+
+## Networking
+
+Use a dedicated internal inference network with only WebUI and inference attached; satellites never join it. Use distinct internal networks between WebUI and each satellite, with no shared all-services bridge, plus separately controlled external access for Cloud and Connectivity. This is a proposed topology; prove actual rootless network/firewall/API enforcement on Fedora. No direct Execution-to-Cloud or Execution-to-Connectivity access. Satellite access to Core is limited to specifically authorized endpoints. Core/Execution have no direct internet. Bind only authenticated WebUI to host loopback. Do not expose management endpoints or engine sockets. Test IPv4, IPv6, DNS, host/gateway routes, redirects, lateral access, and indirect proxy routes. An internal Podman network alone is not an asymmetric firewall. Do not enable a feature if required restrictions cannot be enforced.
+
+## Operating modes
+
+| Mode | Core | Execution | Cloud agents | Connectivity |
+| --- | --- | --- | --- | --- |
+| Local only (default) | on | on | off | off |
+| Local + web | on | on | off | on |
+| Hybrid orchestration | on | on | on | off |
+| Fully connected | on | on | on | on |
+
+Cloud and web use require separate explicit operator opt-in. Strict offline means both online containers stopped and no external runtime requests. A separately enabled, scheduled metadata-only check may temporarily start Connectivity; strict offline disables it. No automatic switch to cloud or web. Authentication, provider choice, API budgets and disclosure approvals are not implied by enabling a container.
+
+## Storage and recovery
+
+Independent namespaced volumes: inference models and state; WebUI cache and UI/chat/knowledge data; Execution workspace; Cloud provider-specific credentials and scratch; Connectivity credentials, download quarantine and advisory cache. Operator owns approved software/model manifests, configuration and approval records outside agent-writable paths. No broad home mounts, host credentials, socket or session bus. Use explicit imports/exports. No shared writable executable paths, plugin directories or startup hooks. Review cache code-loading behavior.
+
+Repair recreates one or all containers from approved local images and retains volumes. Missing approved image fails closed; no download during repair. Back up state before migrations; rollback restores compatible images and state snapshots as needed. Uninstall preserves data by default; purge/reset requires separately scoped confirmation. Do not overwrite existing Ollama or Goose resources.
+
+## Management
+
+Rootless Podman Quadlet/user systemd for lifecycle. Trusted on-demand CLI handles install, plan/dry-run, start/stop, mode selection, status/doctor, repair, backup, check, explicit update, rollback, software approval and uninstall. No custom resident host daemon. Build/provisioning activities are operator-initiated and temporary, not accessible to agents. Pin reviewed images and dependency closures; no runtime pulls or automatic self-updates. Preserve upstream licenses and notices. Fedora first; CPU baseline and NVIDIA CDI profile, no silent SELinux relaxation.
+
+Automatic update checks belong to Connectivity, with no engine socket or authority to download executable artifacts, apply updates or trigger provisioning. Display findings to operator; explicit update command reviews and downloads approved artifacts. Package requests are structured, with exact source/version/dependency plan, scoped authorization and rollback; provisioner never executes arbitrary agent commands.

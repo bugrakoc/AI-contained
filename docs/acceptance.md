@@ -1,0 +1,30 @@
+# Acceptance tests and evidence
+
+Record exact commit, pinned artifacts, platform, commands and sanitized evidence. Mandatory skipped tests are not passes. Use synthetic private data and disposable credentials where appropriate.
+
+| ID | Gate | Test |
+| --- | --- | --- |
+| A01 | M1 | Rootless Core, SELinux enforcing, capability and mount restrictions, only authenticated loopback UI published; separate namespaces and mounts, GPU only on inference, raw Ollama loopback inaccessible from WebUI, allowlisted inference API accessible only on the private network. |
+| A02 | M1 | No external network/host routes including IPv6, no runtime pulls, automatic dependency/model installs or plugin bypasses. |
+| A03 | M1 | CPU/NVIDIA chat, streaming, vision, tool-call formatting; separate health checks, independent WebUI restart without unloading Ollama, inference restart and systemd target graceful shutdown; read-only model storage and writable cache behavior verified. |
+| A04 | M2 | Execution has no GPU, private Core state, host files, engine socket or unauthorized Core endpoints; no direct or indirect internet. |
+| A05 | M2 | Approved code/PDF/OCR/document tools work; autonomous package acquisition fails; resource limits and cleanup verified. |
+| A06 | M3 | Install dry-run, idempotency, collision detection and no host changes without approval; existing stack untouched. |
+| A07 | M3 | Repair each container and full stack from approved local images; verify volumes, models, caches, chats, workspace, manifests and eventually credentials retained; no pulls. Missing image fails closed. |
+| A08 | M3 | Package approval binds exact plan; reject/no approval, replay, tampering, dependency drift and agent direct calls do nothing; approved image survives repair; rollback tested. |
+| A09 | M3 | Explicit update downloads/applies reviewed artifacts; failed update restores compatible image/state; backup/restore and data-preserving uninstall; scoped purge separately confirmed. |
+| A10 | M4 | Connectivity has no engine socket, private workspace or cloud credentials; search/fetch deny host/private/metadata addresses, redirect/rebinding bypasses and oversized responses. |
+| A11 | M4 | Checker receives metadata only, cannot acquire executable artifacts or apply updates; strict offline disables checks; binary download quarantine and operator import verified. |
+| A12 | M5 | Official subscription sign-in and persistent credential recovery; no paid API requirement or fallback; provider terms/entitlements reviewed. |
+| A13 | M5 | Cloud provider-only egress, no general web, private volumes, web credentials or unauthorized Core API; separate provider credential access tested; native agent shell/tool restrictions and nested sandbox verified without weakening outer controls. |
+| A14 | M5 | Delegation targets only authorized local models; bounded scope, iterations, time/output and retries; no recursion or paid delegation; local tools work without raw traces sent to cloud. |
+| A15 | M5 | All four operating profiles verified; cloud and web separate opt-in; stopped optional containers and denied bypass paths; no silent mode switching. |
+| A16 | M6 | Synthetic sensitive markers test initial cloud prompts, delegated responses, attachments, background tasks, history, logs and alternate outbound paths; required actual-content approval cannot be bypassed. |
+| A17 | M6 | Measure local/hybrid workload reliability, latency, memory/VRAM, output quality and cloud usage where observable. No unmeasured savings claim. |
+| A18 | M6 | Clean Fedora install, existing-stack coexistence, recovery, licensing and maintainer manual acceptance. |
+
+If cloud disclosure controls or internal API/egress restrictions fail, keep the affected functionality disabled. No claim of completed security assurance.
+
+## M1 development evidence — 2026-11-30
+
+See [M1 runtime evidence and limitations](M1.md). Final tested repository revision: `ab5c6af`. NVIDIA development regression passed on the existing Fedora 44 deployment, with maintainer accepted 2026-11-30 for NVIDIA development. A01: tested confinement, authentication, mounts, GPU separation and inference filtering passed. A02: tested IPv4/IPv6/DNS isolation and management-route denials passed; gateway all-port isolation and comprehensive bypass/package acquisition tests remain open. A03: NVIDIA inference, streaming, vision, synthetic tool call, health, persistence and independent restart passed; explicit synchronized shutdown passed. CPU profile and fresh install/import regression remain untested. These are scoped results, not complete passes of every broad release gate. A04–A18 not executed. Retain outstanding gates before public release.

@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-3.0-only
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+# No package manager, network, or installer at build or runtime.
+USER 0:0
+WORKDIR /app/backend
+COPY webui_start.py /opt/ai-contained/
+RUN python -c 'import uvicorn; import importlib.util; assert importlib.util.find_spec("open_webui")' && python -m py_compile /opt/ai-contained/*.py
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+ENV USE_OLLAMA_DOCKER=false
+ENV OLLAMA_BASE_URL=http://10.203.71.2:11435 OLLAMA_BASE_URLS=http://10.203.71.2:11435
+ENV OFFLINE_MODE=true HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 ENABLE_VERSION_UPDATE_CHECK=false DO_NOT_TRACK=true SCARF_NO_ANALYTICS=true ANONYMIZED_TELEMETRY=false
+ENV ENABLE_PERSISTENT_CONFIG=false ENABLE_PLUGINS=false ENABLE_TOOLS=false ENABLE_FUNCTIONS=false ENABLE_TOOL_SERVERS=false ENABLE_PIP_INSTALL_FRONTMATTER_REQUIREMENTS=false SAFE_MODE=true
+ENV ENABLE_CODE_EXECUTION=false ENABLE_CODE_INTERPRETER=false ENABLE_OPENAI_API=false ENABLE_OLLAMA_API=true ENABLE_WEB_SEARCH=false ENABLE_COMMUNITY_SHARING=false ENABLE_SIGNUP=false WEBUI_AUTH=true ENABLE_DIRECT_CONNECTIONS=false
+ENV CORS_ALLOW_ORIGIN=http://127.0.0.1:18080
+ENV DATA_DIR=/app/backend/data XDG_CACHE_HOME=/cache
+EXPOSE 8080
+# Runtime health checks are configured in Quadlet (OCI images lack HEALTHCHECK).
+# Do not use upstream start.sh, which has conditional runtime installation paths.
+ENTRYPOINT ["python","/opt/ai-contained/webui_start.py"]
