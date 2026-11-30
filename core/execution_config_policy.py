@@ -43,7 +43,8 @@ def install_config_policy():
             or machine.get("forward_cookies") is not False
             or machine.get("enabled") is not True
             or machine.get("server_type") != "terminal"
-            or machine.get("service", "open_terminal") != "open_terminal"):
+            or machine.get("service", "open_terminal") != "open_terminal"
+            or (machine.get("config") or {}).get("chat_uploads") != "filesystem"):
         raise RuntimeError("Unexpected machine configuration")
     if locked.get("tool_server.connections") != [] or locked.get("openai.enable") is not False:
         raise RuntimeError("Unexpected external connection configuration")

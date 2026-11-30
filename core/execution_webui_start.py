@@ -12,6 +12,7 @@ import execution_relay
 from execution_guard import ExecutionRouteGuard
 from execution_http_policy import install_machine_policy, restricted_machine_client
 from execution_config_policy import install_config_policy
+from execution_optional import install_optional_machine_policy
 from execution_schema_policy import SCHEMA_URL, install_schema_policy, verify_live_schema
 
 
@@ -53,7 +54,8 @@ def prepare_environment():
             "url": "http://127.0.0.1:18081", "path": "/openapi.json",
             "enabled": True, "server_type": "terminal", "auth_type": "bearer",
             "key": key, "forward_cookies": False,
-            "config": {"access_grants": [], "working_directory_context": True},
+            "config": {"access_grants": [], "working_directory_context": True,
+                       "chat_uploads": "filesystem"},
         }]),
     )
 
@@ -99,6 +101,7 @@ async def main():
         install_machine_policy()
         install_config_policy()
         install_schema_policy()
+        install_optional_machine_policy()
         print("AI-contained M2: live schema checked; fixed machine policies installed", flush=True)
         import uvicorn
         server = uvicorn.Server(uvicorn.Config(

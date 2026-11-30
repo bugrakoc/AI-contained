@@ -3,7 +3,7 @@ ARG BASE_IMAGE
 FROM ${BASE_IMAGE}
 USER 0:0
 WORKDIR /app/backend
-COPY execution_webui_start.py execution_relay.py execution_guard.py execution_paths.py execution_response_policy.py execution_limits.py execution_http_policy.py execution_config_policy.py execution_schema_policy.py execution_openapi_reviewed.json /opt/ai-contained/
+COPY execution_webui_start.py execution_relay.py execution_guard.py execution_paths.py execution_response_policy.py execution_limits.py execution_http_policy.py execution_config_policy.py execution_optional.py execution_schema_policy.py execution_openapi_reviewed.json /opt/ai-contained/
 RUN python -m py_compile /opt/ai-contained/execution_*.py && python -c 'import aiohttp, uvicorn, yarl, multidict'
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 # Check direct-script module resolution without initializing upstream state.

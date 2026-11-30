@@ -31,7 +31,7 @@ def template(path):
 
 
 def allowed_http(method, path, *, internal=False):
-    if "%" in path or "\\" in path:
+    if any(char in path for char in ("%", "\\", "{", "}")):
         return False
     route = (method, template(path))
     return route in TOOL_ROUTES or route in SUPPORT_ROUTES or (
