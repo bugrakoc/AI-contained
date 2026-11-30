@@ -52,7 +52,8 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 # Ollama requires its model store layout even when no models are installed.
 # Use an initialized, empty synthetic store, mounted read-only as in production.
-mkdir -- "$fixture/blobs" "$fixture/manifests"
+# Ollama 0.40.18 /api/tags also requires manifests-v2 to exist.
+mkdir -- "$fixture/blobs" "$fixture/manifests" "$fixture/manifests-v2"
 common=(--pull=never --network=none --read-only --cap-drop=all --security-opt=no-new-privileges
         --init --memory=1g --memory-swap=1g --pids-limit=128
         --tmpfs /root/.ollama:rw,nosuid,nodev,size=64m
@@ -136,7 +137,12 @@ def probe(port, path):
         print(f"port={port} path={path} HTTP={error.code} body={error.read(2048)!r}", flush=True)
         return error.code, None
 print("OLLAMA_MODELS=" + os.environ.get("OLLAMA_MODELS", "<unset>"), flush=True)
-for path in (Path("/models"), Path("/models/manifests"), Path("/models/blobs")):
+for path in (Path("/models"), Path("/models/manifests"), Path("/models/manifests-v2"), Path("/models/blobs")):
+    assert path.is_dir() and not path.is_symlink()
+    if path == Path("/models"):
+        assert {p.name for p in path.iterdir()} == {"manifests", "manifests-v2", "blobs"}
+    else:
+        assert not any(path.iterdir())
     info = path.stat()
     print(f"{path} mode={info.st_mode & 0o777:o} uid={info.st_uid} gid={info.st_gid} entries={len(list(path.iterdir()))}", flush=True)
 results = {(port, path): probe(port, path) for port in (11434, 11435)
