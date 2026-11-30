@@ -14,7 +14,7 @@ import sys
 # Keep read-only previews free of repository bytecode writes.
 sys.dont_write_bytecode = True
 from lifecycle import preview as configuration
-from lifecycle import install_checks, core_build, execution_build, adoption_preview, adoption_checks
+from lifecycle import install_checks, core_build, execution_build, adoption_preview, adoption_checks, backup_preview
 
 M1 = "ai-contained-m1"
 M2 = "ai-contained-m2"
@@ -244,6 +244,8 @@ def parser():
     adopt.add_argument("--mode", choices=("cpu", "nvidia"), required=True)
     adopt_check = sub.add_parser("adopt-preflight", help="Deeper read-only migration checks")
     adopt_check.add_argument("--mode", choices=("cpu", "nvidia"), required=True)
+    backup = sub.add_parser("adopt-backup-preview", help="Estimate migration backup space; no writes or downtime")
+    backup.add_argument("--mode", choices=("cpu", "nvidia"), required=True)
     plan = sub.add_parser("plan", help="Produce a non-executable, read-only preflight report")
     plan.add_argument("operation", choices=("install", "adopt"))
     plan.add_argument("--mode", choices=("cpu", "nvidia"))
@@ -339,13 +341,18 @@ def main(argv=None):
             return 1
         inv = inventory(config, run)
         report["inventory"] = inv
-        if args.command in ("adopt-preview", "adopt-preflight"):
+        if args.command in ("adopt-preview", "adopt-preflight", "adopt-backup-preview"):
             proposal = adoption_preview.proposal(config, args.mode, adoption(config, inv, run), inv,
                 status(run, inv), lambda *a: podman(run, *a), read_owned)
-            if args.command == "adopt-preflight":
+            if args.command in ("adopt-preflight", "adopt-backup-preview"):
                 report["preflight"] = adoption_checks.run_checks(config, proposal,
                     lambda *a: checked(run, *a), lambda *a: podman(run, *a), read_owned)
                 code = 1 if report["preflight"]["blockers"] else 0
+                if args.command == "adopt-backup-preview":
+                    target = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "ai-contained/backups"
+                    report["backup"] = backup_preview.proposal(proposal, report["preflight"],
+                        lambda *a: podman(run, *a), target)
+                    code = 1 if report["backup"]["blockers"] else 0
             else:
                 report["plan"] = proposal
                 code = 1 if proposal["blockers"] else 0
