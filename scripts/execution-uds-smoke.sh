@@ -6,6 +6,12 @@ set -euo pipefail
 [[ "$(getenforce)" == Enforcing ]] || { echo 'SELinux must be enforcing.' >&2; exit 1; }
 server_image='ghcr.io/open-webui/open-terminal@sha256:ca62c2b612c1c9a9ff269fc53502352c779a3e05d4e185350232be04fa76ec29'
 client_image=localhost/ai-contained-webui:m1
+case "${1:-}" in
+    "") server_command=(--entrypoint open-terminal "$server_image" run --ipc /ipc/terminal.sock) ;;
+    --candidate) server_image=localhost/ai-contained-execution:m2-candidate; server_command=("$server_image") ;;
+    *) echo "Usage: $0 [--candidate]" >&2; exit 2 ;;
+esac
+[[ $# -le 1 ]] || exit 2
 podman image exists "$server_image"
 podman image exists "$client_image"
 umask 077
@@ -38,7 +44,7 @@ podman run -d --name "$server" --pull=never --network=none --read-only \
     -e OPEN_TERMINAL_ENABLE_AGENTS=false -e OPEN_TERMINAL_ENABLE_NOTEBOOKS=false \
     -e OPEN_TERMINAL_MULTI_USER=false -e OPEN_TERMINAL_BROWSER_NO_SANDBOX=false \
     -e OPEN_TERMINAL_MAX_SESSIONS=4 \
-    --entrypoint open-terminal "$server_image" run --ipc /ipc/terminal.sock >/dev/null
+    "${server_command[@]}" >/dev/null
 started=true
 for ((i=0;i<45;i++)); do
     if podman exec "$server" python -c 'import os,stat; p="/ipc/terminal.sock"; assert stat.S_ISSOCK(os.lstat(p).st_mode); os.chmod(p,0o660)' 2>/dev/null; then
