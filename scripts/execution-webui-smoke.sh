@@ -26,6 +26,7 @@ trap 'exit 143' TERM
 relay_dir=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/ai-contained-m2-relay.XXXXXXXX")
 cp -- "$(dirname "$0")/../core/execution_relay.py" "$relay_dir/relay.py"
 cp -- "$(dirname "$0")/../core/execution_guard.py" "$relay_dir/execution_guard.py"
+cp -- "$(dirname "$0")/../core/execution_paths.py" "$relay_dir/execution_paths.py"
 cp -- "$(dirname "$0")/../core/execution_http_policy.py" "$relay_dir/execution_http_policy.py"
 cp -- "$(dirname "$0")/../core/execution_schema_policy.py" "$relay_dir/execution_schema_policy.py"
 cp -- "$(dirname "$0")/../core/execution_openapi_reviewed.json" "$relay_dir/execution_openapi_reviewed.json"
@@ -128,11 +129,13 @@ async def test_http_policy():
     async def ok(request):
         return web.json_response({"ok": True})
     allowed = web.Application()
-    allowed.router.add_get("/ok", ok)
-    allowed.router.add_get("/redirect", redirect)
-    allowed.router.add_get("/trap", trap)
+    allowed.router.add_get("/health", ok)
+    allowed.router.add_get("/api/config", redirect)
+    allowed.router.add_get("/files/cwd", trap)
+    allowed.router.add_get("/files/display", trap)
+    allowed.router.add_post("/health", trap)
     denied = web.Application()
-    denied.router.add_get("/trap", trap)
+    denied.router.add_get("/files/cwd", trap)
     runners = []
     try:
         for app, port in ((allowed, 18081), (denied, 18082)):
@@ -141,8 +144,8 @@ async def test_http_policy():
             await runner.setup()
             await web.TCPSite(runner, "127.0.0.1", port).start()
         for target in (
-            "http://127.0.0.1:18082/trap", "http://localhost:18081/ok",
-            "http://user@127.0.0.1:18081/ok", "ssh://example.invalid",
+            "http://127.0.0.1:18082/files/cwd", "http://localhost:18081/health",
+            "http://user@127.0.0.1:18081/health", "ssh://example.invalid",
             "local://example.invalid", "tether://example.invalid",
         ):
             try:
@@ -153,20 +156,27 @@ async def test_http_policy():
                 raise AssertionError("Unexpected factory destination accepted")
         async with restricted_machine_client("http://127.0.0.1:18081", trust_env=True) as client:
             assert not client.trust_env
-            async with client.get("http://127.0.0.1:18081/ok") as response:
+            async with client.get("http://127.0.0.1:18081/health") as response:
                 assert (await response.json()) == {"ok": True}
             try:
-                async with client.get("http://127.0.0.1:18082/trap"):
+                async with client.get("http://127.0.0.1:18082/files/cwd"):
                     raise AssertionError("Unexpected request destination accepted")
             except MachinePolicyError:
                 pass
-            for target in ("http://127.0.0.1:18081/trap", "http://127.0.0.1:18082/trap"):
+            for target in ("http://127.0.0.1:18081/files/cwd", "http://127.0.0.1:18082/files/cwd"):
                 try:
-                    async with client.get("http://127.0.0.1:18081/redirect", params={"target": target}):
+                    async with client.get("http://127.0.0.1:18081/api/config", params={"target": target}):
                         raise AssertionError("Unexpected redirect accepted")
                 except MachinePolicyError:
                     pass
+            for method, path in (("GET", "/files/display"), ("POST", "/health")):
+                try:
+                    async with client.request(method, "http://127.0.0.1:18081" + path):
+                        raise AssertionError("Unexpected API path/method accepted")
+                except MachinePolicyError as exc:
+                    assert "machine API path blocked" in str(exc)
         assert hits == [], hits
+        print("PASS machine client denies unreviewed paths and methods before transport")
         print("PASS machine client rejects alternate destinations and redirects without contacting trap")
     finally:
         for runner in reversed(runners):
@@ -231,6 +241,12 @@ async def main():
             print("PASS new operations and changed parameter contracts rejected")
             # Discovery is local even for a malicious or unavailable runtime.
             # No network client is required by the pinned discovery function.
+            from execution_paths import TOOL_ROUTES
+            assert TOOL_ROUTES == {
+                (method.upper(), route)
+                for route, methods in approved_schema()["paths"].items()
+                for method in methods
+            }, "Tool schema and API allowlist disagree"
             pinned = await reviewed_tool_server_data(SCHEMA_URL, {})
             assert pinned == approved_schema()
             pinned["paths"].clear()
@@ -337,6 +353,56 @@ async def main():
                 result = await response.json()
             assert result["exit_code"] == 0 and "M2_NATIVE_PROXY_OK" in str(result["output"])
             print("PASS native WebUI authenticated machine proxy")
+            machine_base = base + "/api/v1/machines/" + machine_id
+            blocked_paths = [
+                ("GET", "/files/display"), ("GET", "/files/view"),
+                ("GET", "/files/serve/example.html"), ("POST", "/files/preview"),
+                ("GET", "/api/terminals/user/output"), ("POST", "/api/terminals/user/input"),
+                ("POST", "/api/terminals"), ("GET", "/ports"), ("GET", "/proxy/1234/"),
+                ("GET", "/system"), ("GET", "/openapi.json"), ("GET", "/agents"),
+                ("DELETE", "/files/read"), ("POST", "/health"),
+                ("GET", "/chats/test/files/display"), ("GET", "/unknown"),
+            ]
+            for method, path in blocked_paths:
+                async with client.request(method, machine_base + path, headers=headers,
+                                          allow_redirects=False) as response:
+                    assert response.status == 403, (method, path, response.status)
+                    assert (await response.json())["detail"] == "AI-contained: operator-managed endpoint blocked"
+            for path in ("/api/terminals/example", "/desktop/stream", "/browser/view/example"):
+                try:
+                    async with client.ws_connect(machine_base + path, headers=headers):
+                        raise AssertionError("Unexpected WebSocket accepted")
+                except aiohttp.WSServerHandshakeError as exc:
+                    assert exc.status == 403, exc.status
+            print("PASS fixed-machine unreviewed HTTP and WebSocket routes denied")
+            async with client.post(machine_base + "/files/write", headers=headers,
+                                   json={"path": "m2-api-test.txt", "content": "M2_FILE_OK"}) as response:
+                assert response.status == 200, response.status
+            async with client.get(machine_base + "/files/read", headers=headers,
+                                  params={"path": "m2-api-test.txt"}) as response:
+                assert response.status == 200, response.status
+                assert "M2_FILE_OK" in await response.text()
+            async with client.get(machine_base + "/files/cwd", headers=headers) as response:
+                assert response.status == 200, response.status
+                assert "cwd" in await response.json()
+            print("PASS permitted file write, read and working directory through native proxy")
+            # First-message authentication remains in the upstream proxy.
+            async with client.ws_connect(machine_base + "/events") as ws:
+                await ws.send_json({"type": "auth", "token": "invalid"})
+                message = await ws.receive(timeout=10)
+                assert message.type == aiohttp.WSMsgType.CLOSE and message.data == 4001, message
+            async with client.ws_connect(machine_base + "/events") as ws:
+                await ws.send_json({"type": "auth", "token": auth["token"]})
+                await ws.send_json({"type": "subscribe", "path": "."})
+                for _ in range(20):
+                    message = await ws.receive(timeout=10)
+                    assert message.type == aiohttp.WSMsgType.TEXT, message
+                    if json.loads(message.data).get("type") == "fs:ready":
+                        break
+                else:
+                    raise AssertionError("No filesystem readiness event")
+            print("PASS native WebUI event WebSocket authentication and subscription")
+
             # Exercise the exact native server-side tool loader and callable without
             # requiring a model, inference network, or real chat database.
             user = await Users.get_user_by_id(auth["id"])

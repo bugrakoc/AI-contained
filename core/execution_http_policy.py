@@ -6,6 +6,7 @@ This is scoped to machine/tool-server HTTP clients, not a global firewall.
 import sys
 import aiohttp
 from yarl import URL
+from execution_paths import allowed_http, allowed_ws
 
 HOST = "127.0.0.1"
 PORT = 18081
@@ -34,6 +35,15 @@ def check_destination(value):
 
 async def check_request(session, context, params):
     check_destination(params.url)
+    path = params.url.raw_path
+    # aiohttp WebSocket handshakes use GET and a ws URL. Permit only
+    # the explicitly reviewed event/process streams.
+    if params.url.scheme == "ws":
+        allowed = params.method == "GET" and allowed_ws(path)
+    else:
+        allowed = allowed_http(params.method, path, internal=True)
+    if not allowed:
+        raise MachinePolicyError("AI-contained: machine API path blocked")
 
 
 async def reject_redirect(session, context, params):

@@ -5,6 +5,7 @@ First-layer HTTP/WS route policy; not an outbound request or sandbox policy.
 Retain upstream authentication for all admitted requests.
 """
 import json
+from execution_paths import allowed_http, allowed_ws, machine_proxy_path
 
 MACHINE_ID = "ai-contained-execution"
 MACHINES = "/api/v1/machines"
@@ -50,6 +51,12 @@ def blocked(scope):
             char in suffix for char in ("\\", "%", "\r", "\n", "\t", "\x00")
         ) or "//" in suffix:
             return True
+        path = machine_proxy_path(parts[1:])
+        if path is None:
+            return True
+        if kind == "websocket":
+            return not allowed_ws(path) or parts[1] == "chats"
+        return not allowed_http(scope.get("method"), path)
     return False
 
 
