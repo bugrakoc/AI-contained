@@ -4,6 +4,7 @@ import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
 import threading
+from gpu_policy import require_cuda
 
 GET = frozenset(("/", "/api/version", "/api/tags", "/api/ps"))
 POST = frozenset(("/api/show", "/api/chat", "/api/generate", "/api/embed", "/api/embeddings"))
@@ -69,6 +70,18 @@ class Handler(BaseHTTPRequestHandler):
             if size and len(body) != size:
                 self.send_error(400)
                 return
+            # No model-loading request is forwarded if CUDA access is lost.
+            if self.path in {"/api/chat", "/api/generate", "/api/embed", "/api/embeddings"}:
+                try:
+                    require_cuda()
+                except RuntimeError:
+                    message = b'{"error":"AI-contained: required inference device unavailable; check GPU permissions"}'
+                    self.send_response(503)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(message)))
+                    self.end_headers()
+                    self.wfile.write(message)
+                    return
             conn = http.client.HTTPConnection(*self.upstream, timeout=600)
             conn.request(self.command, self.path, body=body,
                          headers={"Content-Type": "application/json", "Accept": "application/json"})

@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-only
 import json
 import urllib.request
+from gpu_policy import require_cuda
+
+require_cuda()
 
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 for url, key in (

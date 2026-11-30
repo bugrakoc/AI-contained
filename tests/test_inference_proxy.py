@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 import threading
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "core"))
 from inference_proxy import Handler
@@ -56,6 +57,14 @@ class ProxyTests(unittest.TestCase):
         self.assertEqual(self.request("GET", "/api/version"), (200, b'{"version":"fake"}'))
         self.assertEqual(self.request("POST", "/api/chat", b"{}"),
                          (200, b'{"done":false}\n{"done":true}\n'))
+
+    def test_generation_blocked_when_gpu_probe_fails(self):
+        with patch("inference_proxy.require_cuda", side_effect=RuntimeError("GPU unavailable")):
+            for path in ("/api/chat", "/api/generate", "/api/embed", "/api/embeddings"):
+                status, body = self.request("POST", path, b"{}")
+                self.assertEqual(status, 503)
+                self.assertIn(b"required inference device unavailable", body)
+            self.assertEqual(self.backend.calls, [])
 
     def test_management_denied(self):
         for method, path in (("POST", "/api/pull"), ("DELETE", "/api/delete"),

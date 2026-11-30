@@ -5,7 +5,9 @@ import signal
 import subprocess
 import sys
 import time
+import threading
 import urllib.request
+from gpu_policy import Discovery, mode, require_cuda
 
 STOP = False
 CHILDREN = []
@@ -16,8 +18,8 @@ def stop(_signum, _frame):
     STOP = True
 
 
-def start(argv, env=None):
-    child = subprocess.Popen(argv, start_new_session=True, env=env)
+def start(argv, env=None, **kwargs):
+    child = subprocess.Popen(argv, start_new_session=True, env=env, **kwargs)
     CHILDREN.append(child)
     return child
 
@@ -60,7 +62,24 @@ def main():
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
     try:
-        start(["ollama", "serve"])
+        require_cuda()
+        if mode() == "nvidia":
+            discovery = Discovery()
+            ollama = start(["ollama", "serve"], stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, text=True, errors="replace",
+                           bufsize=1)
+            threading.Thread(target=discovery.pump, args=(ollama.stdout,),
+                             daemon=True).start()
+            deadline = time.monotonic() + 90
+            while not discovery.finished.wait(0.25):
+                if STOP or ollama.poll() is not None or time.monotonic() >= deadline:
+                    raise RuntimeError("AI-contained: NVIDIA discovery interrupted or timed out")
+            if not discovery.accepted:
+                raise RuntimeError("AI-contained: Ollama did not discover CUDA; CPU fallback blocked")
+            require_cuda()
+            print("AI-contained: NVIDIA startup checks passed", flush=True)
+        else:
+            start(["ollama", "serve"])
         wait_ready("http://127.0.0.1:11434/api/version", 90)
         start([sys.executable, "/opt/ai-contained/inference_proxy.py"])
         wait_ready("http://127.0.0.1:11435/api/version", 20)

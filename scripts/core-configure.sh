@@ -90,6 +90,7 @@ StartLimitBurst=5
 
 [Container]
 ContainerName=$name-inference
+Environment=AI_CONTAINED_INFERENCE_MODE=$1
 Image=$inference_id
 Pull=never
 Network=$name.network
