@@ -97,13 +97,14 @@ def hardware(query, mode):
     return result, [] if result["host_checks_passed"] else ["NVIDIA host prerequisites not satisfied"]
 
 
-def generator_check(files):
+def generator_check(files, expected=None):
     # Documented isolated Quadlet dry-run: temporary source files only.
     # Never call daemon-reload, install units or execute generated commands.
     if not Path(GENERATOR).is_file():
         raise CheckError("Quadlet generator not found")
-    expected = {"ai-contained-" + c + ".service" for c in preview.COMPONENTS}
-    expected.add("ai-contained-network.service")
+    if expected is None:
+        expected = {"ai-contained-" + c + ".service" for c in preview.COMPONENTS}
+        expected.add("ai-contained-network.service")
     with tempfile.TemporaryDirectory(prefix="ai-contained-quadlet-check-") as directory:
         root = Path(directory)
         for rel, record in files.items():

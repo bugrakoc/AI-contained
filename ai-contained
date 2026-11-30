@@ -14,7 +14,7 @@ import sys
 # Keep read-only previews free of repository bytecode writes.
 sys.dont_write_bytecode = True
 from lifecycle import preview as configuration
-from lifecycle import install_checks, core_build, execution_build, adoption_preview
+from lifecycle import install_checks, core_build, execution_build, adoption_preview, adoption_checks
 
 M1 = "ai-contained-m1"
 M2 = "ai-contained-m2"
@@ -242,6 +242,8 @@ def parser():
     sub.add_parser("doctor", help="Check rootless/SELinux and inventory legacy resources")
     adopt = sub.add_parser("adopt-preview", help="Read-only detailed transition proposal; no migration")
     adopt.add_argument("--mode", choices=("cpu", "nvidia"), required=True)
+    adopt_check = sub.add_parser("adopt-preflight", help="Deeper read-only migration checks")
+    adopt_check.add_argument("--mode", choices=("cpu", "nvidia"), required=True)
     plan = sub.add_parser("plan", help="Produce a non-executable, read-only preflight report")
     plan.add_argument("operation", choices=("install", "adopt"))
     plan.add_argument("--mode", choices=("cpu", "nvidia"))
@@ -337,11 +339,16 @@ def main(argv=None):
             return 1
         inv = inventory(config, run)
         report["inventory"] = inv
-        if args.command == "adopt-preview":
+        if args.command in ("adopt-preview", "adopt-preflight"):
             proposal = adoption_preview.proposal(config, args.mode, adoption(config, inv, run), inv,
                 status(run, inv), lambda *a: podman(run, *a), read_owned)
-            report["plan"] = proposal
-            code = 1 if proposal["blockers"] else 0
+            if args.command == "adopt-preflight":
+                report["preflight"] = adoption_checks.run_checks(config, proposal,
+                    lambda *a: checked(run, *a), lambda *a: podman(run, *a), read_owned)
+                code = 1 if report["preflight"]["blockers"] else 0
+            else:
+                report["plan"] = proposal
+                code = 1 if proposal["blockers"] else 0
         elif args.command == "plan":
             plan = adoption(config, inv, run) if args.operation == "adopt" else fresh(inv, args.mode)
             report["plan"] = plan
