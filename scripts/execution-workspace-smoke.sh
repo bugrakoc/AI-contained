@@ -116,8 +116,11 @@ recover_stopped_socket() {
     fi
     # Do not force removal. If the exact container has restarted, rm fails.
     podman rm "$id" >/dev/null || return 1
+    # Recheck type after removal. The test directory is exclusive to this invocation.
+    [[ ! -L "$path" ]] || return 1
     if [[ -S "$path" ]]; then
-        rm -- "$path" || return 1
+        # The socket belongs to a subordinate UID; avoid rm prompting on a TTY.
+        rm -f -- "$path" || return 1
     fi
     [[ ! -e "$path" && ! -L "$path" ]] || return 1
 }
