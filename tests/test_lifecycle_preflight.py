@@ -58,11 +58,19 @@ class LifecyclePreflightTests(unittest.TestCase):
     def test_missing_legacy_blocks_adoption(self):
         inv = {"units": dict.fromkeys(m.UNIT_FILES, False),
                "volumes": {"model": False}, "secrets_present": {"key": False},
-               "containers": {}, "reserved_name_collisions": []}
+               "containers": dict.fromkeys((*m.NAMES.values(), m.M1 + "-webui",
+                                             m.M1 + "-core"), False),
+               "reserved_name_collisions": []}
         with tempfile.TemporaryDirectory() as directory:
             report = m.adoption(Path(directory), inv, None)
-        self.assertEqual(len(report["blockers"]), len(m.UNIT_FILES) + 2)
-        self.assertEqual(report["records"], {})
+            self.assertEqual(len(report["blockers"]), len(m.UNIT_FILES) + 2)
+            self.assertEqual(report["records"], {})
+            # A present conflicting legacy container must still block adoption.
+            inv["containers"][m.M1 + "-webui"] = True
+            report = m.adoption(Path(directory), inv, None)
+            self.assertIn("Conflicting legacy container: " + m.M1 + "-webui",
+                          report["blockers"])
+            self.assertEqual(len(report["blockers"]), len(m.UNIT_FILES) + 3)
 
     def test_secret_query_is_names_only_and_no_mutations(self):
         calls = []
