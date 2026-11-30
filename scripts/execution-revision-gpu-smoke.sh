@@ -12,22 +12,29 @@ set -euo pipefail
 image=localhost/ai-contained-inference:m2-r2-candidate
 [[ "$(podman image inspect --format '{{index .Labels "io.ai-contained.revision"}}' "$image")" == M2-r2 ]]
 id=$(podman image inspect --format '{{.Id}}' "$image")
+[[ "${id#sha256:}" == 9ce2de892423355d8c7882a42a4965688d8de5ea7ce82740a77a86049b6c076e ]]
 suffix=$(python3 -c 'import secrets; print(secrets.token_hex(8))')
 negative="ai-contained-m2-r2-gpu-negative-$suffix"
 positive="ai-contained-m2-r2-gpu-positive-$suffix"
 owned=()
+umask 077
+fixture=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/ai-contained-m2-r2-models.XXXXXXXX")
 cleanup() {
     for name in "${owned[@]}"; do
-        podman rm -f "$name" >/dev/null
+        podman rm -f "$name" >/dev/null || { echo "Cleanup failed: $name; retained $fixture" >&2; return 1; }
     done
+    rm -rf -- "$fixture"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+# Ollama requires its model store layout even when no models are installed.
+# Use an initialized, empty synthetic store, mounted read-only as in production.
+mkdir -- "$fixture/blobs" "$fixture/manifests"
 common=(--pull=never --network=none --read-only --cap-drop=all --security-opt=no-new-privileges
         --init --memory=1g --memory-swap=1g --pids-limit=128
         --tmpfs /root/.ollama:rw,nosuid,nodev,size=64m
-        --tmpfs /models:ro,nosuid,nodev,size=1m
+        -v "$fixture:/models:ro,z"
         -e AI_CONTAINED_INFERENCE_MODE=nvidia
         -e INFERENCE_BIND=127.0.0.1 -e INFERENCE_CLIENT=127.0.0.1)
 podman run -d --name "$negative" "${common[@]}" "$id" >/dev/null
