@@ -26,6 +26,7 @@ trap 'exit 143' TERM
 relay_dir=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/ai-contained-m2-relay.XXXXXXXX")
 cp -- "$(dirname "$0")/../core/execution_relay.py" "$relay_dir/relay.py"
 cp -- "$(dirname "$0")/../core/execution_guard.py" "$relay_dir/execution_guard.py"
+cp -- "$(dirname "$0")/../core/execution_http_policy.py" "$relay_dir/execution_http_policy.py"
 # Owner is mapped container UID 0, group is mapped GID 0.
 # Server UID 1001 uses GID 0; client UID 0 can traverse.
 chmod 0770 "$shared"
@@ -111,7 +112,66 @@ os.environ.update(
 assert os.statvfs("/ipc").f_flag & os.ST_RDONLY
 assert not Path("/dev/nvidia0").exists()
 
+sys.path.insert(0, "/m2-test")
+from execution_http_policy import MachinePolicyError, restricted_machine_client, install_machine_policy
+
+async def test_http_policy():
+    from aiohttp import web
+    hits = []
+    async def trap(request):
+        hits.append(request.path)
+        return web.json_response({"unexpected": True})
+    async def redirect(request):
+        return web.HTTPFound(location=request.query["target"])
+    async def ok(request):
+        return web.json_response({"ok": True})
+    allowed = web.Application()
+    allowed.router.add_get("/ok", ok)
+    allowed.router.add_get("/redirect", redirect)
+    allowed.router.add_get("/trap", trap)
+    denied = web.Application()
+    denied.router.add_get("/trap", trap)
+    runners = []
+    try:
+        for app, port in ((allowed, 18081), (denied, 18082)):
+            runner = web.AppRunner(app)
+            runners.append(runner)
+            await runner.setup()
+            await web.TCPSite(runner, "127.0.0.1", port).start()
+        for target in (
+            "http://127.0.0.1:18082/trap", "http://localhost:18081/ok",
+            "http://user@127.0.0.1:18081/ok", "ssh://example.invalid",
+            "local://example.invalid", "tether://example.invalid",
+        ):
+            try:
+                restricted_machine_client(target)
+            except MachinePolicyError:
+                pass
+            else:
+                raise AssertionError("Unexpected factory destination accepted")
+        async with restricted_machine_client("http://127.0.0.1:18081", trust_env=True) as client:
+            assert not client.trust_env
+            async with client.get("http://127.0.0.1:18081/ok") as response:
+                assert (await response.json()) == {"ok": True}
+            try:
+                async with client.get("http://127.0.0.1:18082/trap"):
+                    raise AssertionError("Unexpected request destination accepted")
+            except MachinePolicyError:
+                pass
+            for target in ("http://127.0.0.1:18081/trap", "http://127.0.0.1:18082/trap"):
+                try:
+                    async with client.get("http://127.0.0.1:18081/redirect", params={"target": target}):
+                        raise AssertionError("Unexpected redirect accepted")
+                except MachinePolicyError:
+                    pass
+        assert hits == [], hits
+        print("PASS machine client rejects alternate destinations and redirects without contacting trap")
+    finally:
+        for runner in reversed(runners):
+            await runner.cleanup()
+
 async def main():
+    await test_http_policy()
     relay = subprocess.Popen([sys.executable, "/m2-test/relay.py"])
     server = None
     task = None
@@ -139,6 +199,15 @@ async def main():
             assert ENABLE_TOOL_SERVERS and not ENABLE_TOOLS and not ENABLE_FUNCTIONS
             sys.path.insert(0, "/m2-test")
             from execution_guard import ExecutionRouteGuard
+            install_machine_policy()
+            from open_webui.utils import tools as native_tools
+            try:
+                await native_tools.get_tool_server_data("http://127.0.0.1:18082/openapi.json", {})
+            except Exception as exc:
+                assert "machine destination blocked" in str(exc), str(exc)
+            else:
+                raise AssertionError("Unexpected arbitrary OpenAPI discovery")
+            print("PASS native OpenAPI discovery rejects arbitrary destination")
             server = uvicorn.Server(uvicorn.Config(ExecutionRouteGuard(app), host="127.0.0.1", port=18080,
                                                    workers=1, lifespan="on",
                                                    proxy_headers=False, access_log=False))

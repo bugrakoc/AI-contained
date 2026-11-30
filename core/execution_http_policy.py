@@ -1,0 +1,81 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Restricted native machine-client factory for the pinned WebUI integration.
+
+This is scoped to machine/tool-server HTTP clients, not a global firewall.
+"""
+import sys
+import aiohttp
+from yarl import URL
+
+HOST = "127.0.0.1"
+PORT = 18081
+
+
+class MachinePolicyError(aiohttp.ClientError):
+    pass
+
+
+def check_destination(value):
+    try:
+        url = URL(value)
+        allowed = (
+            url.scheme in {"http", "ws"}
+            and url.raw_host == HOST
+            and url.port == PORT
+            and url.user is None
+            and url.password is None
+            and not url.fragment
+        )
+    except (TypeError, ValueError):
+        allowed = False
+    if not allowed:
+        raise MachinePolicyError("AI-contained: machine destination blocked")
+
+
+async def check_request(session, context, params):
+    check_destination(params.url)
+
+
+async def reject_redirect(session, context, params):
+    # Never follow even a same-origin redirect. In particular the default
+    # aiohttp redirect behavior during OpenAPI discovery is not trusted.
+    raise MachinePolicyError("AI-contained: machine redirect blocked")
+
+
+def restricted_machine_client(url, user_id=None, service="open_terminal", **kwargs):
+    check_destination(url)
+    if service != "open_terminal":
+        raise MachinePolicyError("AI-contained: machine service blocked")
+    # Only options observed at the pinned call sites are accepted. Do not
+    # accept caller-supplied connectors, base URLs, proxies or trace handlers.
+    if set(kwargs) - {"timeout", "trust_env"}:
+        raise MachinePolicyError("AI-contained: unsupported machine client options")
+    kwargs.pop("trust_env", None)
+    trace = aiohttp.TraceConfig()
+    trace.on_request_start.append(check_request)
+    trace.on_request_redirect.append(reject_redirect)
+    return aiohttp.ClientSession(
+        trust_env=False, cookie_jar=aiohttp.DummyCookieJar(),
+        trace_configs=[trace], **kwargs
+    )
+
+
+def install_machine_policy():
+    """Replace the pinned factory and already imported aliases before lifespan.
+
+    Imports after installation resolve the replaced factory. Verify the
+    expected native integration modules are patched; fail closed otherwise.
+    """
+    from open_webui.utils import machines, tools
+    from open_webui.routers import machines as router
+    original = machines.get_machine_client
+    if original is restricted_machine_client:
+        return
+    if tools.get_machine_client is not original or router.get_machine_client is not original:
+        raise RuntimeError("Unexpected WebUI machine client layout")
+    for name, module in tuple(sys.modules.items()):
+        if name.startswith("open_webui.") and module is not None:
+            if getattr(module, "get_machine_client", None) is original:
+                module.get_machine_client = restricted_machine_client
+    if any(m.get_machine_client is not restricted_machine_client for m in (machines, tools, router)):
+        raise RuntimeError("Failed to install machine client policy")
