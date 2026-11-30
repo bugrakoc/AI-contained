@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 import io
+import os
 from pathlib import Path
 import tarfile
 import tempfile
@@ -82,7 +83,12 @@ class MigrationArchiveTests(unittest.TestCase):
             self.assertFalse(any(target.iterdir()))
             with archive.open("r+b") as f:
                 f.truncate(receipt["archive_bytes"])
-            m.restore_empty(target, archive, receipt)
+            try:
+                m.restore_empty(target, archive, receipt)
+            except m.Error as exc:
+                logs = [p.read_bytes()[-6000:].decode(errors="replace")
+                        for p in store.glob("tar-failure-*.log")]
+                self.fail(str(exc) + "\n" + "\n".join(logs))
             self.assertEqual(m.inventory(source), m.inventory(target))
 
     def test_linked_archive_refused(self):
@@ -90,4 +96,25 @@ class MigrationArchiveTests(unittest.TestCase):
             p = Path(tmp) / "link"
             p.symlink_to("/dev/null")
             with self.assertRaises(OSError):
+                m.verified_stream(p)
+
+    def test_verified_descriptor_rewind(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            source = base / "source"
+            source.mkdir()
+            (source / "data").write_bytes(b"x" * 12345)
+            archive = base / "backup.tar"
+            receipt = m.create(source, archive)
+            with m.verified_stream(archive) as stream:
+                m.verify(stream, receipt)
+                self.assertEqual(os.lseek(stream.fileno(), 0, os.SEEK_CUR), 0)
+                self.assertEqual(stream.read(512), archive.read_bytes()[:512])
+
+    def test_unsafe_archive_mode_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "archive.tar"
+            p.write_bytes(b"synthetic")
+            p.chmod(0o644)
+            with self.assertRaisesRegex(m.Error, "Unsafe archive file"):
                 m.verified_stream(p)

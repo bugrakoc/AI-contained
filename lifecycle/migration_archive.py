@@ -13,6 +13,7 @@ import re
 import stat
 import subprocess
 import tarfile
+import tempfile
 
 from lifecycle import core_build
 
@@ -170,13 +171,20 @@ def archive_members(stream, limit):
     return len(members)
 
 
-def tar_run(args, **kwargs):
+def tar_run(args, diagnostic_dir, **kwargs):
     # Do not inherit TAR_OPTIONS or host proxy variables.
     result = subprocess.run([TAR, *args], env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
                             stderr=subprocess.PIPE, timeout=600, check=False, **kwargs)
     if result.returncode:
-        # No arbitrary private filenames in diagnostics.
-        raise Error("GNU tar failed; inspect private transaction evidence")
+        # Persist diagnostics privately; never echo production filenames.
+        directory(diagnostic_dir, private=True)
+        fd, name = tempfile.mkstemp(prefix="tar-failure-", suffix=".log", dir=diagnostic_dir)
+        with os.fdopen(fd, "wb") as log:
+            log.write(result.stderr[-65536:])
+            log.flush()
+            os.fsync(log.fileno())
+        raise Error("GNU tar failed (exit " + str(result.returncode)
+                    + "); private diagnostic: " + Path(name).name)
 
 
 def verified_stream(path):
@@ -188,7 +196,7 @@ def verified_stream(path):
         if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
                 or info.st_mode & 0o077 or info.st_nlink != 1):
             raise Error("Unsafe archive file")
-        return os.fdopen(fd, "rb")
+        return os.fdopen(fd, "rb", buffering=0)
     except BaseException:
         os.close(fd)
         raise
@@ -223,7 +231,7 @@ def create(source, archive):
         tar_run(["--format=pax", "--numeric-owner", "--acls", "--xattrs",
                  "--xattrs-include=user.*", "--sparse", "--one-file-system",
                  "-cf", "-", "-C", str(source), "."],
-                stdin=subprocess.DEVNULL, stdout=stream)
+                diagnostic_dir=parent, stdin=subprocess.DEVNULL, stdout=stream)
         stream.flush()
         os.fsync(stream.fileno())
     if inventory(source) != before:
@@ -247,12 +255,16 @@ def restore_empty(target, archive, receipt):
         raise Error("Restore target is not empty")
     with verified_stream(archive) as stream:
         verify(stream, receipt)
+        # subprocess inherits the kernel file offset, not a Python buffer's
+        # logical position. Explicitly rewind the unbuffered verified FD.
+        if os.lseek(stream.fileno(), 0, os.SEEK_SET) != 0:
+            raise Error("Unable to rewind verified archive")
         # Same open descriptor used for checking and extraction. No arbitrary
         # supplied archives, no overwrite of a nonempty volume.
         tar_run(["--numeric-owner", "--same-owner", "--same-permissions",
                  "--acls", "--xattrs", "--xattrs-include=user.*",
                  "--delay-directory-restore", "-xf", "-", "-C", str(target)],
-                stdin=stream, stdout=subprocess.DEVNULL)
+                diagnostic_dir=archive.parent, stdin=stream, stdout=subprocess.DEVNULL)
     result = inventory(target)
     if (len(result["entries"]) != receipt["entries"]
             or digest_json(result) != receipt["inventory_sha256"]):

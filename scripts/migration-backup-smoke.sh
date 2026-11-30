@@ -117,12 +117,16 @@ from lifecycle import migration_archive as archive
 source, target, work = map(Path, sys.argv[1:])
 original = work / "backup.tar"
 receipt = archive.create(source, original)
-(work / "receipt.json").write_text(json.dumps(receipt, indent=2))
+fd = os.open(work / "receipt.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+with os.fdopen(fd, "w") as stream:
+    json.dump(receipt, stream, indent=2)
 print("PASS reusable archive adapter and receipt")
 bad = work / "tampered.tar"
-shutil.copyfile(original, bad)
-with bad.open("ab") as stream:
+fd = os.open(bad, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+with os.fdopen(fd, "wb") as stream, original.open("rb") as source_stream:
+    shutil.copyfileobj(source_stream, stream)
     stream.write(b"x")
+assert bad.stat().st_mode & 0o777 == 0o600
 try:
     archive.restore_empty(target, bad, receipt)
 except archive.Error as e:
@@ -131,7 +135,13 @@ else:
     raise AssertionError("Tampered archive accepted")
 assert not any(target.iterdir())
 print("PASS archive tamper rejected before extraction")
-archive.restore_empty(target, original, receipt)
+try:
+    archive.restore_empty(target, original, receipt)
+except archive.Error:
+    # All filenames and contents here belong to the synthetic test only.
+    for log in sorted(work.glob("tar-failure-*.log")):
+        print(log.read_bytes()[-6000:].decode(errors="replace"), file=sys.stderr)
+    raise
 print("PASS reusable restore and complete metadata/content inventory")
 PY
 # Verify fresh SELinux relabeling and runtime UID access under confinement.
