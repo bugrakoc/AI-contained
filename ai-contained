@@ -14,7 +14,7 @@ import sys
 # Keep read-only previews free of repository bytecode writes.
 sys.dont_write_bytecode = True
 from lifecycle import preview as configuration
-from lifecycle import install_checks, core_build, execution_build, adoption_preview, adoption_checks, backup_preview
+from lifecycle import install_checks, core_build, execution_build, adoption_preview, adoption_checks, backup_preview, migration_transaction
 
 M1 = "ai-contained-m1"
 M2 = "ai-contained-m2"
@@ -246,6 +246,8 @@ def parser():
     adopt_check.add_argument("--mode", choices=("cpu", "nvidia"), required=True)
     backup = sub.add_parser("adopt-backup-preview", help="Estimate migration backup space; no writes or downtime")
     backup.add_argument("--mode", choices=("cpu", "nvidia"), required=True)
+    transaction = sub.add_parser("adopt-transaction-preview", help="Inspect migration phases and recovery boundaries; no apply")
+    transaction.add_argument("--mode", choices=("cpu", "nvidia"), required=True)
     plan = sub.add_parser("plan", help="Produce a non-executable, read-only preflight report")
     plan.add_argument("operation", choices=("install", "adopt"))
     plan.add_argument("--mode", choices=("cpu", "nvidia"))
@@ -341,18 +343,20 @@ def main(argv=None):
             return 1
         inv = inventory(config, run)
         report["inventory"] = inv
-        if args.command in ("adopt-preview", "adopt-preflight", "adopt-backup-preview"):
+        if args.command in ("adopt-preview", "adopt-preflight", "adopt-backup-preview", "adopt-transaction-preview"):
             proposal = adoption_preview.proposal(config, args.mode, adoption(config, inv, run), inv,
                 status(run, inv), lambda *a: podman(run, *a), read_owned)
-            if args.command in ("adopt-preflight", "adopt-backup-preview"):
+            if args.command in ("adopt-preflight", "adopt-backup-preview", "adopt-transaction-preview"):
                 report["preflight"] = adoption_checks.run_checks(config, proposal,
                     lambda *a: checked(run, *a), lambda *a: podman(run, *a), read_owned)
                 code = 1 if report["preflight"]["blockers"] else 0
-                if args.command == "adopt-backup-preview":
+                if args.command in ("adopt-backup-preview", "adopt-transaction-preview"):
                     target = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "ai-contained/backups"
                     report["backup"] = backup_preview.proposal(proposal, report["preflight"],
                         lambda *a: podman(run, *a), target)
                     code = 1 if report["backup"]["blockers"] else 0
+                    if args.command == "adopt-transaction-preview":
+                        report["transaction"] = migration_transaction.proposal(proposal, report["preflight"], report["backup"])
             else:
                 report["plan"] = proposal
                 code = 1 if proposal["blockers"] else 0
