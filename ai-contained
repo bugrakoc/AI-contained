@@ -14,7 +14,7 @@ import sys
 # Keep read-only previews free of repository bytecode writes.
 sys.dont_write_bytecode = True
 from lifecycle import preview as configuration
-from lifecycle import install_checks, core_build, execution_build, adoption_preview, adoption_checks, backup_preview, migration_transaction, migration_config, migration_storage
+from lifecycle import install_checks, core_build, execution_build, adoption_preview, adoption_checks, backup_preview, migration_transaction, migration_config, migration_storage, migration_quiescence
 
 M1 = "ai-contained-m1"
 M2 = "ai-contained-m2"
@@ -239,6 +239,7 @@ def parser():
     p = argparse.ArgumentParser(description=__doc__)
     sub = p.add_subparsers(dest="command", required=True)
     sub.add_parser("status", help="Inspect the known legacy services")
+    sub.add_parser("adopt-quiescence-preview", help="Inspect live shutdown prerequisites; no stop")
     sub.add_parser("doctor", help="Check rootless/SELinux and inventory legacy resources")
     adopt = sub.add_parser("adopt-preview", help="Read-only detailed transition proposal; no migration")
     adopt.add_argument("--mode", choices=("cpu", "nvidia"), required=True)
@@ -375,6 +376,11 @@ def main(argv=None):
             plan = adoption(config, inv, run) if args.operation == "adopt" else fresh(inv, args.mode)
             report["plan"] = plan
             code = 1 if plan["blockers"] else 0
+        elif args.command == "adopt-quiescence-preview":
+            report["quiescence_check"] = migration_quiescence.check(
+                lambda *a: checked(run, "systemctl", "--user", *a),
+                lambda *a: podman(run, *a))
+            code = 0 if report["quiescence_check"]["legacy_baseline_matches"] else 1
         elif args.command == "status":
             report["services"] = status(run, inv)
             code = 0 if all(v["unit_state"] == "active" and v["container_health"] == "running healthy"
