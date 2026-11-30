@@ -7,6 +7,7 @@ import sys
 import aiohttp
 from yarl import URL
 from execution_paths import allowed_http, allowed_ws
+from execution_limits import response_rejection
 
 HOST = "127.0.0.1"
 PORT = 18081
@@ -52,6 +53,17 @@ async def reject_redirect(session, context, params):
     raise MachinePolicyError("AI-contained: machine redirect blocked")
 
 
+async def check_response(session, context, params):
+    response = params.response
+    # Upgrade is handled by the WebSocket protocol, not HTTP body framing.
+    if response.status == 101 and params.url.scheme == "ws":
+        return
+    reason = response_rejection(response, params.url.raw_path)
+    if reason:
+        response.close()
+        raise MachinePolicyError("AI-contained: " + reason)
+
+
 def restricted_machine_client(url, user_id=None, service="open_terminal", **kwargs):
     check_destination(url)
     if service != "open_terminal":
@@ -64,8 +76,10 @@ def restricted_machine_client(url, user_id=None, service="open_terminal", **kwar
     trace = aiohttp.TraceConfig()
     trace.on_request_start.append(check_request)
     trace.on_request_redirect.append(reject_redirect)
+    trace.on_request_end.append(check_response)
     return aiohttp.ClientSession(
         trust_env=False, cookie_jar=aiohttp.DummyCookieJar(),
+        auto_decompress=False, headers={"Accept-Encoding": "identity"},
         trace_configs=[trace], **kwargs
     )
 

@@ -7,6 +7,7 @@ Retain upstream authentication for all admitted requests.
 import json
 from execution_paths import allowed_http, allowed_ws, machine_proxy_path
 from execution_response_policy import download_request_ok, filter_machine_response
+from execution_limits import MAX_TRANSFERS, TRANSFER_PATHS, request_rejection
 
 MACHINE_ID = "ai-contained-execution"
 MACHINES = "/api/v1/machines"
@@ -66,13 +67,34 @@ def blocked(scope):
 class ExecutionRouteGuard:
     def __init__(self, app):
         self.app = app
+        self.active_transfers = 0
 
     async def __call__(self, scope, receive, send):
         if not blocked(scope):
             prefix = MACHINES + "/" + MACHINE_ID + "/"
             if scope["type"] == "http" and scope["path"].startswith(prefix):
                 path = machine_proxy_path(scope["path"][len(prefix):].split("/"))
+                status = request_rejection(scope, path)
+                transfer = path in TRANSFER_PATHS
+                if status is None and transfer and self.active_transfers >= MAX_TRANSFERS:
+                    status = 429
+                if status is not None:
+                    body = b'{"detail":"AI-contained: machine request resource policy rejected"}'
+                    await send({"type": "http.response.start", "status": status,
+                                "headers": [(b"content-type", b"application/json"),
+                                            (b"content-length", str(len(body)).encode()),
+                                            (b"cache-control", b"no-store")]})
+                    await send({"type": "http.response.body", "body": body})
+                    return
                 send = filter_machine_response(scope, path, send)
+                if transfer:
+                    self.active_transfers += 1
+                try:
+                    await self.app(scope, receive, send)
+                finally:
+                    if transfer:
+                        self.active_transfers -= 1
+                return
             await self.app(scope, receive, send)
             return
         if scope["type"] == "websocket":

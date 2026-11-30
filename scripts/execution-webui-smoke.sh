@@ -27,6 +27,7 @@ relay_dir=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/ai-contained-m2-relay.XXXXXXXX")
 cp -- "$(dirname "$0")/../core/execution_relay.py" "$relay_dir/relay.py"
 cp -- "$(dirname "$0")/../core/execution_guard.py" "$relay_dir/execution_guard.py"
 cp -- "$(dirname "$0")/../core/execution_paths.py" "$relay_dir/execution_paths.py"
+cp -- "$(dirname "$0")/../core/execution_limits.py" "$relay_dir/execution_limits.py"
 cp -- "$(dirname "$0")/../core/execution_response_policy.py" "$relay_dir/execution_response_policy.py"
 cp -- "$(dirname "$0")/../core/execution_http_policy.py" "$relay_dir/execution_http_policy.py"
 cp -- "$(dirname "$0")/../core/execution_schema_policy.py" "$relay_dir/execution_schema_policy.py"
@@ -130,6 +131,19 @@ async def test_http_policy():
     async def ok(request):
         return web.json_response({"ok": True})
     allowed = web.Application()
+    async def too_large(request):
+        return web.Response(body=b"x" * 2048)
+    async def chunked(request):
+        response = web.StreamResponse()
+        response.enable_chunked_encoding()
+        await response.prepare(request)
+        await response.write(b"x")
+        return response
+    async def encoded(request):
+        return web.Response(body=b"not really compressed", headers={"Content-Encoding": "gzip"})
+    allowed.router.add_get("/files/read", too_large)
+    allowed.router.add_get("/files/list", chunked)
+    allowed.router.add_get("/files/search", encoded)
     allowed.router.add_get("/health", ok)
     allowed.router.add_get("/api/config", redirect)
     allowed.router.add_get("/files/cwd", trap)
@@ -176,6 +190,21 @@ async def test_http_policy():
                         raise AssertionError("Unexpected API path/method accepted")
                 except MachinePolicyError as exc:
                     assert "machine API path blocked" in str(exc)
+            import execution_limits
+            original_limit = execution_limits.RESPONSE_LIMIT
+            execution_limits.RESPONSE_LIMIT = 1024
+            try:
+                for path, expected in (("/files/read", "exceeds size limit"),
+                                       ("/files/list", "unknown-length"),
+                                       ("/files/search", "encoded machine response")):
+                    try:
+                        async with client.get("http://127.0.0.1:18081" + path):
+                            raise AssertionError("Unbounded response accepted")
+                    except MachinePolicyError as exc:
+                        assert expected in str(exc), str(exc)
+            finally:
+                execution_limits.RESPONSE_LIMIT = original_limit
+        print("PASS oversized, chunked and encoded machine HTTP responses rejected before body buffering")
         assert hits == [], hits
         print("PASS machine client denies unreviewed paths and methods before transport")
         print("PASS machine client rejects alternate destinations and redirects without contacting trap")
@@ -229,6 +258,44 @@ async def test_response_policy():
     assert headers[b"content-disposition"].startswith(b"attachment;")
     assert body == b"<html>synthetic</html>"
     print("PASS malicious response headers, redirects and active inline content rejected")
+    # Admission is held for the entire ASGI transfer, including streaming.
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    calls = 0
+    async def held(scope, receive, send):
+        nonlocal calls
+        calls += 1
+        if calls == 4:
+            entered.set()
+        await release.wait()
+        await send({"type": "http.response.start", "status": 200,
+                    "headers": [(b"content-type", b"application/octet-stream")]})
+        await send({"type": "http.response.body", "body": b"x"})
+    guard = ExecutionRouteGuard(held)
+    scope = {"type": "http", "method": "GET",
+             "path": "/api/v1/machines/ai-contained-execution/files/view",
+             "query_string": b"path=test.bin"}
+    async def receive():
+        return {"type": "http.request", "body": b""}
+    async def request():
+        messages = []
+        async def send(message):
+            messages.append(message)
+        await guard(scope, receive, send)
+        return messages
+    pending = [asyncio.create_task(request()) for _ in range(4)]
+    try:
+        await asyncio.wait_for(entered.wait(), 5)
+        excess = await request()
+        assert excess[0]["status"] == 429 and calls == 4
+    finally:
+        release.set()
+        completed = await asyncio.gather(*pending)
+    assert all(result[0]["status"] == 200 for result in completed)
+    assert guard.active_transfers == 0
+    assert (await request())[0]["status"] == 200
+    print("PASS transfer concurrency bounded and admission released")
+
 
 async def main():
     await test_http_policy()
@@ -454,6 +521,26 @@ async def main():
                 assert "sandbox" in response.headers["Content-Security-Policy"]
                 assert await response.read() == payload
             print("PASS multipart upload and byte-exact forced attachment download")
+            # Exercise the real outer guard without sending a large body:
+            # lower only the disposable test's transfer limit temporarily.
+            import execution_limits
+            previous_limit = execution_limits.TRANSFER_LIMIT
+            execution_limits.TRANSFER_LIMIT = 1024
+            try:
+                oversized = aiohttp.FormData()
+                oversized.add_field("file", b"x" * 2048, filename="m2-oversized.bin")
+                async with client.post(machine_base + "/files/upload", headers=headers,
+                                       params={"directory": "."}, data=oversized) as response:
+                    assert response.status == 413, response.status
+                async def chunks():
+                    yield b"synthetic"
+                async with client.post(machine_base + "/files/write", headers=headers,
+                                       data=chunks()) as response:
+                    assert response.status == 411, response.status
+            finally:
+                execution_limits.TRANSFER_LIMIT = previous_limit
+            print("PASS oversized upload and unknown-length request rejected")
+
 
             # First-message authentication remains in the upstream proxy.
             async with client.ws_connect(machine_base + "/events") as ws:
