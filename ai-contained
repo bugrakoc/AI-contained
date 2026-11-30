@@ -14,7 +14,7 @@ import sys
 # Keep read-only previews free of repository bytecode writes.
 sys.dont_write_bytecode = True
 from lifecycle import preview as configuration
-from lifecycle import install_checks, core_build, execution_build, adoption_preview, adoption_checks, backup_preview, migration_transaction, migration_config
+from lifecycle import install_checks, core_build, execution_build, adoption_preview, adoption_checks, backup_preview, migration_transaction, migration_config, migration_storage
 
 M1 = "ai-contained-m1"
 M2 = "ai-contained-m2"
@@ -364,6 +364,10 @@ def main(argv=None):
                                 "staged": migration_config.records(new),
                                 "read_only": True, "bundle_created": False,
                             }
+                            report["storage_and_guard_check"] = migration_storage.check(
+                                config, lambda *a: podman(run, *a), report["backup"])
+                            if report["storage_and_guard_check"]["blockers"]:
+                                code = 1
             else:
                 report["plan"] = proposal
                 code = 1 if proposal["blockers"] else 0
