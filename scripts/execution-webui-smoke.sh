@@ -25,6 +25,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 relay_dir=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/ai-contained-m2-relay.XXXXXXXX")
 cp -- "$(dirname "$0")/../core/execution_relay.py" "$relay_dir/relay.py"
+cp -- "$(dirname "$0")/../core/execution_guard.py" "$relay_dir/execution_guard.py"
 # Owner is mapped container UID 0, group is mapped GID 0.
 # Server UID 1001 uses GID 0; client UID 0 can traverse.
 chmod 0770 "$shared"
@@ -59,7 +60,7 @@ podman run --rm -i --pull=never --network=none --read-only \
     --memory=4g --memory-swap=4g --pids-limit=256 \
     --tmpfs /app/backend/data:rw,nosuid,nodev,size=512m \
     --tmpfs /cache:rw,nosuid,nodev,size=512m \
-    --user 0:0 -v "$shared:/ipc:ro,z" -v "$relay_dir/relay.py:/relay.py:ro,Z" -e OPEN_TERMINAL_API_KEY \
+    --user 0:0 -v "$shared:/ipc:ro,z" -v "$relay_dir:/m2-test:ro,Z" -e OPEN_TERMINAL_API_KEY \
     --entrypoint python "$client_image" - <<'PY'
 import asyncio
 import json
@@ -111,7 +112,7 @@ assert os.statvfs("/ipc").f_flag & os.ST_RDONLY
 assert not Path("/dev/nvidia0").exists()
 
 async def main():
-    relay = subprocess.Popen([sys.executable, "/relay.py"])
+    relay = subprocess.Popen([sys.executable, "/m2-test/relay.py"])
     server = None
     task = None
     try:
@@ -136,7 +137,9 @@ async def main():
             import uvicorn
 
             assert ENABLE_TOOL_SERVERS and not ENABLE_TOOLS and not ENABLE_FUNCTIONS
-            server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=18080,
+            sys.path.insert(0, "/m2-test")
+            from execution_guard import ExecutionRouteGuard
+            server = uvicorn.Server(uvicorn.Config(ExecutionRouteGuard(app), host="127.0.0.1", port=18080,
                                                    workers=1, lifespan="on",
                                                    proxy_headers=False, access_log=False))
             task = asyncio.create_task(server.serve())
@@ -166,6 +169,54 @@ async def main():
             assert [m["id"] for m in machines] == [machine_id]
             assert "key" not in machines[0]
             print("PASS authenticated discovery of fixed Execution connection")
+            # Attempt actual admin requests before any body reaches upstream.
+            # Use synthetic values; no network destinations or real keys.
+            original = json.dumps(await Config.get("machines.connections"), sort_keys=True)
+            original_tools = json.dumps(await Config.get("tool_server.connections"), sort_keys=True)
+            deny = [
+                ("POST", "/api/v1/machines/ssh/keypair"),
+                ("POST", "/api/v1/machines/ssh/probe"),
+                ("POST", "/api/v1/machines/ssh/authorize"),
+                ("POST", "/api/v1/machines/ssh"),
+                ("GET", "/api/v1/machines/local"),
+                ("POST", "/api/v1/machines/local"),
+                ("POST", "/api/v1/machines/managed/fake/upgrade"),
+                ("POST", "/api/v1/machines/managed/fake/install"),
+                ("POST", "/api/v1/machines/managed/fake/configure"),
+                ("POST", "/api/v1/machines/managed/fake/restart"),
+                ("GET", "/api/v1/machines/managed/fake/logs"),
+                ("DELETE", "/api/v1/machines/managed/fake"),
+                ("POST", "/api/v1/machines/other/execute"),
+                ("POST", "/api/v1/configs/machines"),
+                ("POST", "/api/v1/configs/machines/verify"),
+                ("POST", "/api/v1/configs/tool_servers"),
+                ("POST", "/api/v1/configs/tool_servers/verify"),
+                ("POST", "/api/v1/configs/connections"),
+                ("POST", "/api/v1/configs/import"),
+                ("GET", "/api/v1/configs/export"),
+                ("GET", "/api/v1/configs/machines"),
+                ("GET", "/api/v1/configs/tool_servers"),
+                ("GET", "/api/v1/configs/namespace/machines"),
+                ("POST", "/api/v1/configs/oauth/clients/register"),
+                ("GET", "/api/v1/tether/"),
+                ("POST", "/api/v1/configs/machines/"),
+            ]
+            for method, path in deny:
+                async with client.request(method, base + path, headers=headers,
+                                          json={} if method == "POST" else None,
+                                          allow_redirects=False) as response:
+                    assert response.status == 403, (method, path, response.status)
+                    assert (await response.json())["detail"] == "AI-contained: operator-managed endpoint blocked", (method, path)
+            assert json.dumps(await Config.get("machines.connections"), sort_keys=True) == original
+            assert json.dumps(await Config.get("tool_server.connections"), sort_keys=True) == original_tools
+            print(f"PASS {len(deny)} protected administrator routes denied; connections unchanged")
+            try:
+                async with client.ws_connect(base + "/api/v1/machines/other/events", headers=headers):
+                    raise AssertionError("Unexpected machine WebSocket accepted")
+            except aiohttp.WSServerHandshakeError as exc:
+                assert exc.status == 403, exc.status
+            print("PASS unconfigured machine WebSocket denied")
+
             async with client.get(base + "/api/config", headers=headers) as response:
                 assert response.status == 200, response.status
                 features = (await response.json())["features"]

@@ -1,0 +1,74 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Outer ASGI guard for the pinned, single-machine WebUI profile.
+
+First-layer HTTP/WS route policy; not an outbound request or sandbox policy.
+Retain upstream authentication for all admitted requests.
+"""
+import json
+
+MACHINE_ID = "ai-contained-execution"
+MACHINES = "/api/v1/machines"
+CONFIGS = "/api/v1/configs"
+TETHER = "/api/v1/tether"
+# These endpoints can mutate destinations, initiate outbound connections,
+# register OAuth clients, expose operator-managed secrets, or import config.
+CONFIG_BLOCKED = frozenset({
+    "machines", "tool_servers", "connections", "import", "export",
+    "namespace", "oauth",
+})
+DENIAL = json.dumps({"detail": "AI-contained: operator-managed endpoint blocked"}).encode()
+
+
+def within(path, prefix):
+    return path == prefix or path.startswith(prefix + "/")
+
+
+def blocked(scope):
+    kind = scope.get("type")
+    if kind not in {"http", "websocket"}:
+        return False
+    path = scope["path"]
+    if within(path, TETHER):
+        return True
+    if within(path, CONFIGS):
+        # Deliberately deny writes across this namespace in the initial
+        # restricted profile. Read access is also denied to protected sections.
+        if kind != "http" or scope.get("method") not in {"GET", "HEAD", "OPTIONS"}:
+            return True
+        section = path[len(CONFIGS):].lstrip("/").split("/", 1)[0]
+        return section in CONFIG_BLOCKED
+    if within(path, MACHINES):
+        suffix = path[len(MACHINES):]
+        if suffix in {"", "/"}:
+            return kind != "http" or scope.get("method") not in {"GET", "HEAD", "OPTIONS"}
+        parts = suffix[1:].split("/")
+        if parts[0] != MACHINE_ID:
+            return True
+        # Reject ambiguous proxy paths rather than rely on downstream URL
+        # normalization. Normal trailing slashes are preserved.
+        if any(part in {".", ".."} for part in parts) or any(
+            char in suffix for char in ("\\", "%", "\r", "\n", "\t", "\x00")
+        ) or "//" in suffix:
+            return True
+    return False
+
+
+class ExecutionRouteGuard:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if not blocked(scope):
+            await self.app(scope, receive, send)
+            return
+        if scope["type"] == "websocket":
+            await send({"type": "websocket.close", "code": 1008})
+            return
+        await send({
+            "type": "http.response.start",
+            "status": 403,
+            "headers": [(b"content-type", b"application/json"),
+                        (b"content-length", str(len(DENIAL)).encode()),
+                        (b"cache-control", b"no-store")],
+        })
+        await send({"type": "http.response.body", "body": DENIAL})
