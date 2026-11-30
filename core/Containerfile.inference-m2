@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Derive offline from the original pinned and locally validated M1 inference.
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+USER 0:0
+COPY supervisor.py inference_proxy.py health.py gpu_policy.py /opt/ai-contained/
+RUN python -m py_compile /opt/ai-contained/*.py
+ENV AI_CONTAINED_INFERENCE_MODE=cpu

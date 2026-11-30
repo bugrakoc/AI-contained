@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: GPL-3.0-only
+FROM ghcr.io/open-webui/open-terminal@sha256:ca62c2b612c1c9a9ff269fc53502352c779a3e05d4e185350232be04fa76ec29
+USER 0:0
+COPY install.sh /opt/ai-contained/install-execution.sh
+RUN /bin/bash /opt/ai-contained/install-execution.sh
+ENV PIP_NO_INDEX=1 PIP_DISABLE_PIP_VERSION_CHECK=1 MPLBACKEND=Agg OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2
+ENV OPEN_TERMINAL_ENABLE_BROWSER=false OPEN_TERMINAL_ENABLE_DESKTOP=false OPEN_TERMINAL_ENABLE_AGENTS=false OPEN_TERMINAL_ENABLE_NOTEBOOKS=false OPEN_TERMINAL_MULTI_USER=false OPEN_TERMINAL_BROWSER_NO_SANDBOX=false
+USER 1001:0
+WORKDIR /home/user
+ENTRYPOINT ["/usr/bin/tini","--","open-terminal"]
+CMD ["run","--ipc","/ipc/terminal.sock"]
