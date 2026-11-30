@@ -150,17 +150,102 @@ owned_or_absent() {
     actual=$(podman inspect --format '{{index .Config.Labels "io.ai-contained.milestone"}} {{.Image}}' "$name") || return 1
     [[ "$actual" == "M2 $expected" || "$actual" == "M2 sha256:$expected" ]]
 }
+container_id() {
+    podman container inspect --format '{{.Id}}' "$1"
+}
+restart_test() {
+    status
+    verify
+    owned_or_absent "$m2-webui" "$webui_id" && owned_or_absent "$m2-execution" "$execution_id" || return 1
+    printf '%s\n' 'Restart Execution, WebUI and shared inference individually; active tasks will be interrupted.' \
+        'Use one synthetic workspace file and authenticated file download checks. No persistent volumes are removed.'
+    read -r -p 'Type TEST to run the independent restart tests: ' answer
+    [[ "$answer" == TEST ]] || return 1
+    local marker token before_execution before_webui before_inference
+    token=$(python3 -c 'import secrets; print(secrets.token_hex(16))')
+    marker="/home/user/workspace/ai-contained-m2-lifecycle-$token.txt"
+    # Create exclusively, never overwrite an existing workspace file.
+    podman exec "$m2-execution" python -c 'import sys; from pathlib import Path; p=Path(sys.argv[1]); f=p.open("x"); f.write("M2_LIFECYCLE_OK:"+sys.argv[2]); f.close()' "$marker" "$token"
+    echo "Synthetic workspace marker: $marker"
+    proxy_probe() {
+        podman exec -i "$m2-webui" python - "$marker" "$token" <<'PYPROBE'
+import asyncio
+import os
+import sys
+import aiohttp
+
+async def main():
+    base = "http://127.0.0.1:8080"
+    machine = base + "/api/v1/machines/ai-contained-execution"
+    async with aiohttp.ClientSession(trust_env=False, timeout=aiohttp.ClientTimeout(total=20)) as client:
+        async with client.post(base + "/api/v1/auths/signin", json={
+            "email": os.environ["WEBUI_ADMIN_EMAIL"],
+            "password": os.environ["WEBUI_ADMIN_PASSWORD"],
+        }) as response:
+            assert response.status == 200, f"WebUI signin HTTP {response.status}"
+            auth = await response.json()
+        headers = {"Authorization": "Bearer " + auth["token"]}
+        async with client.get(machine + "/files/view", headers=headers,
+                              params={"path": sys.argv[1]}) as response:
+            assert response.status == 200, f"Execution download HTTP {response.status}"
+            assert response.headers["Content-Disposition"].startswith("attachment;")
+            assert await response.read() == ("M2_LIFECYCLE_OK:" + sys.argv[2]).encode(), "workspace marker mismatch"
+        async with client.post(machine + "/execute?wait=5", headers=headers,
+                               json={"command": "printf M2_RESTART_OK"}) as response:
+            assert response.status == 200, f"Execution command HTTP {response.status}"
+            result = await response.json()
+            assert result["exit_code"] == 0 and "M2_RESTART_OK" in str(result["output"])
+asyncio.run(main())
+PYPROBE
+    }
+    proxy_probe
+    before_execution=$(container_id "$m2-execution")
+    before_webui=$(container_id "$m2-webui")
+    before_inference=$(container_id "$m1-inference")
+    systemctl --user restart "$m2-execution.service"
+    ready
+    [[ "$(container_id "$m2-execution")" != "$before_execution" ]]
+    [[ "$(container_id "$m2-webui")" == "$before_webui" ]]
+    [[ "$(container_id "$m1-inference")" == "$before_inference" ]]
+    proxy_probe
+    echo 'PASS independent Execution restart, persistent workspace and existing WebUI relay'
+    before_execution=$(container_id "$m2-execution")
+    systemctl --user restart "$m2-webui.service"
+    ready
+    [[ "$(container_id "$m2-webui")" != "$before_webui" ]]
+    [[ "$(container_id "$m2-execution")" == "$before_execution" ]]
+    [[ "$(container_id "$m1-inference")" == "$before_inference" ]]
+    proxy_probe
+    echo 'PASS independent WebUI restart, authenticated machine connection and persistent workspace'
+    before_webui=$(container_id "$m2-webui")
+    systemctl --user restart "$m1-inference.service"
+    ready
+    [[ "$(container_id "$m1-inference")" != "$before_inference" ]]
+    [[ "$(container_id "$m2-webui")" == "$before_webui" ]]
+    [[ "$(container_id "$m2-execution")" == "$before_execution" ]]
+    proxy_probe
+    echo 'PASS independent inference restart, unchanged WebUI and Execution'
+    verify
+    # Remove only the exact synthetic file, if still a regular file with
+    # the original contents. On earlier failure retain it for inspection.
+    podman exec "$m2-execution" python -c 'import sys,stat; from pathlib import Path; p=Path(sys.argv[1]); assert stat.S_ISREG(p.lstat().st_mode); assert p.read_text()=="M2_LIFECYCLE_OK:"+sys.argv[2]; p.unlink()' "$marker" "$token"
+    echo 'PASS independent restart suite completed; synthetic marker removed'
+}
 case "$1" in
     status) status; exit ;;
     verify) status; verify; exit ;;
-    activate|rollback) ;;
-    *) echo 'Usage: execution-manage.sh activate|rollback|status|verify' >&2; exit 2 ;;
+    activate|rollback|restart-test) ;;
+    *) echo 'Usage: execution-manage.sh activate|rollback|status|verify|restart-test' >&2; exit 2 ;;
 esac
 [[ "$(getenforce)" == Enforcing ]] || { echo 'SELinux must be enforcing.' >&2; exit 1; }
 umask 077
 exec 9>"${XDG_RUNTIME_DIR:?}/ai-contained-m2-transition.lock"
 flock -n 9 || { echo 'Another M2 transition is running.' >&2; exit 1; }
 systemctl --user cat "${units[@]}" "$m1.target" "$m1-inference.service" "$m1-webui.service" >/dev/null
+if [[ "$1" == restart-test ]]; then
+    restart_test
+    exit
+fi
 if [[ "$1" == activate ]]; then
     for unit in "${units[@]}"; do
         stopped "$unit" || { echo "M2 unit not stopped: $unit" >&2; exit 1; }
