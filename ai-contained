@@ -14,7 +14,7 @@ import sys
 # Keep read-only previews free of repository bytecode writes.
 sys.dont_write_bytecode = True
 from lifecycle import preview as configuration
-from lifecycle import install_checks, core_build, execution_build, adoption_preview, adoption_checks, backup_preview, migration_transaction
+from lifecycle import install_checks, core_build, execution_build, adoption_preview, adoption_checks, backup_preview, migration_transaction, migration_config
 
 M1 = "ai-contained-m1"
 M2 = "ai-contained-m2"
@@ -357,6 +357,13 @@ def main(argv=None):
                     code = 1 if report["backup"]["blockers"] else 0
                     if args.command == "adopt-transaction-preview":
                         report["transaction"] = migration_transaction.proposal(proposal, report["preflight"], report["backup"])
+                        if not report["transaction"]["preliminary_blockers"]:
+                            old, new = migration_config.snapshot(config, proposal)
+                            report["configuration_capture_check"] = {
+                                "legacy": migration_config.records(old),
+                                "staged": migration_config.records(new),
+                                "read_only": True, "bundle_created": False,
+                            }
             else:
                 report["plan"] = proposal
                 code = 1 if proposal["blockers"] else 0
