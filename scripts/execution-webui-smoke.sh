@@ -27,6 +27,8 @@ relay_dir=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/ai-contained-m2-relay.XXXXXXXX")
 cp -- "$(dirname "$0")/../core/execution_relay.py" "$relay_dir/relay.py"
 cp -- "$(dirname "$0")/../core/execution_guard.py" "$relay_dir/execution_guard.py"
 cp -- "$(dirname "$0")/../core/execution_http_policy.py" "$relay_dir/execution_http_policy.py"
+cp -- "$(dirname "$0")/../core/execution_schema_policy.py" "$relay_dir/execution_schema_policy.py"
+cp -- "$(dirname "$0")/../core/execution_openapi_reviewed.json" "$relay_dir/execution_openapi_reviewed.json"
 # Owner is mapped container UID 0, group is mapped GID 0.
 # Server UID 1001 uses GID 0; client UID 0 can traverse.
 chmod 0770 "$shared"
@@ -200,6 +202,40 @@ async def main():
             sys.path.insert(0, "/m2-test")
             from execution_guard import ExecutionRouteGuard
             install_machine_policy()
+            from execution_schema_policy import (
+                EXPECTED, DEFERRED, SCHEMA_URL, approved_schema,
+                install_schema_policy, verify_live_schema, reviewed_tool_server_data,
+            )
+            # Compare the running candidate to the reviewed export in this
+            # disposable test, not during ordinary tool discovery.
+            async with restricted_machine_client(SCHEMA_URL) as schema_client:
+                async with schema_client.get(SCHEMA_URL, headers={"Authorization": "Bearer " + key},
+                                             allow_redirects=False) as response:
+                    assert response.status == 200, response.status
+                    live = await response.json()
+            verify_live_schema(live)
+            print("PASS live candidate schema matches reviewed contract")
+            import copy
+            for change in ("new_operation", "changed_parameter"):
+                altered = copy.deepcopy(live)
+                if change == "new_operation":
+                    altered["paths"]["/unreviewed"] = {"get": {"operationId": "unreviewed"}}
+                else:
+                    altered["paths"]["/execute"]["post"]["parameters"][0]["schema"]["anyOf"][0]["maximum"] = 999
+                try:
+                    verify_live_schema(altered)
+                except MachinePolicyError:
+                    pass
+                else:
+                    raise AssertionError("Unreviewed schema change accepted")
+            print("PASS new operations and changed parameter contracts rejected")
+            # Discovery is local even for a malicious or unavailable runtime.
+            # No network client is required by the pinned discovery function.
+            pinned = await reviewed_tool_server_data(SCHEMA_URL, {})
+            assert pinned == approved_schema()
+            pinned["paths"].clear()
+            assert (await reviewed_tool_server_data(SCHEMA_URL, {})) == approved_schema()
+            install_schema_policy()
             from open_webui.utils import tools as native_tools
             try:
                 await native_tools.get_tool_server_data("http://127.0.0.1:18082/openapi.json", {})
@@ -317,8 +353,9 @@ async def main():
             assert [m["id"] for m in discovered] == [machine_id]
             loaded = await get_machine_tools(request, machine_id, user, {"__metadata__": {}})
             tools, _ = loaded
-            assert "run_command" in tools
-            print("PASS native WebUI OpenAPI tool discovery")
+            assert set(tools) == EXPECTED, sorted(tools)
+            assert not set(tools) & DEFERRED
+            print("PASS native WebUI discovers exactly 13 reviewed tools")
             # Open Terminal returns immediately if wait is omitted (unless a
             # server-side default is configured). Explicitly request completion.
             result = await tools["run_command"]["callable"](command="printf M2_NATIVE_TOOL_OK", wait=5)
