@@ -10,6 +10,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 
 IMAGE = "aa370b90746db9c90b9dbff168cbce751d339fcad4790cbe750f154818bc8397"
 PLAN = "8029a8e358b6672ca914a3b3e08cd9024bf605743897b00d92d436c6ec42cae0"
@@ -128,6 +129,19 @@ def main():
         if prop(unit, "ActiveState") != "inactive":
             raise RuntimeError("Fenced dependency became active")
 
+    def diagnostics(unit):
+        # Only uniquely named synthetic service state/logs, never production logs.
+        result = ctl("show", unit, "-p", "ActiveState", "-p", "SubState",
+                     "-p", "Result", "-p", "ExecMainCode", "-p", "ExecMainStatus",
+                     "-p", "ExecStop", "-p", "ExecStopPost", check=False)
+        print("Synthetic service diagnostics:\n" + result.stdout[-4000:], file=sys.stderr)
+        if unit == new:
+            exists = podman("container", "exists", container, check=False)
+            print("Synthetic container exists exit=" + str(exists.returncode), file=sys.stderr)
+        journal = run("journalctl", "--user", "-u", unit, "-n", "30",
+                      "--no-pager", "-o", "short-monotonic", check=False)
+        print("Synthetic journal tail:\n" + journal.stdout[-6000:], file=sys.stderr)
+
     def allowed(unit):
         ctl("start", targets[unit])
         if prop(unit, "ActiveState") != "active":
@@ -138,11 +152,25 @@ def main():
                             container).stdout.split()
             if found != ["true", token]:
                 raise RuntimeError("Synthetic container identity/state mismatch")
-        ctl("stop", targets[unit], unit)
-        if prop(unit, "ActiveState") != "inactive":
-            raise RuntimeError("Synthetic service did not stop")
-        if unit == new and podman("container", "exists", container, check=False).returncode != 1:
-            raise RuntimeError("Synthetic container not removed")
+            # Wait until the synthetic PID 1 has installed its SIGTERM handler.
+            # Container running alone does not prove application readiness.
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline:
+                logs = podman("logs", container, check=False)
+                if logs.returncode == 0 and "FENCE_FIXTURE_READY" in logs.stdout.splitlines():
+                    break
+                time.sleep(0.25)
+            else:
+                diagnostics(unit)
+                raise RuntimeError("Synthetic shutdown handler readiness not confirmed")
+        stop = ctl("stop", targets[unit], unit, check=False)
+        active = prop(unit, "ActiveState")
+        result = prop(unit, "Result")
+        removed = unit != new or podman("container", "exists", container, check=False).returncode == 1
+        if stop.returncode != 0 or active != "inactive" or result != "success" or not removed:
+            diagnostics(unit)
+            raise RuntimeError("Synthetic clean stop not verified")
+        print("PASS clean stop: " + ("Quadlet" if unit == new else "native service"), flush=True)
 
     def cleanup():
         # If any file was unexpectedly changed, retain evidence and do not
@@ -175,7 +203,8 @@ def main():
                         "[Container]\nContainerName=" + container + "\nImage=" + IMAGE +
                         "\nPull=never\nNetwork=none\nReadOnly=true\nDropCapability=all\n"
                         "NoNewPrivileges=true\nLabel=io.ai-contained.test=" + token +
-                        "\nEntrypoint=/bin/sleep\nExec=120\n"
+                        "\nEntrypoint=python\n"
+                        "Exec=-B -u -c 'import signal,sys,time; signal.signal(signal.SIGTERM, lambda *_: sys.exit(0)); print(\"FENCE_FIXTURE_READY\", flush=True); time.sleep(120)'\n"
                         "PodmanArgs=--memory=256m --memory-swap=256m\n"
                         "[Service]\nTimeoutStartSec=30\nTimeoutStopSec=20\n")
         for unit in (legacy, new):
