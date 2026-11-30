@@ -45,6 +45,9 @@ def prepare_environment():
         ENABLE_FOLLOW_UP_GENERATION="false", ENABLE_AUTOCOMPLETE_GENERATION="false",
         AIOHTTP_CLIENT_ALLOW_REDIRECTS="false", TOOL_SERVER_CONNECTIONS="[]",
         STATIC_DIR="/tmp/ai-contained-static",
+        # Outer machine response filter deliberately removes untrusted headers.
+        # Keep browser-facing bodies identity encoded to avoid corrupting JSON/downloads.
+        ENABLE_COMPRESSION_MIDDLEWARE="false",
         MACHINE_CONNECTIONS=json.dumps([{
             "id": "ai-contained-execution", "name": "AI-contained Execution",
             "url": "http://127.0.0.1:18081", "path": "/openapi.json",
@@ -88,7 +91,9 @@ async def main():
                 if response.status != 200:
                     raise RuntimeError("Execution authentication check failed")
         from open_webui.main import app
-        from open_webui.env import ENABLE_TOOL_SERVERS, ENABLE_TOOLS, ENABLE_FUNCTIONS
+        from open_webui.env import ENABLE_TOOL_SERVERS, ENABLE_TOOLS, ENABLE_FUNCTIONS, ENABLE_COMPRESSION_MIDDLEWARE
+        if ENABLE_COMPRESSION_MIDDLEWARE:
+            raise RuntimeError("AI-contained requires uncompressed browser responses")
         if not ENABLE_TOOL_SERVERS or ENABLE_TOOLS or ENABLE_FUNCTIONS:
             raise RuntimeError("Unexpected effective WebUI plugin policy")
         install_machine_policy()

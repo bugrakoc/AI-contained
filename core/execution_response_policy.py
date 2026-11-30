@@ -67,7 +67,13 @@ def filter_machine_response(scope, path, send):
             content_types = [v.decode("latin-1").split(";", 1)[0].strip().lower()
                              for k, v in headers if k.lower() == b"content-type"]
             media = content_types[0] if len(content_types) == 1 else None
-            if 300 <= status < 400 or status < 200:
+            # An encoded body cannot safely be forwarded after rebuilding its
+            # headers. Reject rather than strip the encoding and corrupt it.
+            encodings = [v.strip().lower() for k, v in headers
+                         if k.lower() == b"content-encoding"]
+            if encodings and encodings != [b"identity"]:
+                denied = True
+            elif 300 <= status < 400 or status < 200:
                 denied = True
             elif path == "/files/view" and status == 200:
                 # Binary download only: ignore upstream MIME and filename.
