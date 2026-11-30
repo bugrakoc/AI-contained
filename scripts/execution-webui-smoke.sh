@@ -7,13 +7,18 @@ set -euo pipefail
 server_image=localhost/ai-contained-execution:m2-candidate
 client_image=localhost/ai-contained-webui:m1
 packaged=false
+revised=false
 case "${1:-}" in
     "") [[ $# == 0 ]] || exit 2 ;;
     --packaged) [[ $# == 1 ]] || exit 2; packaged=true; client_image=localhost/ai-contained-webui:m2-candidate ;;
-    *) echo "Usage: $0 [--packaged]" >&2; exit 2 ;;
+    --revised) [[ $# == 1 ]] || exit 2; packaged=true; revised=true; client_image=localhost/ai-contained-webui:m2-r2-candidate ;;
+    *) echo "Usage: $0 [--packaged|--revised]" >&2; exit 2 ;;
 esac
 podman image exists "$server_image"
 podman image exists "$client_image"
+if [[ $revised == true ]]; then
+    [[ "$(podman image inspect --format '{{.Id}}' "$server_image" | sed 's/^sha256://')" == 77505c6ad83a25c1d47a2397d81279890c7a49fb5d3f29c4abed0b11932684de ]]
+fi
 umask 077
 shared=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/ai-contained-m2-uds.XXXXXXXX")
 server="ai-contained-m2-uds-test-${shared##*.}"
@@ -89,13 +94,15 @@ if [[ $packaged == true ]]; then
         "$client_image" >/dev/null
     client_started=true
     # No source-code bind mount and no overridden image entrypoint.
-    if ! podman exec -i "$client_name" python - <<'PACKAGED'
+    if ! podman exec -i "$client_name" python - "$revised" <<'PACKAGED'
 import asyncio
 import os
 import time
+import sys
 import aiohttp
 
 async def main():
+    revised = sys.argv[1] == "true"
     base = "http://127.0.0.1:8080"
     machine = base + "/api/v1/machines/ai-contained-execution"
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15), trust_env=False) as client:
@@ -124,6 +131,8 @@ async def main():
             machines = await response.json()
             assert [m["id"] for m in machines] == ["ai-contained-execution"]
             assert "key" not in machines[0]
+            if revised:
+                assert machines[0]["config"]["chat_uploads"] == "filesystem"
         async with client.get(base + "/api/config", headers=headers) as response:
             features = (await response.json())["features"]
             assert features["enable_machines"] and features["enable_tool_servers"]
@@ -154,6 +163,50 @@ async def main():
             assert response.headers["Content-Disposition"].startswith("attachment;")
             assert await response.read() == payload
         print("PASS packaged WebUI byte-exact attachment transfer")
+        if revised:
+            # Reproduce the browser's compression negotiation, without automatic
+            # decompression masking a broken Content-Encoding header.
+            async with client.get(machine + "/files/cwd", headers=headers) as response:
+                assert response.status == 200
+                cwd = (await response.json())["cwd"]
+            assert isinstance(cwd, str) and cwd.startswith("/")
+            async with client.post(machine + "/execute?wait=5", headers=headers,
+                                   json={"command": "mkdir m2-r2-transfer && python -c 'from pathlib import Path; [(Path(\"m2-r2-transfer\") / (\"listing-%02d.txt\" % i)).touch() for i in range(24)]'"}) as response:
+                assert response.status == 200, response.status
+                assert (await response.json())["exit_code"] == 0
+            directory = cwd.rstrip("/") + "/m2-r2-transfer"
+            binary = bytes(range(256)) * 32
+            form = aiohttp.FormData()
+            form.add_field("file", binary, filename="original.bin", content_type="application/octet-stream")
+            async with client.post(machine + "/files/upload", headers=headers,
+                                   params={"directory": directory}, data=form) as response:
+                assert response.status == 200, response.status
+                saved = await response.json()
+                assert saved["size"] == len(binary)
+            browser = dict(headers, **{"Accept-Encoding": "gzip, deflate, br, zstd"})
+            async with client.get(machine + "/files/list", headers=browser,
+                                  params={"directory": directory}, auto_decompress=False) as response:
+                assert response.status == 200, response.status
+                assert response.headers.get("Content-Encoding", "identity") == "identity"
+                raw = await response.read()
+                assert len(raw) > 1024
+                import json
+                entries = {e["name"]: e for e in json.loads(raw)["entries"]}
+                assert set(entries) == {"listing-%02d.txt" % i for i in range(24)} | {"original.bin"}
+                assert entries["original.bin"]["size"] == len(binary)
+            async with client.get(machine + "/files/view", headers=browser,
+                                  params={"path": saved["path"]}, auto_decompress=False) as response:
+                assert response.status == 200, response.status
+                assert response.headers.get("Content-Encoding", "identity") == "identity"
+                assert response.headers["Content-Type"] == "application/octet-stream"
+                assert response.headers["Content-Disposition"].startswith("attachment;")
+                assert await response.read() == binary
+            print("PASS filesystem mode, browser encoding negotiation, large listing and binary transfer")
+            for method, path in (("GET", "/skills"), ("GET", "/skills/read"),
+                                 ("GET", "/files/view?path=original.bin&preview=true")):
+                async with client.request(method, machine + path, headers=headers) as response:
+                    assert response.status == 403, (path, response.status)
+            print("PASS unreviewed skills and inline preview routes remain blocked")
 
 asyncio.run(main())
 PACKAGED
@@ -212,12 +265,13 @@ os.environ.update(
     AIOHTTP_CLIENT_ALLOW_REDIRECTS="false",
     TOOL_SERVER_CONNECTIONS="[]",
     STATIC_DIR="/tmp/ai-contained-static",
+    ENABLE_COMPRESSION_MIDDLEWARE="false",
     MACHINE_CONNECTIONS=json.dumps([{
         "id": machine_id, "name": "Execution smoke test",
         "url": "http://127.0.0.1:18081", "path": "/openapi.json",
         "enabled": True, "server_type": "terminal", "auth_type": "bearer",
         "key": key, "forward_cookies": False,
-        "config": {"access_grants": [], "working_directory_context": True},
+        "config": {"access_grants": [], "working_directory_context": True, "chat_uploads": "filesystem"},
     }]),
 )
 assert os.statvfs("/ipc").f_flag & os.ST_RDONLY
