@@ -198,10 +198,25 @@ async def main():
             loaded = await get_machine_tools(request, machine_id, user, {"__metadata__": {}})
             tools, _ = loaded
             assert "run_command" in tools
-            result = await tools["run_command"]["callable"](command="printf M2_NATIVE_TOOL_OK")
+            print("PASS native WebUI OpenAPI tool discovery")
+            # Open Terminal returns immediately if wait is omitted (unless a
+            # server-side default is configured). Explicitly request completion.
+            result = await tools["run_command"]["callable"](command="printf M2_NATIVE_TOOL_OK", wait=5)
             output = result[0] if isinstance(result, tuple) else result
-            assert isinstance(output, dict) and output["exit_code"] == 0 and "M2_NATIVE_TOOL_OK" in str(output["output"])
-            print("PASS native WebUI OpenAPI tool discovery and run_command callable")
+            assert isinstance(output, dict), type(output).__name__
+            assert output.get("exit_code") == 0 and "M2_NATIVE_TOOL_OK" in str(output.get("output")), output
+            print("PASS native WebUI run_command callable with explicit wait")
+            # Also verify asynchronous execution through the native status tool.
+            assert "get_process_status" in tools
+            result = await tools["run_command"]["callable"](command="sleep 1; printf M2_NATIVE_ASYNC_OK")
+            output = result[0] if isinstance(result, tuple) else result
+            assert isinstance(output, dict) and isinstance(output.get("id"), str), output
+            process_id = output["id"]
+            result = await tools["get_process_status"]["callable"](process_id=process_id, wait=5, offset=0)
+            output = result[0] if isinstance(result, tuple) else result
+            assert isinstance(output, dict), type(output).__name__
+            assert output.get("exit_code") == 0 and "M2_NATIVE_ASYNC_OK" in str(output.get("output")), output
+            print("PASS native WebUI asynchronous command and status callable")
     finally:
         try:
             if server is not None:
