@@ -54,8 +54,8 @@ def overlaps(a, b):
     return a == b or a in b.parents or b in a.parents
 
 
-def bind_scan(podman, containers, store):
-    sources = []
+def bind_scan(podman, containers, store, show_details=False):
+    mounts = []
     unknown = 0
     for name in sorted(containers):
         rows = json.loads(podman("container", "inspect", "--format", "{{json .Mounts}}", name))
@@ -71,10 +71,11 @@ def bind_scan(podman, containers, store):
                 source = row.get("Source")
                 if not isinstance(source, str) or not Path(source).is_absolute():
                     raise Error("Unexpected bind mount source")
-                sources.append(source)
+                mounts.append((name, source, row.get("Destination"), row.get("RW")))
             elif kind not in ("volume", "tmpfs"):
                 unknown += 1
     roots = [str(Path(store) / name) for name in VOLUMES]
+    sources = [row[1] for row in mounts]
     paths = roots + sources
     canonical = []
     # Bound command-line size; resolve paths in small batches.
@@ -87,14 +88,30 @@ def bind_scan(podman, containers, store):
             raise Error("Malformed canonical mount path response")
         canonical.extend(result)
     n = len(roots)
-    count = sum(any(overlaps(source, root) or overlaps(resolved, canonical[j])
-                    for j, root in enumerate(roots))
-                for source, resolved in zip(sources, canonical[n:]))
-    return {"bind_mounts_checked": len(sources), "overlapping_bind_mounts": count,
-            "unreviewed_mount_types": unknown}
+    details = []
+    count = 0
+    for (name, source, destination, writable), resolved in zip(mounts, canonical[n:]):
+        matches = []
+        for j, root in enumerate(roots):
+            lexical = overlaps(source, root)
+            canonical_match = overlaps(resolved, canonical[j])
+            if lexical or canonical_match:
+                matches.append({"volume": VOLUMES[j], "lexical": lexical,
+                                "canonical": canonical_match})
+        if matches:
+            count += 1
+            if show_details:
+                details.append({"container": name, "source": source,
+                                "resolved_source": resolved, "destination": destination,
+                                "writable": writable, "matches": matches})
+    result = {"bind_mounts_checked": len(sources), "overlapping_bind_mounts": count,
+              "unreviewed_mount_types": unknown}
+    if show_details:
+        result["overlap_details"] = details
+    return result
 
 
-def observe(query, podman):
+def observe(query, podman, show_details=False):
     states = {}
     for unit in UNITS:
         load = query("show", unit, "-p", "LoadState", "--value")
@@ -115,7 +132,7 @@ def observe(query, podman):
     store = podman("info", "--format", "{{.Store.VolumePath}}")
     if not Path(store).is_absolute() or ".." in Path(store).parts:
         raise Error("Unexpected volume storage path")
-    bind = bind_scan(podman, all_names, store)
+    bind = bind_scan(podman, all_names, store, show_details=show_details)
     if all_names != names(podman("ps", "--all", "--format", "{{.Names}}")):
         raise Error("Container inventory changed during query")
     # Check that the retained bridge has not disappeared.
@@ -162,8 +179,8 @@ def evaluate(observation):
             "scope": "Snapshot of user systemd and local Podman; no host process or other store scan"}
 
 
-def check(query, podman):
-    return evaluate(observe(query, podman))
+def check(query, podman, show_details=False):
+    return evaluate(observe(query, podman, show_details=show_details))
 
 
 def require_quiescent(query, podman):

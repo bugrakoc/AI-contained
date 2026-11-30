@@ -67,3 +67,29 @@ class QuiescenceTests(unittest.TestCase):
         for raw in ("name\nname", "bad name"):
             with self.assertRaises(m.Error):
                 m.names(raw)
+
+    def test_overlap_details_opt_in_and_no_exemption(self):
+        source = "/store"
+        def podman(*args):
+            if args[0] == "container":
+                return json.dumps([{"Type": "bind", "Source": source,
+                                    "Destination": "/host-data", "RW": False},
+                                   {"Type": "bind", "Source": "/unrelated",
+                                    "Destination": "/private", "RW": True}])
+            return args[-1]
+        redacted = m.bind_scan(podman, {"other"}, "/store")
+        self.assertNotIn("overlap_details", redacted)
+        self.assertNotIn("other", json.dumps(redacted))
+        detailed = m.bind_scan(podman, {"other"}, "/store", show_details=True)
+        self.assertEqual(redacted["overlapping_bind_mounts"], 1)
+        self.assertEqual(detailed["overlapping_bind_mounts"], 1)
+        self.assertEqual(len(detailed["overlap_details"]), 1)
+        row = detailed["overlap_details"][0]
+        self.assertEqual(row["container"], "other")
+        self.assertEqual(row["source"], source)
+        self.assertFalse(row["writable"])
+        self.assertEqual({v["volume"] for v in row["matches"]}, set(m.VOLUMES))
+        self.assertNotIn("/unrelated", json.dumps(detailed))
+        obs = list(self.observation())
+        obs[4] = detailed
+        self.assertFalse(m.evaluate(obs)["quiescent"])

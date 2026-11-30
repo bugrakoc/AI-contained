@@ -239,7 +239,9 @@ def parser():
     p = argparse.ArgumentParser(description=__doc__)
     sub = p.add_subparsers(dest="command", required=True)
     sub.add_parser("status", help="Inspect the known legacy services")
-    sub.add_parser("adopt-quiescence-preview", help="Inspect live shutdown prerequisites; no stop")
+    quiescence = sub.add_parser("adopt-quiescence-preview", help="Inspect live shutdown prerequisites; no stop")
+    quiescence.add_argument("--show-overlap-details", action="store_true",
+                            help="Include private container names and paths for overlapping binds only")
     sub.add_parser("doctor", help="Check rootless/SELinux and inventory legacy resources")
     adopt = sub.add_parser("adopt-preview", help="Read-only detailed transition proposal; no migration")
     adopt.add_argument("--mode", choices=("cpu", "nvidia"), required=True)
@@ -379,7 +381,7 @@ def main(argv=None):
         elif args.command == "adopt-quiescence-preview":
             report["quiescence_check"] = migration_quiescence.check(
                 lambda *a: checked(run, "systemctl", "--user", *a),
-                lambda *a: podman(run, *a))
+                lambda *a: podman(run, *a), show_details=args.show_overlap_details)
             code = 0 if report["quiescence_check"]["legacy_baseline_matches"] else 1
         elif args.command == "status":
             report["services"] = status(run, inv)
