@@ -4,6 +4,9 @@ import asyncio
 import json
 import os
 import stat
+import sys
+from importlib.util import find_spec
+from pathlib import Path
 
 import execution_relay
 from execution_guard import ExecutionRouteGuard
@@ -52,7 +55,20 @@ def prepare_environment():
     )
 
 
+def check_backend_import():
+    # Direct script execution puts /opt/ai-contained on sys.path rather
+    # than the WORKDIR. Preserve the local policy module directory first.
+    backend = Path("/app/backend")
+    sys.path.insert(1, str(backend))
+    spec = find_spec("open_webui")
+    locations = [] if spec is None else (spec.submodule_search_locations or [])
+    if not any(Path(location).resolve() == (backend / "open_webui").resolve()
+               for location in locations):
+        raise RuntimeError("Expected bundled Open WebUI backend on Python import path")
+
+
 async def main():
+    check_backend_import()
     prepare_environment()
     relay = await asyncio.start_server(execution_relay.relay, execution_relay.HOST,
                                        execution_relay.PORT, backlog=32)
@@ -90,4 +106,8 @@ async def main():
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    if sys.argv[1:] == ["--check-imports"]:
+        check_backend_import()
+        print("PASS packaged backend import resolution")
+    else:
+        asyncio.run(main())
