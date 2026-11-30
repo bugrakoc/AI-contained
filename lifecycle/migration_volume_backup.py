@@ -28,7 +28,12 @@ if os.getuid()!=0:
     raise SystemExit(2)
 action=sys.argv[2]
 path,archive=map(Path,sys.argv[3:5])
-if action=='create':
+if action=='inventory':
+    entries=a.inventory(path)
+    result={'inventory_sha256':a.digest_json(entries),
+            'entries':len(entries['entries']),
+            'symlinks':sum('target' in item for item in entries['entries'].values())}
+elif action=='create':
     result=a.create(path,archive)
 elif action=='restore':
     receipt=json.loads(sys.argv[5])
@@ -136,6 +141,46 @@ class Backups:
             archive = self.archives / (key + ".tar")
             receipt = worker(self.podman, "create", path, archive)
             self.check()
+            cfg.write_exclusive(self.archives / (key + ".json"),
+                                json.dumps(receipt, sort_keys=True).encode())
+            self.receipts[key] = receipt
+
+    def verify_existing(self, key, receipt):
+        self.check()
+        path, _ = self.source(key)
+        actual = worker(self.podman, "verify", path, self.archives / (key + ".tar"), receipt)
+        if actual != {"inventory_sha256": receipt["inventory_sha256"]}:
+            raise Error("Existing backup or original inventory changed: " + key)
+        return self.check()
+
+    def resume(self, existing, pending):
+        """Explicitly approved incomplete prefix only; never overwrite files."""
+        self.check()
+        cfg.safe_dir(self.archives, private=True)
+        if (set(existing) != set(KEYS[:len(existing)]) or
+                set(pending) != set(KEYS) - set(existing) or not existing or not pending):
+            raise Error("Invalid backup continuation partition")
+        wanted = {key + suffix for key in existing for suffix in (".tar", ".json")}
+        if {p.name for p in self.archives.iterdir()} != wanted:
+            raise Error("Unexpected existing archive inventory")
+        sources = {key: self.source(key) for key in KEYS}
+        capacity(self.podman, self.root, sources)
+        for key, receipt in sorted(existing.items()):
+            raw, mode = cfg.read_file(self.archives / (key + ".json"), private=True)
+            if mode != 0o600 or json.loads(raw) != receipt:
+                raise Error("Existing receipt changed")
+            self.verify_existing(key, receipt)
+            self.receipts[key] = receipt
+        for key in sorted(pending):
+            self.check()
+            path, _ = self.source(key)
+            current = worker(self.podman, "inventory", path, self.archives / (key + ".tar"))
+            if current != pending[key]:
+                raise Error("Pending source changed after review: " + key)
+            receipt = worker(self.podman, "create", path, self.archives / (key + ".tar"))
+            self.check()
+            if receipt["inventory_sha256"] != current["inventory_sha256"]:
+                raise Error("Source changed during continuation: " + key)
             cfg.write_exclusive(self.archives / (key + ".json"),
                                 json.dumps(receipt, sort_keys=True).encode())
             self.receipts[key] = receipt

@@ -53,11 +53,66 @@ def member_path(name):
 
 
 def symlink_target(name):
-    # Deliberately conservative: links using .. or absolute paths are not
-    # silently rewritten or omitted. Stop and review those volumes separately.
-    if member_path(name) == ".":
-        raise Error("Unsupported symbolic link target")
+    # Link text is not a member name. Preserve it verbatim; validate its
+    # resolution against the complete inventory below, never the host FS.
+    if (not isinstance(name, str) or not name or name.startswith("/")
+            or "\\" in name or any(ord(c) < 32 or ord(c) == 127 for c in name)
+            or any(not p for p in name.removesuffix("/").split("/"))):
+        raise Error("Unsupported symbolic link target syntax")
     return name
+
+
+def validate_symlinks(nodes):
+    """Resolve links in a closed archive tree, not via os.path.realpath.
+
+    A parent component is interpreted AFTER expanding earlier links.
+    Missing nodes, loops, non-directory traversal, and escaping the root
+    are refused. No extraction member may have a symlink parent.
+    """
+    for name, (kind, _) in nodes.items():
+        if name != "." and any(nodes.get(str(p), (None, None))[0] != "dir"
+                               for p in Path(name).parents):
+            raise Error("Archive member has non-directory or missing parent")
+        if kind != "symlink":
+            continue
+        resolved = name.split("/")[:-1]
+        pending = symlink_target(nodes[name][1]).split("/")
+        expansions = 0
+        steps = 0
+        while pending:
+            steps += 1
+            if steps > 8192:
+                raise Error("Excessive symbolic link resolution")
+            part, pending = pending[0], pending[1:]
+            if part in (".", ""):
+                continue
+            if part == "..":
+                if not resolved:
+                    raise Error("Symbolic link escapes volume root")
+                resolved.pop()
+                continue
+            path = "/".join(resolved + [part])
+            node = nodes.get(path)
+            if node is None:
+                raise Error("Symbolic link target missing from volume inventory")
+            typ, link = node
+            if typ == "symlink":
+                expansions += 1
+                if expansions > 40:
+                    raise Error("Cyclic or excessive symbolic link chain")
+                pending = symlink_target(link).split("/") + pending
+            else:
+                if pending and typ != "dir":
+                    raise Error("Symbolic link traverses non-directory")
+                resolved.append(part)
+        # A directory link may resolve to the volume root. No extraction
+        # can traverse it because member-parent validation above is strict.
+
+
+def inventory_nodes(entries):
+    kinds = {stat.S_IFDIR: "dir", stat.S_IFREG: "file", stat.S_IFLNK: "symlink"}
+    return {name: (kinds[item["kind"]], item.get("target"))
+            for name, item in entries.items()}
 
 
 def nested_mounts(root):
@@ -122,6 +177,7 @@ def inventory(root):
             raise Error("Hard link outside archived volume")
         if len(paths) > 1:
             groups.append(sorted(name for name, _ in paths))
+    validate_symlinks(inventory_nodes(entries))
     return {"entries": entries, "hardlinks": sorted(groups)}
 
 
@@ -151,22 +207,18 @@ def archive_members(stream, limit):
                 symlink_target(item.linkname)
             elif item.islnk():
                 target = member_path(item.linkname)
-                if target not in members or members[target] != "file":
+                if target not in members or members[target][0] != "file":
                     raise Error("Unsafe hard link target or ordering")
             elif item.isreg():
                 logical += item.size
                 if logical > limit:
                     raise Error("Archive logical size exceeds reviewed limit")
-            members[name] = ("dir" if item.isdir() else "file" if item.isreg()
-                             else "link")
-    if members.get(".") != "dir":
+            kind = ("dir" if item.isdir() else "file" if item.isreg()
+                    else "symlink" if item.issym() else "hardlink")
+            members[name] = (kind, item.linkname if item.issym() else None)
+    if members.get(".") != ("dir", None):
         raise Error("Missing archive root directory")
-    for name in members:
-        if name == ".":
-            continue
-        for parent in Path(name).parents:
-            if members.get(str(parent)) != "dir":
-                raise Error("Archive member has non-directory or missing parent")
+    validate_symlinks(members)
     stream.seek(0)
     return len(members)
 

@@ -15,7 +15,7 @@ import time
 # Keep read-only previews free of repository bytecode writes.
 sys.dont_write_bytecode = True
 from lifecycle import preview as configuration
-from lifecycle import install_checks, core_build, execution_build, adoption_preview, adoption_checks, backup_preview, migration_transaction, migration_config, migration_storage, migration_quiescence, migration_prepare, migration_commands, migration_recovery, migration_continue
+from lifecycle import install_checks, core_build, execution_build, adoption_preview, adoption_checks, backup_preview, migration_transaction, migration_config, migration_storage, migration_quiescence, migration_prepare, migration_commands, migration_recovery, migration_continue, migration_backup_continue
 
 M1 = "ai-contained-m1"
 M2 = "ai-contained-m2"
@@ -265,6 +265,8 @@ def parser():
     sub.add_parser("adopt-recover-legacy", help="Authorize return to M2 before M3 activation")
     sub.add_parser("adopt-continue-preview", help="Review exact pending-stop reconciliation")
     sub.add_parser("adopt-continue", help="Authorize pending-stop reconciliation and verified backups")
+    sub.add_parser("adopt-backup-continue-preview", help="Verify existing archives and inspect pending source inventories")
+    sub.add_parser("adopt-backup-continue", help="Authorize completion of the reviewed partial backup")
     plan = sub.add_parser("plan", help="Produce a non-executable, read-only preflight report")
     plan.add_argument("operation", choices=("install", "adopt"))
     plan.add_argument("--mode", choices=("cpu", "nvidia"))
@@ -360,6 +362,53 @@ def main(argv=None):
             return 1
         inv = inventory(config, run)
         report["inventory"] = inv
+        if args.command in ("adopt-backup-continue-preview", "adopt-backup-continue"):
+            root = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "ai-contained/backups/m3-adoption"
+            pquery = lambda *a: podman(run, *a)
+            squery = lambda *a: checked(run, "systemctl", "--user", *a)
+            def legacy_inventory():
+                host(run)
+                return adoption(config, inventory(config, run), run)
+            # Read-only worker may take longer than the metadata query limit.
+            # Use a bounded runner without writing diagnostics during preview.
+            def preview_podman(*a):
+                if len(a) == 10 and a[:5] == ("unshare", "python3", "-B", "-c",
+                                                migration_backup_continue.vol.WORKER):
+                    if a[6] not in ("verify", "inventory"):
+                        raise PreflightError("Read-only backup preview refuses mutation")
+                    result = subprocess.run(("podman", "--remote=false", *a),
+                        capture_output=True, text=True, timeout=600, check=False, stdin=subprocess.DEVNULL)
+                    if result.returncode:
+                        # Only known policy errors, no private file names.
+                        allowed = ("Unsupported symbolic link target syntax",
+                                   "Symbolic link escapes volume root",
+                                   "Symbolic link target missing from volume inventory",
+                                   "Cyclic or excessive symbolic link chain",
+                                   "Symbolic link traverses non-directory")
+                        last = result.stderr.strip().splitlines()[-1:] 
+                        for reason in allowed:
+                            if last and last[0].endswith(": " + reason):
+                                raise PreflightError(reason)
+                        raise PreflightError("Read-only archive/source verification failed")
+                    return result.stdout.strip()
+                return pquery(*a)
+            reviewed = migration_backup_continue.proposal(config, root, squery, preview_podman, legacy_inventory)
+            phrase = "FINISH-BACKUP " + reviewed["plan_sha256"]
+            print(json.dumps({"read_only": True, "backup_continuation": reviewed, "approval_phrase": phrase,
+                              "effects": ["Reverify existing archive pairs; create only missing archives",
+                                          "Verify all four archives and four disposable restorations",
+                                          "No deployment startup or host changes"]}, indent=2, sort_keys=True), flush=True)
+            if args.command == "adopt-backup-continue-preview":
+                return 0
+            if not sys.stdin.isatty() or not sys.stdout.isatty():
+                raise PreflightError("Interactive human approval required for backup continuation")
+            commands = migration_commands.Commands(root, pquery)
+            result = migration_backup_continue.execute(config, root, reviewed,
+                input("Type the exact FINISH-BACKUP phrase: "), squery, commands.systemd,
+                commands.podman, legacy_inventory)
+            print(json.dumps({"preparation_complete": True, "journal": result,
+                              "activation_authorized": False}, indent=2, sort_keys=True), flush=True)
+            return 0
         if args.command in ("adopt-continue-preview", "adopt-continue"):
             root = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "ai-contained/backups/m3-adoption"
             pquery = lambda *a: podman(run, *a)

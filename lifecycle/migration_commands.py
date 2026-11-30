@@ -69,7 +69,7 @@ class Commands:
             return self.run(("podman", "--remote=false", *args), self.root, 120)
         if args[:4] == ("unshare", "python3", "-B", "-c") and len(args) >= 5 and args[4] == vol.WORKER:
             if (len(args) != 10 or args[5] != str(vol.ROOT) or
-                    args[6] not in ("create", "restore", "verify") or
+                    args[6] not in ("create", "restore", "verify", "inventory") or
                     Path(args[8]).parent != self.root / "archives" or
                     Path(args[8]).name not in {key + ".tar" for key in vol.KEYS}):
                 raise Error("Unreviewed archive worker invocation")

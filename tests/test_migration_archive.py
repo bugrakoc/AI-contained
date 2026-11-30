@@ -118,3 +118,43 @@ class MigrationArchiveTests(unittest.TestCase):
             p.chmod(0o644)
             with self.assertRaisesRegex(m.Error, "Unsafe archive file"):
                 m.verified_stream(p)
+
+    def test_internal_parent_link_roundtrip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source, target = root / "source", root / "target"
+            source.mkdir()
+            target.mkdir()
+            (source / "blobs").mkdir()
+            (source / "blobs/data").write_bytes(b"fixture")
+            (source / "snapshots/rev").mkdir(parents=True)
+            (source / "snapshots/rev/model").symlink_to("../../blobs/data")
+            (source / "current").symlink_to("snapshots/rev")
+            archive = root / "backup.tar"
+            receipt = m.create(source, archive)
+            m.restore_empty(target, archive, receipt)
+            self.assertEqual(os.readlink(target / "snapshots/rev/model"), "../../blobs/data")
+            self.assertEqual(m.inventory(source), m.inventory(target))
+
+    def test_link_graph_refuses_escape_after_expansion(self):
+        root = (".", tarfile.DIRTYPE, "")
+        directory = ("nested", tarfile.DIRTYPE, "")
+        for items in (
+            [root, directory, ("nested/up", tarfile.SYMTYPE, ".."),
+             ("escape", tarfile.SYMTYPE, "nested/up/../outside")],
+            [root, ("a", tarfile.SYMTYPE, "b"), ("b", tarfile.SYMTYPE, "a")],
+            [root, ("a", tarfile.SYMTYPE, "missing")],
+            [root, ("a", tarfile.REGTYPE, ""), ("b", tarfile.SYMTYPE, "a/../a")],
+            [root, directory, ("nested/link", tarfile.SYMTYPE, "../../outside")],
+        ):
+            with self.assertRaises(m.Error):
+                m.archive_members(make_tar(items), 100)
+
+    def test_relative_link_chain_checked_in_inventory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            (p / "nested").mkdir()
+            (p / "nested/up").symlink_to("..")
+            (p / "escape").symlink_to("nested/up/../outside")
+            with self.assertRaisesRegex(m.Error, "escapes volume root"):
+                m.inventory(p)
