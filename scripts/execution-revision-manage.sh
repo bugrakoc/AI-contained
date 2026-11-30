@@ -104,26 +104,41 @@ def atomic(path, data):
         if os.path.exists(tmp):
             os.unlink(tmp)
 
+def original_backup():
+    st = backup.lstat()
+    if (not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid()
+            or stat.S_IMODE(st.st_mode) != 0o700):
+        raise RuntimeError("Invalid private original Quadlet backup")
+    for name in names:
+        st = (backup / name).lstat()
+        if (not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid()
+                or stat.S_IMODE(st.st_mode) & 0o077):
+            raise RuntimeError("Invalid original Quadlet backup file")
+    return tuple(read(backup / name) for name in names)
+
 current = tuple(read(qdir / name) for name in names)
-if phase == "preflight":
-    if backup.exists() or backup.is_symlink():
-        raise RuntimeError("Existing R2 backup; refusing overwrite")
+if phase in ("preflight", "backup"):
     revised(current)
     if not backup.parent.is_dir() or backup.parent.is_symlink():
         raise RuntimeError("Invalid private backup parent")
-elif phase == "backup":
-    revised(current)
-    backup.mkdir(mode=0o700)
-    for name, data in zip(names, current):
-        with (backup / name).open("xb") as f:
-            f.write(data)
-            f.flush()
-            os.fsync(f.fileno())
-    print("Original Quadlets backed up:", backup)
+    if backup.exists() or backup.is_symlink():
+        original = original_backup()
+        if current != original:
+            raise RuntimeError("Current Quadlets differ from original R1 backup; refusing reactivation")
+        if phase == "backup":
+            print("Reusing unchanged original Quadlet backup:", backup)
+    elif phase == "backup":
+        backup.mkdir(mode=0o700)
+        for name, data in zip(names, current):
+            with (backup / name).open("xb") as f:
+                f.write(data)
+                f.flush()
+                os.fsync(f.fileno())
+        print("Original Quadlets backed up:", backup)
 else:
     if not backup.is_dir() or backup.is_symlink():
         raise RuntimeError("Missing original Quadlet backup")
-    original = tuple(read(backup / name) for name in names)
+    original = original_backup()
     new = revised(original)
     for current_data, old_data, new_data in zip(current, original, new):
         if current_data not in (old_data, new_data):
@@ -143,7 +158,7 @@ PY
 if [[ $action == activate ]]; then
     quadlets preflight
     echo 'Stop WebUI then inference. Activate exact tested R2 image IDs; set explicit NVIDIA mode.'
-    echo 'Preserve existing volumes, limits, secrets and running Execution. Back up original Quadlets.'
+    echo 'Preserve existing volumes, limits, secrets and running Execution. Back up original Quadlets or reuse the byte-identical private backup.'
     read -r -p 'Type ACTIVATE-R2 to continue: ' answer
     [[ "$answer" == ACTIVATE-R2 ]] || exit 1
     quadlets backup
