@@ -153,6 +153,19 @@ class Journal:
     def read(self):
         return validate_state(_read(self.root), self.plan_digest)
 
+    def reconcile_pending(self, step, observed, verify):
+        # Only caller with lock and durable reconciliation intent may use.
+        # Never invoke or replay the pending mutation.
+        state = self.read()
+        if step != "stop_legacy" or state != observed or state["pending"] != step:
+            raise core_build.BuildError("Pending stop reconciliation mismatch")
+        if verify() is not True or self.read() != state:
+            raise core_build.BuildError("Reconciled stop postcondition not verified")
+        state["completed"].append(step)
+        state["pending"] = None
+        _write(self.root, state)
+        return state
+
     def advance(self, step, operation, verify):
         state = self.read()
         count = len(state["completed"])

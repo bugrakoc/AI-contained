@@ -52,7 +52,8 @@ class Commands:
 
     def systemd(self, *args):
         if args not in (("daemon-reload",), ("stop", *tx.OLD),
-                        ("start", "ai-contained-m2.target")):
+                        ("start", "ai-contained-m2.target"),
+                        ("reset-failed", "ai-contained-m2-execution.service")):
             raise Error("Unreviewed systemd mutation")
         return self.run(("systemctl", "--user", *args), self.root, 600)
 

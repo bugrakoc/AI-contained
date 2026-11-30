@@ -15,7 +15,7 @@ import time
 # Keep read-only previews free of repository bytecode writes.
 sys.dont_write_bytecode = True
 from lifecycle import preview as configuration
-from lifecycle import install_checks, core_build, execution_build, adoption_preview, adoption_checks, backup_preview, migration_transaction, migration_config, migration_storage, migration_quiescence, migration_prepare, migration_commands, migration_recovery
+from lifecycle import install_checks, core_build, execution_build, adoption_preview, adoption_checks, backup_preview, migration_transaction, migration_config, migration_storage, migration_quiescence, migration_prepare, migration_commands, migration_recovery, migration_continue
 
 M1 = "ai-contained-m1"
 M2 = "ai-contained-m2"
@@ -263,6 +263,8 @@ def parser():
     prepare.add_argument("--allow-stopped-bind-container", action="append", default=[], metavar="FULL_ID")
     sub.add_parser("adopt-recovery-status", help="Inspect existing preparation and recovery eligibility")
     sub.add_parser("adopt-recover-legacy", help="Authorize return to M2 before M3 activation")
+    sub.add_parser("adopt-continue-preview", help="Review exact pending-stop reconciliation")
+    sub.add_parser("adopt-continue", help="Authorize pending-stop reconciliation and verified backups")
     plan = sub.add_parser("plan", help="Produce a non-executable, read-only preflight report")
     plan.add_argument("operation", choices=("install", "adopt"))
     plan.add_argument("--mode", choices=("cpu", "nvidia"))
@@ -358,6 +360,31 @@ def main(argv=None):
             return 1
         inv = inventory(config, run)
         report["inventory"] = inv
+        if args.command in ("adopt-continue-preview", "adopt-continue"):
+            root = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "ai-contained/backups/m3-adoption"
+            pquery = lambda *a: podman(run, *a)
+            squery = lambda *a: checked(run, "systemctl", "--user", *a)
+            def legacy_inventory():
+                host(run)
+                return adoption(config, inventory(config, run), run)
+            reviewed = migration_continue.proposal(config, root, squery, pquery, legacy_inventory)
+            phrase = "CONTINUE " + reviewed["plan_sha256"]
+            print(json.dumps({"read_only": True, "continuation": reviewed, "approval_phrase": phrase,
+                              "effects": ["Record reviewed shutdown evidence; reset only legacy Execution failed state",
+                                          "Verify strict quiescence; finish backups and disposable restore",
+                                          "No M2 or M3 startup; retain original preparation plan"]},
+                             indent=2, sort_keys=True), flush=True)
+            if args.command == "adopt-continue-preview":
+                return 0
+            if not sys.stdin.isatty() or not sys.stdout.isatty():
+                raise PreflightError("Interactive human approval required for continuation")
+            commands = migration_commands.Commands(root, pquery)
+            result = migration_continue.execute(config, root, reviewed,
+                input("Type the exact CONTINUE phrase: "), squery, commands.systemd,
+                commands.podman, legacy_inventory)
+            print(json.dumps({"preparation_complete": True, "journal": result,
+                              "activation_authorized": False}, indent=2, sort_keys=True), flush=True)
+            return 0
         if args.command in ("adopt-prepare-preview", "adopt-prepare",
                             "adopt-recovery-status", "adopt-recover-legacy"):
             pquery = lambda *a: podman(run, *a)
