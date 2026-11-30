@@ -1,0 +1,226 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-only
+# Disposable native WebUI machine integration test. No real Core data or network.
+set -euo pipefail
+[[ $EUID != 0 && "$(podman info --format '{{.Host.Security.Rootless}}')" == true ]] || { echo 'Rootless Podman required.' >&2; exit 1; }
+[[ "$(getenforce)" == Enforcing ]] || { echo 'SELinux must be enforcing.' >&2; exit 1; }
+server_image=localhost/ai-contained-execution:m2-candidate
+client_image=localhost/ai-contained-webui:m1
+podman image exists "$server_image"
+podman image exists "$client_image"
+umask 077
+shared=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/ai-contained-m2-uds.XXXXXXXX")
+server="ai-contained-m2-uds-test-${shared##*.}"
+started=false
+relay_dir=''
+cleanup() {
+    if [[ $started == true ]]; then
+        podman rm -f "$server" >/dev/null || { echo "Cleanup failed: $server; retained $shared" >&2; return 1; }
+    fi
+    rm -rf -- "$shared"
+    if [[ -n "$relay_dir" ]]; then rm -rf -- "$relay_dir"; fi
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+relay_dir=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/ai-contained-m2-relay.XXXXXXXX")
+cp -- "$(dirname "$0")/../core/execution_relay.py" "$relay_dir/relay.py"
+# Owner is mapped container UID 0, group is mapped GID 0.
+# Server UID 1001 uses GID 0; client UID 0 can traverse.
+chmod 0770 "$shared"
+export OPEN_TERMINAL_API_KEY
+OPEN_TERMINAL_API_KEY=$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')
+podman run -d --name "$server" --pull=never --network=none --read-only \
+    --cap-drop=all --security-opt=no-new-privileges --init \
+    --memory=1g --memory-swap=1g --pids-limit=96 \
+    --tmpfs /home/user:rw,nosuid,nodev,noexec,size=128m,mode=1777 \
+    -v "$shared:/ipc:rw,z" \
+    -e OPEN_TERMINAL_API_KEY \
+    -e OPEN_TERMINAL_ENABLE_BROWSER=false -e OPEN_TERMINAL_ENABLE_DESKTOP=false \
+    -e OPEN_TERMINAL_ENABLE_AGENTS=false -e OPEN_TERMINAL_ENABLE_NOTEBOOKS=false \
+    -e OPEN_TERMINAL_MULTI_USER=false -e OPEN_TERMINAL_BROWSER_NO_SANDBOX=false \
+    -e OPEN_TERMINAL_MAX_SESSIONS=4 \
+    "$server_image" >/dev/null
+started=true
+for ((i=0;i<45;i++)); do
+    if podman exec "$server" python -c 'import os,stat; p="/ipc/terminal.sock"; assert stat.S_ISSOCK(os.lstat(p).st_mode); os.chmod(p,0o660)' 2>/dev/null; then
+        break
+    fi
+    if [[ "$(podman inspect --format '{{.State.Running}}' "$server")" != true ]]; then
+        podman logs "$server" >&2
+        exit 1
+    fi
+    sleep 1
+done
+podman exec "$server" python -c 'import os,stat; p="/ipc/terminal.sock"; s=os.lstat(p); assert stat.S_ISSOCK(s.st_mode) and stat.S_IMODE(s.st_mode)==0o660'
+echo "Server SELinux: $(podman inspect --format '{{.ProcessLabel}}' "$server")"
+podman run --rm -i --pull=never --network=none --read-only \
+    --cap-drop=all --security-opt=no-new-privileges --init \
+    --memory=4g --memory-swap=4g --pids-limit=256 \
+    --tmpfs /app/backend/data:rw,nosuid,nodev,size=512m \
+    --tmpfs /cache:rw,nosuid,nodev,size=512m \
+    --user 0:0 -v "$shared:/ipc:ro,z" -v "$relay_dir/relay.py:/relay.py:ro,Z" -e OPEN_TERMINAL_API_KEY \
+    --entrypoint python "$client_image" - <<'PY'
+import asyncio
+import json
+import os
+import secrets
+import subprocess
+import sys
+from pathlib import Path
+
+import aiohttp
+
+# Only synthetic credentials and temporary state. No published ports.
+email = "m2-smoke@example.invalid"
+password = secrets.token_urlsafe(32)
+key = os.environ["OPEN_TERMINAL_API_KEY"]
+machine_id = "ai-contained-execution"
+os.environ.update(
+    WEBUI_SECRET_KEY=secrets.token_urlsafe(48),
+    WEBUI_ADMIN_EMAIL=email,
+    WEBUI_ADMIN_PASSWORD=password,
+    ENABLE_PLUGINS="true",
+    ENABLE_TOOL_SERVERS="true",
+    ENABLE_TOOLS="false",
+    ENABLE_FUNCTIONS="false",
+    ENABLE_PIP_INSTALL_FRONTMATTER_REQUIREMENTS="false",
+    ENABLE_PERSISTENT_CONFIG="false",
+    ENABLE_OLLAMA_API="false",
+    ENABLE_OPENAI_API="false",
+    ENABLE_CODE_EXECUTION="false",
+    ENABLE_CODE_INTERPRETER="false",
+    ENABLE_WEB_SEARCH="false",
+    ENABLE_SIGNUP="false",
+    ENABLE_TITLE_GENERATION="false",
+    ENABLE_TAGS_GENERATION="false",
+    ENABLE_FOLLOW_UP_GENERATION="false",
+    ENABLE_AUTOCOMPLETE_GENERATION="false",
+    AIOHTTP_CLIENT_ALLOW_REDIRECTS="false",
+    TOOL_SERVER_CONNECTIONS="[]",
+    STATIC_DIR="/tmp/ai-contained-static",
+    MACHINE_CONNECTIONS=json.dumps([{
+        "id": machine_id, "name": "Execution smoke test",
+        "url": "http://127.0.0.1:18081", "path": "/openapi.json",
+        "enabled": True, "server_type": "terminal", "auth_type": "bearer",
+        "key": key, "forward_cookies": False,
+        "config": {"access_grants": [], "working_directory_context": True},
+    }]),
+)
+assert os.statvfs("/ipc").f_flag & os.ST_RDONLY
+assert not Path("/dev/nvidia0").exists()
+
+async def main():
+    relay = subprocess.Popen([sys.executable, "/relay.py"])
+    server = None
+    task = None
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as client:
+            for _ in range(40):
+                if relay.poll() is not None:
+                    raise RuntimeError("Relay exited")
+                try:
+                    async with client.get("http://127.0.0.1:18081/health") as response:
+                        assert response.status == 200
+                    break
+                except aiohttp.ClientConnectionError:
+                    await asyncio.sleep(0.25)
+            else:
+                raise RuntimeError("Relay startup timed out")
+            from open_webui.main import app
+            from open_webui.models.users import Users
+            from open_webui.models.config import Config
+            from open_webui.utils.tools import get_machine_tools, get_machines
+            from open_webui.env import ENABLE_TOOL_SERVERS, ENABLE_TOOLS, ENABLE_FUNCTIONS
+            from starlette.requests import Request
+            import uvicorn
+
+            assert ENABLE_TOOL_SERVERS and not ENABLE_TOOLS and not ENABLE_FUNCTIONS
+            server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=18080,
+                                                   workers=1, lifespan="on",
+                                                   proxy_headers=False, access_log=False))
+            task = asyncio.create_task(server.serve())
+            for _ in range(600):
+                if task.done():
+                    await task
+                    raise RuntimeError("WebUI exited before readiness")
+                if server.started:
+                    break
+                await asyncio.sleep(0.5)
+            else:
+                raise RuntimeError("WebUI startup timed out")
+            base = "http://127.0.0.1:18080"
+            async with client.get(base + "/health") as response:
+                assert response.status == 200, response.status
+            async with client.get(base + "/api/v1/machines/") as response:
+                assert response.status in (401, 403), response.status
+            print("PASS native WebUI health and unauthenticated machine denial")
+            async with client.post(base + "/api/v1/auths/signin",
+                                   json={"email": email, "password": password}) as response:
+                assert response.status == 200, response.status
+                auth = await response.json()
+            headers = {"Authorization": "Bearer " + auth["token"]}
+            async with client.get(base + "/api/v1/machines/", headers=headers) as response:
+                assert response.status == 200, response.status
+                machines = await response.json()
+            assert [m["id"] for m in machines] == [machine_id]
+            assert "key" not in machines[0]
+            print("PASS authenticated discovery of fixed Execution connection")
+            async with client.get(base + "/api/config", headers=headers) as response:
+                assert response.status == 200, response.status
+                features = (await response.json())["features"]
+            assert features["enable_tool_servers"] is True
+            assert features["enable_machines"] is True
+            assert features["enable_tools"] is False
+            assert features["enable_functions"] is False
+            print("PASS WebUI machine feature enabled; custom tools/functions disabled")
+            async with client.post(base + "/api/v1/machines/" + machine_id + "/execute?wait=5",
+                                   headers=headers,
+                                   json={"command": "printf M2_NATIVE_PROXY_OK"}) as response:
+                assert response.status == 200, response.status
+                result = await response.json()
+            assert result["exit_code"] == 0 and "M2_NATIVE_PROXY_OK" in str(result["output"])
+            print("PASS native WebUI authenticated machine proxy")
+            # Exercise the exact native server-side tool loader and callable without
+            # requiring a model, inference network, or real chat database.
+            user = await Users.get_user_by_id(auth["id"])
+            assert user is not None and user.role == "admin"
+            request = Request({
+                "type": "http", "http_version": "1.1", "method": "POST",
+                "scheme": "http", "path": "/api/chat/completions",
+                "headers": [(b"authorization", headers["Authorization"].encode())],
+                "query_string": b"", "server": ("127.0.0.1", 18080),
+                "client": ("127.0.0.1", 12345), "app": app,
+            })
+            assert len(await Config.get("machines.connections")) == 1
+            discovered = await get_machines(request)
+            assert [m["id"] for m in discovered] == [machine_id]
+            loaded = await get_machine_tools(request, machine_id, user, {"__metadata__": {}})
+            tools, _ = loaded
+            assert "run_command" in tools
+            result = await tools["run_command"]["callable"](command="printf M2_NATIVE_TOOL_OK")
+            output = result[0] if isinstance(result, tuple) else result
+            assert isinstance(output, dict) and output["exit_code"] == 0 and "M2_NATIVE_TOOL_OK" in str(output["output"])
+            print("PASS native WebUI OpenAPI tool discovery and run_command callable")
+    finally:
+        try:
+            if server is not None:
+                server.should_exit = True
+            if task is not None:
+                try:
+                    await asyncio.wait_for(task, 25)
+                except asyncio.TimeoutError:
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
+        finally:
+            relay.terminate()
+            try:
+                relay.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                relay.kill()
+                relay.wait()
+
+asyncio.run(main())
+PY
+unset OPEN_TERMINAL_API_KEY
+echo 'Disposable native WebUI integration smoke passed; no production data modified.'
