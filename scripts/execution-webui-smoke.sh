@@ -27,6 +27,7 @@ relay_dir=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/ai-contained-m2-relay.XXXXXXXX")
 cp -- "$(dirname "$0")/../core/execution_relay.py" "$relay_dir/relay.py"
 cp -- "$(dirname "$0")/../core/execution_guard.py" "$relay_dir/execution_guard.py"
 cp -- "$(dirname "$0")/../core/execution_paths.py" "$relay_dir/execution_paths.py"
+cp -- "$(dirname "$0")/../core/execution_response_policy.py" "$relay_dir/execution_response_policy.py"
 cp -- "$(dirname "$0")/../core/execution_http_policy.py" "$relay_dir/execution_http_policy.py"
 cp -- "$(dirname "$0")/../core/execution_schema_policy.py" "$relay_dir/execution_schema_policy.py"
 cp -- "$(dirname "$0")/../core/execution_openapi_reviewed.json" "$relay_dir/execution_openapi_reviewed.json"
@@ -182,8 +183,56 @@ async def test_http_policy():
         for runner in reversed(runners):
             await runner.cleanup()
 
+async def test_response_policy():
+    from execution_guard import ExecutionRouteGuard
+    from execution_response_policy import SECURITY_HEADERS
+    # A synthetic ASGI upstream isolates malicious response handling from
+    # the real machine. No browser or script execution is involved.
+    async def run_case(status, media, body, path="/files/read", query=b""):
+        result = []
+        async def fake(scope, receive, send):
+            await send({"type": "http.response.start", "status": status,
+                        "headers": [(b"content-type", media),
+                                    (b"set-cookie", b"synthetic=bad"),
+                                    (b"location", b"http://127.0.0.1:18082/trap"),
+                                    (b"refresh", b"0; url=/trap"),
+                                    (b"content-security-policy", b"default-src *"),
+                                    (b"content-disposition", b"inline"),
+                                    (b"access-control-allow-origin", b"*")]})
+            await send({"type": "http.response.body", "body": body})
+        async def receive():
+            return {"type": "http.request", "body": b""}
+        async def send(message):
+            result.append(message)
+        await ExecutionRouteGuard(fake)({
+            "type": "http", "method": "GET",
+            "path": "/api/v1/machines/ai-contained-execution" + path,
+            "query_string": query,
+        }, receive, send)
+        assert len(result) == 2
+        headers = dict(result[0]["headers"])
+        assert not set(headers) & {b"set-cookie", b"location", b"refresh", b"access-control-allow-origin"}
+        assert all(headers.get(k) == v for k, v in SECURITY_HEADERS)
+        return result[0]["status"], headers, result[1]["body"]
+
+    for status, media in ((302, b"application/json"), (200, b"text/html"),
+                          (200, b"image/svg+xml"), (200, b"application/javascript")):
+        code, headers, body = await run_case(status, media, b"UNSAFE")
+        assert code == 502 and b"UNSAFE" not in body
+    code, headers, body = await run_case(200, b"application/json", b'{"ok":true}')
+    assert code == 200 and body == b'{"ok":true}'
+    assert headers[b"content-type"] == b"application/json"
+    assert b"content-disposition" not in headers
+    code, headers, body = await run_case(200, b"text/html", b"<html>synthetic</html>",
+                                         path="/files/view", query=b"path=artifact.html")
+    assert code == 200 and headers[b"content-type"] == b"application/octet-stream"
+    assert headers[b"content-disposition"].startswith(b"attachment;")
+    assert body == b"<html>synthetic</html>"
+    print("PASS malicious response headers, redirects and active inline content rejected")
+
 async def main():
     await test_http_policy()
+    await test_response_policy()
     relay = subprocess.Popen([sys.executable, "/m2-test/relay.py"])
     server = None
     task = None
@@ -355,7 +404,7 @@ async def main():
             print("PASS native WebUI authenticated machine proxy")
             machine_base = base + "/api/v1/machines/" + machine_id
             blocked_paths = [
-                ("GET", "/files/display"), ("GET", "/files/view"),
+                ("GET", "/files/display"), ("GET", "/files/view?path=test.html&preview=true"),
                 ("GET", "/files/serve/example.html"), ("POST", "/files/preview"),
                 ("GET", "/api/terminals/user/output"), ("POST", "/api/terminals/user/input"),
                 ("POST", "/api/terminals"), ("GET", "/ports"), ("GET", "/proxy/1234/"),
@@ -386,6 +435,26 @@ async def main():
                 assert response.status == 200, response.status
                 assert "cwd" in await response.json()
             print("PASS permitted file write, read and working directory through native proxy")
+            # Synthetic active content is never rendered in the WebUI origin.
+            payload = b"<html><script>window.syntheticTest = true;</script></html>"
+            form = aiohttp.FormData()
+            form.add_field("file", payload, filename="m2-artifact.html", content_type="text/html")
+            async with client.post(machine_base + "/files/upload", headers=headers,
+                                   params={"directory": "."}, data=form) as response:
+                assert response.status == 200, response.status
+                saved = await response.json()
+            assert saved["size"] == len(payload)
+            async with client.get(machine_base + "/files/view", headers=headers,
+                                  params={"path": saved["path"]}) as response:
+                assert response.status == 200, response.status
+                assert response.headers["Content-Type"] == "application/octet-stream"
+                assert response.headers["Content-Disposition"].startswith("attachment;")
+                assert "m2-artifact.html" in response.headers["Content-Disposition"]
+                assert response.headers["X-Content-Type-Options"] == "nosniff"
+                assert "sandbox" in response.headers["Content-Security-Policy"]
+                assert await response.read() == payload
+            print("PASS multipart upload and byte-exact forced attachment download")
+
             # First-message authentication remains in the upstream proxy.
             async with client.ws_connect(machine_base + "/events") as ws:
                 await ws.send_json({"type": "auth", "token": "invalid"})

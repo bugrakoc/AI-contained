@@ -6,6 +6,7 @@ Retain upstream authentication for all admitted requests.
 """
 import json
 from execution_paths import allowed_http, allowed_ws, machine_proxy_path
+from execution_response_policy import download_request_ok, filter_machine_response
 
 MACHINE_ID = "ai-contained-execution"
 MACHINES = "/api/v1/machines"
@@ -56,6 +57,8 @@ def blocked(scope):
             return True
         if kind == "websocket":
             return not allowed_ws(path) or parts[1] == "chats"
+        if path == "/files/view" and not download_request_ok(scope):
+            return True
         return not allowed_http(scope.get("method"), path)
     return False
 
@@ -66,6 +69,10 @@ class ExecutionRouteGuard:
 
     async def __call__(self, scope, receive, send):
         if not blocked(scope):
+            prefix = MACHINES + "/" + MACHINE_ID + "/"
+            if scope["type"] == "http" and scope["path"].startswith(prefix):
+                path = machine_proxy_path(scope["path"][len(prefix):].split("/"))
+                send = filter_machine_response(scope, path, send)
             await self.app(scope, receive, send)
             return
         if scope["type"] == "websocket":

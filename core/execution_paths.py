@@ -16,6 +16,7 @@ TOOL_ROUTES = frozenset({
 SUPPORT_ROUTES = frozenset({
     ("GET", "/health"), ("GET", "/api/config"),
     ("GET", "/files/cwd"), ("POST", "/files/cwd"),
+    ("POST", "/files/upload"), ("GET", "/files/view"),
 })
 PROCESS_ID = r"[0-9]{8}-[0-9]{6}-[0-9a-f]{6}"
 PROCESS_PATH = re.compile(r"/execute/(" + PROCESS_ID + r")(?P<suffix>/input|/status)?")
