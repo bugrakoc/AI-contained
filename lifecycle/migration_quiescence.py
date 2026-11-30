@@ -56,7 +56,8 @@ def overlaps(a, b):
 
 def stopped_state(podman, name):
     # Selected fields only. Never read full container configuration or env.
-    fmt = ('{"id":{{json .Id}},"status":{{json .State.Status}},'
+    # Native Podman Go struct field is ID; JSON key is Id.
+    fmt = ('{"id":{{json .ID}},"status":{{json .State.Status}},'
            '"pid":{{json .State.Pid}},"running":{{json .State.Running}},'
            '"paused":{{json .State.Paused}},"restarting":{{json .State.Restarting}},'
            '"restart_policy":{{json .HostConfig.RestartPolicy.Name}}}')

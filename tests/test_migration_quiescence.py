@@ -163,3 +163,13 @@ class QuiescenceTests(unittest.TestCase):
             return query(*args)
         with self.assertRaises(m.Error):
             m.bind_scan(podman, {"external"}, "/store", allow_stopped=[state["id"]])
+
+    def test_stopped_inspection_uses_native_id_field(self):
+        state = self.stopped_fixture()
+        def podman(*args):
+            self.assertEqual(args[:3], ("container", "inspect", "--format"))
+            self.assertIn("{{json .ID}}", args[3])
+            self.assertNotIn("{{json .Id}}", args[3])
+            self.assertEqual(args[-1], "external")
+            return json.dumps(state)
+        self.assertEqual(m.stopped_state(podman, "external"), state)
