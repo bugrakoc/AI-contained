@@ -1,0 +1,47 @@
+[Unit]
+Description=AI-contained isolated Execution
+PartOf=ai-contained.target
+Requires=ai-contained-ipc.service
+After=ai-contained-ipc.service
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Container]
+ContainerName=ai-contained-execution
+Image=@EXECUTION@
+Pull=never
+Label=io.ai-contained.component=execution
+Network=none
+ReadOnly=true
+DropCapability=all
+NoNewPrivileges=true
+RunInit=true
+PidsLimit=128
+PodmanArgs=--no-hosts --memory=2g --memory-swap=2g
+Tmpfs=/home/user:rw,nosuid,nodev,noexec,size=128m,mode=1777
+Volume=ai-contained-workspace:/home/user/workspace:Z,U,nocopy
+Volume=%t/ai-contained-ipc:/ipc:rw,z
+Secret=ai-contained-execution-key,type=env,target=OPEN_TERMINAL_API_KEY
+Environment=OPEN_TERMINAL_START_DIR=/home/user/workspace
+Environment=OPEN_TERMINAL_FILE_BROWSER_ROOT=/home/user/workspace
+Environment=OPEN_TERMINAL_EXECUTE_TIMEOUT=120
+Environment=OPEN_TERMINAL_MAX_SESSIONS=4
+Environment=OPEN_TERMINAL_ENABLE_BROWSER=false
+Environment=OPEN_TERMINAL_ENABLE_DESKTOP=false
+Environment=OPEN_TERMINAL_ENABLE_AGENTS=false
+Environment=OPEN_TERMINAL_ENABLE_NOTEBOOKS=false
+Environment=OPEN_TERMINAL_MULTI_USER=false
+Environment=OPEN_TERMINAL_BROWSER_NO_SANDBOX=false
+HealthCmd=["python","-c","import httpx; c=httpx.Client(transport=httpx.HTTPTransport(uds='/ipc/terminal.sock'),base_url='http://localhost',timeout=2); assert c.get('/health').status_code==200"]
+HealthInterval=30s
+HealthTimeout=8s
+HealthStartPeriod=60s
+HealthRetries=3
+
+[Service]
+ExecStartPre=/usr/bin/bash @HELPER@ prepare %t/ai-contained-ipc
+ExecStartPost=/usr/bin/bash @HELPER@ ready %t/ai-contained-ipc
+Restart=on-failure
+RestartSec=10
+TimeoutStartSec=180
+TimeoutStopSec=45

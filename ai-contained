@@ -11,6 +11,10 @@ import stat
 import subprocess
 import sys
 
+# Keep read-only previews free of repository bytecode writes.
+sys.dont_write_bytecode = True
+from lifecycle import preview as configuration
+
 M1 = "ai-contained-m1"
 M2 = "ai-contained-m2"
 NAMES = {"inference": M1 + "-inference", "webui": M2 + "-webui",
@@ -238,6 +242,10 @@ def parser():
     plan = sub.add_parser("plan", help="Produce a non-executable, read-only preflight report")
     plan.add_argument("operation", choices=("install", "adopt"))
     plan.add_argument("--mode", choices=("cpu", "nvidia"))
+    render = sub.add_parser("preview", help="Render fresh-install configuration to stdout only")
+    render.add_argument("--mode", choices=("cpu", "nvidia"), required=True)
+    for component, ref in configuration.DEFAULT_REFS.items():
+        render.add_argument("--" + component + "-image", default=ref)
     return p
 
 
@@ -251,6 +259,17 @@ def main(argv=None):
         if not config.is_absolute():
             raise PreflightError("XDG_CONFIG_HOME must be absolute")
         report = {"schema": 1, "read_only": True, "host": host(run)}
+        if args.command == "preview":
+            refs = {c: getattr(args, c + "_image") for c in configuration.COMPONENTS}
+            def inspect(ref):
+                fields = podman(run, "image", "inspect", "--format",
+                                "{{.Id}} {{.Os}} {{.Architecture}}", ref).split()
+                if len(fields) != 3:
+                    raise configuration.RenderError("Unexpected image inspection result")
+                return tuple(fields)
+            report["preview"] = configuration.preview(refs, inspect, args.mode, config)
+            print(json.dumps(report, indent=2, sort_keys=True))
+            return 0
         inv = inventory(config, run)
         report["inventory"] = inv
         if args.command == "plan":
@@ -266,8 +285,8 @@ def main(argv=None):
             code = 1 if inv["reserved_name_collisions"] else 0
         print(json.dumps(report, indent=2, sort_keys=True))
         return code
-    except (PreflightError, OSError) as error:
-        print("Preflight failed: " + (str(error) if isinstance(error, PreflightError)
+    except (PreflightError, configuration.RenderError, OSError) as error:
+        print("Preflight failed: " + (str(error) if isinstance(error, (PreflightError, configuration.RenderError))
                                      else "local filesystem query failed"), file=sys.stderr)
         return 1
 

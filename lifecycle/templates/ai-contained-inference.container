@@ -1,0 +1,34 @@
+[Unit]
+Description=AI-contained Ollama and inference filter
+PartOf=ai-contained.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Container]
+ContainerName=ai-contained-inference
+Environment=AI_CONTAINED_INFERENCE_MODE=@MODE@
+Label=io.ai-contained.component=inference
+Image=@INFERENCE@
+Pull=never
+Network=ai-contained.network
+IP=10.203.71.2
+ReadOnly=true
+DropCapability=all
+NoNewPrivileges=true
+RunInit=true
+PidsLimit=384
+PodmanArgs=--no-hosts --memory=@RAM@g --memory-swap=@TOTAL@g
+HealthCmd=["python","/opt/ai-contained/health.py"]
+HealthInterval=30s
+HealthTimeout=8s
+HealthStartPeriod=120s
+HealthRetries=3
+Volume=ai-contained-models:/models:ro
+Volume=ai-contained-ollama-state:/root/.ollama:rw
+@GPU@
+
+[Service]
+Restart=on-failure
+RestartSec=10
+TimeoutStartSec=180
+TimeoutStopSec=45

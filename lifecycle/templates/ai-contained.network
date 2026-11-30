@@ -1,0 +1,8 @@
+[Network]
+NetworkName=ai-contained-net
+Driver=bridge
+Internal=true
+DisableDNS=true
+IPv6=false
+Subnet=10.203.71.0/29
+Gateway=10.203.71.1

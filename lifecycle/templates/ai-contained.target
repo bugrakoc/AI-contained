@@ -1,0 +1,4 @@
+[Unit]
+Description=AI-contained local stack
+Wants=ai-contained-ipc.service ai-contained-execution.service ai-contained-webui.service ai-contained-inference.service
+After=ai-contained-ipc.service ai-contained-execution.service ai-contained-webui.service ai-contained-inference.service
