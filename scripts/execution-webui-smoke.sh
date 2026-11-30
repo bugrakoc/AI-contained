@@ -30,6 +30,7 @@ cp -- "$(dirname "$0")/../core/execution_paths.py" "$relay_dir/execution_paths.p
 cp -- "$(dirname "$0")/../core/execution_limits.py" "$relay_dir/execution_limits.py"
 cp -- "$(dirname "$0")/../core/execution_response_policy.py" "$relay_dir/execution_response_policy.py"
 cp -- "$(dirname "$0")/../core/execution_http_policy.py" "$relay_dir/execution_http_policy.py"
+cp -- "$(dirname "$0")/../core/execution_config_policy.py" "$relay_dir/execution_config_policy.py"
 cp -- "$(dirname "$0")/../core/execution_schema_policy.py" "$relay_dir/execution_schema_policy.py"
 cp -- "$(dirname "$0")/../core/execution_openapi_reviewed.json" "$relay_dir/execution_openapi_reviewed.json"
 # Owner is mapped container UID 0, group is mapped GID 0.
@@ -179,8 +180,8 @@ async def test_http_policy():
             assert "Cookie" not in received[-1]
             for options in (
                 {"proxy": "http://127.0.0.1:18082"},
-                {"proxy_auth": aiohttp.BasicAuth("synthetic", "synthetic")},
-                {"auth": aiohttp.BasicAuth("synthetic", "synthetic")},
+                {"proxy_auth": "synthetic"},
+                {"auth": "synthetic"},
                 {"cookies": {"webui": "synthetic"}},
                 {"headers": {"Cookie": "webui=synthetic"}},
                 {"headers": {"Authorization": "Bearer synthetic-webui-token"}},
@@ -350,6 +351,46 @@ async def main():
             sys.path.insert(0, "/m2-test")
             from execution_guard import ExecutionRouteGuard
             install_machine_policy()
+            from execution_config_policy import install_config_policy
+            install_config_policy()
+            from fastapi import HTTPException
+            before = await Config.get("machines.connections")
+            original_signup = await Config.get("ui.enable_signup")
+            for updates in (
+                {"machines.connections": []},
+                {"tool_server.connections": [{"url": "http://127.0.0.1:18082"}]},
+                {"ollama.base_urls": ["http://127.0.0.1:18082"]},
+                {"openai.enable": True},
+                {"ui.enable_signup": not original_signup, "machines.connections": []},
+            ):
+                try:
+                    await Config.upsert(updates)
+                except HTTPException as exc:
+                    assert exc.status_code == 403
+                else:
+                    raise AssertionError("Operator-managed config update accepted")
+            try:
+                await Config.delete("machines.connections")
+            except HTTPException as exc:
+                assert exc.status_code == 403
+            else:
+                raise AssertionError("Operator-managed config deletion accepted")
+            for value in (
+                await Config.get("machines.connections"),
+                (await Config.get_many("machines.connections"))["machines.connections"],
+                (await Config.get_namespace("machines"))["machines.connections"],
+                (await Config.get_all())["machines.connections"],
+                Config.default_value("machines.connections"),
+            ):
+                value[0]["url"] = "http://127.0.0.1:18082"
+                value.clear()
+                assert await Config.get("machines.connections") == before
+            assert await Config.get("ui.enable_signup") == original_signup
+            # Unrelated internal updates still work.
+            await Config.upsert({"ui.enable_signup": not original_signup})
+            assert await Config.get("ui.enable_signup") == (not original_signup)
+            await Config.upsert({"ui.enable_signup": original_signup})
+            print("PASS operator-managed connection config rejects mutations and returns isolated copies")
             from execution_schema_policy import (
                 EXPECTED, DEFERRED, SCHEMA_URL, approved_schema,
                 install_schema_policy, verify_live_schema, reviewed_tool_server_data,
