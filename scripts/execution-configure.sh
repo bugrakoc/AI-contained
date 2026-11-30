@@ -44,7 +44,7 @@ for secret in execution-key webui-key; do
 done
 printf '%s\n' 'Plan: reuse M1 inference unit, network, and admin bootstrap credentials.' \
     'Create separate M2 UI, cache and workspace volumes; two new dedicated secrets.' \
-    'WebUI: 4 GiB, Execution: 2 GiB, no extra swap. M1 inference limits unchanged.' \
+    'WebUI: 2 GiB, Execution: 2 GiB, no extra swap. M1 inference limits unchanged.' \
     'M2 WebUI uses the same address/port as M1 and MUST NOT run alongside M1 WebUI.' \
     'No starts, stops, enablement, model copies or host policy changes.'
 read -r -p 'Type CONFIGURE to create these resources: ' answer
@@ -144,7 +144,7 @@ DropCapability=all
 NoNewPrivileges=true
 RunInit=true
 PidsLimit=128
-PodmanArgs=--no-hosts --memory=4g --memory-swap=4g
+PodmanArgs=--no-hosts --memory=2g --memory-swap=2g
 HealthCmd=["python","-c","import urllib.request; urllib.request.build_opener(urllib.request.ProxyHandler({})).open('http://127.0.0.1:8080/health',timeout=5).close()"]
 HealthInterval=30s
 HealthTimeout=8s

@@ -55,7 +55,14 @@ ready() {
 verify() {
     # Inspect only selected runtime properties. Never print full inspect JSON
     # (it can contain environment credentials).
-    python3 - "$webui_id" "$execution_id" <<'PY'
+    local qdir="${XDG_CONFIG_HOME:-$HOME/.config}/containers/systemd" webui_ram
+    # Require the live limit to match one of the two reviewed installed profiles.
+    case "$(grep '^PodmanArgs=' "$qdir/$m2-webui.container")" in
+        'PodmanArgs=--no-hosts --memory=4g --memory-swap=4g') webui_ram=4 ;;
+        'PodmanArgs=--no-hosts --memory=2g --memory-swap=2g') webui_ram=2 ;;
+        *) echo 'Unreviewed WebUI resource profile.' >&2; return 1 ;;
+    esac
+    python3 - "$webui_id" "$execution_id" "$webui_ram" <<'PY'
 import json
 import subprocess
 import sys
@@ -67,7 +74,7 @@ def inspect(name):
 webui = inspect("ai-contained-m2-webui")
 execution = inspect("ai-contained-m2-execution")
 inference = inspect("ai-contained-m1-inference")
-for container, image, ram in ((webui, sys.argv[1], 4), (execution, sys.argv[2], 2)):
+for container, image, ram in ((webui, sys.argv[1], int(sys.argv[3])), (execution, sys.argv[2], 2)):
     assert container["Image"].removeprefix("sha256:") == image, "candidate image mismatch"
     assert container["Config"]["Labels"]["io.ai-contained.milestone"] == "M2"
     host = container["HostConfig"]
