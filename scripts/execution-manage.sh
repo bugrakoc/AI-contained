@@ -74,8 +74,23 @@ for container, image, ram in ((webui, sys.argv[1], 4), (execution, sys.argv[2], 
     assert host["ReadonlyRootfs"] and not host["Privileged"]
     assert host["Memory"] == host["MemorySwap"] == ram * 1024**3
     assert host["PidsLimit"] == 128
-    assert container["EffectiveCaps"] == [], "unexpected capabilities"
+    for field in ("EffectiveCaps", "BoundingCaps"):
+        assert container[field] in (None, []), f"unexpected {field}"
+    assert host.get("CapAdd") in (None, []), "unexpected explicitly added capabilities"
+    assert "no-new-privileges" in host.get("SecurityOpt", []), "missing no-new-privileges"
+    # Podman may represent empty sets as null. Check the kernel's actual
+    # masks, including the bounding set, rather than trusting inspect alone.
+    capability_probe = """
+from pathlib import Path
+for path in ("/proc/1/status", "/proc/self/status"):
+    fields = dict(line.split(":", 1) for line in Path(path).read_text().splitlines() if ":" in line)
+    for field in ("CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb"):
+        assert int(fields[field].strip(), 16) == 0, f"{path}: nonzero {field}"
+    assert fields["NoNewPrivs"].strip() == "1", f"{path}: NoNewPrivs not enabled"
+"""
+    subprocess.run(["podman", "exec", container["Id"], "python", "-c", capability_probe], check=True)
     assert "container_t" in container["ProcessLabel"], "unexpected SELinux domain"
+print("PASS WebUI and Execution kernel capability masks all zero; no-new-privileges enabled")
 assert len({c["ProcessLabel"] for c in (webui, execution, inference)}) == 3
 assert execution["HostConfig"]["NetworkMode"] == "none"
 assert not execution["NetworkSettings"].get("Networks")
