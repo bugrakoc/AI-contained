@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Internal first half of M3 adoption, stopping at verified backups.
 
-No CLI invokes this yet. A future caller must supply an independent current
-preflight, interactive human approval and the reviewed local command runners.
+The CLI supplies independent current preflight, interactive human approval
+and reviewed local command runners.
 No M3 start, production restore, legacy file removal or automatic recovery.
 """
 import json
@@ -35,7 +35,8 @@ def proposal(config, adoption, preflight, backup, storage_check, baseline, root,
     source_root = Path(__file__).resolve().parent
     files = ("migration_prepare.py", "migration_volume_backup.py", "migration_config.py",
              "migration_guard.py", "migration_quiescence.py", "migration_storage.py",
-             "migration_archive.py", "migration_transaction.py", "core_build.py",
+             "migration_archive.py", "migration_transaction.py", "migration_recovery.py",
+             "migration_commands.py", "core_build.py",
              "adoption_preview.py", "adoption_checks.py", "backup_preview.py",
              "install_checks.py", "preview.py")
     source_hashes = {f: cfg.preview.digest((source_root / f).read_bytes()) for f in files}
@@ -52,7 +53,9 @@ def proposal(config, adoption, preflight, backup, storage_check, baseline, root,
               "retained_network_unit": tx.KEEP,
               "writable_volumes": sorted(volumes.adoption.VOLUMES[k] for k in volumes.KEYS),
               "legacy_stop_units": list(tx.OLD),
-              "activation_authorized": False}
+              "activation_authorized": False,
+              "legacy_images": backup["retained_without_copy"]["legacy_images"],
+              "retained_secret_names": backup["retained_without_copy"]["secret_names"]}
     result["plan_sha256"] = tx.digest_record(result)
     return result
 
@@ -76,9 +79,35 @@ def approval_phrase(plan):
     return "PREPARE " + plan["plan_sha256"]
 
 
+def loaded_legacy(config, query):
+    guard.verify_loaded(config, query, tx.OLD)
+    # Reject any unexpected loaded drop-in, even if ours is present.
+    from lifecycle import adoption_checks
+    for unit in tx.OLD:
+        # SourcePath is authoritative for generated Quadlets; use
+        # FragmentPath for native units. Confirm exact captured source.
+        source = query("show", unit, "-p", "SourcePath", "--value")
+        if not source:
+            source = query("show", unit, "-p", "FragmentPath", "--value")
+        suffix = unit.removesuffix(".service")
+        expected = (config / "containers/systemd" / (suffix + ".container")
+                    if suffix in ("ai-contained-m1-inference", "ai-contained-m1-webui",
+                                  "ai-contained-m2-webui", "ai-contained-m2-execution")
+                    else config / "systemd/user" / unit)
+        if source != str(expected):
+            raise Error("Effective unit source changed: " + unit)
+        paths = query("show", unit, "-p", "DropInPaths", "--value").split()
+        paths.remove(str(guard.guard_path(config, unit)))
+        for row in adoption_checks.dropin_summary(" ".join(paths)):
+            if not row["reviewed_policy_matches"]:
+                raise Error("Unexpected effective legacy drop-in")
+    return True
+
+
+
 def execute(config, adoption, reviewed, answer, recheck, query, command, podman,
             lock=core_build.lock_runtime, backup_factory=volumes.Backups):
-    """First six journaled steps only. No entry point exposes this function.
+    """First six journaled steps only.
 
     query: successful read-only user systemctl output; command: checked
     user systemctl mutation runner (long timeout); podman: checked local
@@ -124,28 +153,7 @@ def execute(config, adoption, reviewed, answer, recheck, query, command, podman,
             return {"legacy": cfg.records(old), "staged": cfg.records(new)} == reviewed["configuration"]
 
         def loaded():
-            guard.verify_loaded(config, query, tx.OLD)
-            # Reject any unexpected loaded drop-in, even if ours is present.
-            from lifecycle import adoption_checks
-            for unit in tx.OLD:
-                # SourcePath is authoritative for generated Quadlets; use
-                # FragmentPath for native units. Confirm exact captured source.
-                source = query("show", unit, "-p", "SourcePath", "--value")
-                if not source:
-                    source = query("show", unit, "-p", "FragmentPath", "--value")
-                suffix = unit.removesuffix(".service")
-                expected = (config / "containers/systemd" / (suffix + ".container")
-                            if suffix in ("ai-contained-m1-inference", "ai-contained-m1-webui",
-                                          "ai-contained-m2-webui", "ai-contained-m2-execution")
-                            else config / "systemd/user" / unit)
-                if source != str(expected):
-                    raise Error("Effective unit source changed: " + unit)
-                paths = query("show", unit, "-p", "DropInPaths", "--value").split()
-                paths.remove(str(guard.guard_path(config, unit)))
-                for row in adoption_checks.dropin_summary(" ".join(paths)):
-                    if not row["reviewed_policy_matches"]:
-                        raise Error("Unexpected effective legacy drop-in")
-            return True
+            return loaded_legacy(config, query)
 
         def fenced():
             if guard.verify(config) is not None or not loaded():

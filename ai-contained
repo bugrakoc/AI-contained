@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-"""M3 read-only preflight. No provisioning or lifecycle mutations."""
+"""M3 preflight and explicitly approved preparation/recovery; no activation."""
 import argparse
 import hashlib
 import json
@@ -10,11 +10,12 @@ import re
 import stat
 import subprocess
 import sys
+import time
 
 # Keep read-only previews free of repository bytecode writes.
 sys.dont_write_bytecode = True
 from lifecycle import preview as configuration
-from lifecycle import install_checks, core_build, execution_build, adoption_preview, adoption_checks, backup_preview, migration_transaction, migration_config, migration_storage, migration_quiescence, migration_prepare
+from lifecycle import install_checks, core_build, execution_build, adoption_preview, adoption_checks, backup_preview, migration_transaction, migration_config, migration_storage, migration_quiescence, migration_prepare, migration_commands, migration_recovery
 
 M1 = "ai-contained-m1"
 M2 = "ai-contained-m2"
@@ -257,6 +258,11 @@ def parser():
     preparation.add_argument("--mode", choices=("cpu", "nvidia"), required=True)
     preparation.add_argument("--allow-stopped-bind-container", action="append", default=[],
                              metavar="FULL_ID")
+    prepare = sub.add_parser("adopt-prepare", help="Authorize real shutdown and verified backups only")
+    prepare.add_argument("--mode", choices=("cpu", "nvidia"), required=True)
+    prepare.add_argument("--allow-stopped-bind-container", action="append", default=[], metavar="FULL_ID")
+    sub.add_parser("adopt-recovery-status", help="Inspect existing preparation and recovery eligibility")
+    sub.add_parser("adopt-recover-legacy", help="Authorize return to M2 before M3 activation")
     plan = sub.add_parser("plan", help="Produce a non-executable, read-only preflight report")
     plan.add_argument("operation", choices=("install", "adopt"))
     plan.add_argument("--mode", choices=("cpu", "nvidia"))
@@ -352,29 +358,97 @@ def main(argv=None):
             return 1
         inv = inventory(config, run)
         report["inventory"] = inv
-        if args.command == "adopt-prepare-preview":
+        if args.command in ("adopt-prepare-preview", "adopt-prepare",
+                            "adopt-recovery-status", "adopt-recover-legacy"):
             pquery = lambda *a: podman(run, *a)
             squery = lambda *a: checked(run, "systemctl", "--user", *a)
-            candidate = adoption_preview.proposal(config, args.mode, adoption(config, inv, run), inv,
-                status(run, inv), pquery, read_owned)
-            preflight = adoption_checks.run_checks(config, candidate, lambda *a: checked(run, *a),
-                                                  pquery, read_owned)
             target = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "ai-contained/backups"
-            backup = backup_preview.proposal(candidate, preflight, pquery, target)
-            if backup["blockers"]:
-                raise PreflightError("Preparation backup preview blocked")
-            storage_check = migration_storage.check(config, pquery, backup)
-            baseline = migration_quiescence.check(squery, pquery,
-                        allow_stopped=args.allow_stopped_bind_container)
-            prepared = migration_prepare.proposal(config, candidate, preflight, backup,
-                        storage_check, baseline, target / "m3-adoption", args.allow_stopped_bind_container)
-            print(json.dumps({"schema": 1, "read_only": True, "apply_allowed": False,
-                              "preparation": prepared, "capacity": backup["capacity"],
-                              "destination_exists": backup["destination"]["exists"],
-                              "legacy_baseline_matches": baseline["legacy_baseline_matches"],
-                              "notes": ["No configuration or backup directory created.",
-                                        "This is a review plan, not an executable approval.",
-                                        "M3 activation remains blocked."]}, indent=2, sort_keys=True))
+            root = target / "m3-adoption"
+            commands = migration_commands.Commands(root, pquery)
+            show = lambda data: print(json.dumps(data, indent=2, sort_keys=True), flush=True)
+            if args.command in ("adopt-recovery-status", "adopt-recover-legacy"):
+                def legacy_inventory():
+                    host(run)
+                    return adoption(config, inventory(config, run), run)
+                if args.command == "adopt-recovery-status":
+                    # Even an interrupted recovery or malformed journal is
+                    # inspectable without attempting mutation.
+                    plan = migration_recovery.read_plan(root)
+                    result = {"read_only": True, "transaction_directory": str(root),
+                              "preparation_sha256": plan["plan_sha256"],
+                              "recovery_intent_present": present(root / "recovery-intent.json"),
+                              "recovery_complete_present": present(root / "recovery-complete.json")}
+                    try:
+                        result["journal"] = migration_recovery.journal_safe(root, plan)
+                        result["guard_observation"] = migration_recovery.partial_guards(config, plan)
+                        result["quiescence"] = migration_quiescence.check(squery, pquery,
+                            allow_stopped=plan["approved_stopped_external_ids"])
+                        result["recovery_plan"] = migration_recovery.recovery_plan(
+                            config, root, squery, pquery, legacy_inventory)
+                        result["recovery_eligible"] = True
+                    except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
+                        result["recovery_eligible"] = False
+                        result["blocker"] = (str(exc) if isinstance(exc, core_build.BuildError)
+                                             else type(exc).__name__)
+                    show(result)
+                    return 0 if result["recovery_eligible"] else 1
+                if not sys.stdin.isatty() or not sys.stdout.isatty():
+                    raise PreflightError("Interactive human approval required for recovery")
+                reviewed = migration_recovery.recovery_plan(config, root, squery, pquery, legacy_inventory)
+                phrase = "RECOVER " + reviewed["plan_sha256"]
+                show({"recovery": reviewed, "approval_phrase": phrase,
+                      "effects": ["Complete exact partial guards; reload user manager; fence both",
+                                  "Stop legacy; verify original data where archive receipts exist",
+                                  "Permit legacy only; start M2; retain all evidence",
+                                  "No M3 startup or original volume restoration"]})
+                def healthy():
+                    deadline = time.monotonic() + 180
+                    while time.monotonic() < deadline:
+                        services = status(run, inventory(config, run))
+                        if all(v == {"unit_state": "active", "container_health": "running healthy"}
+                               for v in services.values()):
+                            return True
+                        time.sleep(2)
+                    return False
+                result = migration_recovery.recover(config, root, reviewed,
+                    input("Type the exact RECOVER phrase: "), squery, commands.systemd,
+                    commands.podman, legacy_inventory, health=healthy)
+                show(result)
+                return 0
+
+            def current():
+                host(run)
+                now = inventory(config, run)
+                candidate = adoption_preview.proposal(config, args.mode, adoption(config, now, run), now,
+                    status(run, now), pquery, read_owned)
+                preflight = adoption_checks.run_checks(config, candidate, lambda *a: checked(run, *a),
+                                                      pquery, read_owned)
+                backup = backup_preview.proposal(candidate, preflight, pquery, target)
+                if backup["blockers"]:
+                    raise PreflightError("Preparation backup preview blocked")
+                storage_check = migration_storage.check(config, pquery, backup)
+                baseline = migration_quiescence.check(squery, pquery,
+                            allow_stopped=args.allow_stopped_bind_container)
+                prepared = migration_prepare.proposal(config, candidate, preflight, backup,
+                            storage_check, baseline, root, args.allow_stopped_bind_container)
+                return candidate, prepared, backup
+            candidate, prepared, backup = current()
+            show({"schema": 1, "read_only": True, "apply_allowed": False,
+                  "preparation": prepared, "capacity": backup["capacity"],
+                  "destination_exists": backup["destination"]["exists"],
+                  "approval_phrase": migration_prepare.approval_phrase(prepared),
+                  "notes": ["Preparation only: stop M2, install guards and create verified backups",
+                            "Retain original data, network, images and secrets",
+                            "M3 activation remains blocked"]})
+            if args.command == "adopt-prepare-preview":
+                return 0
+            if not sys.stdin.isatty() or not sys.stdout.isatty():
+                raise PreflightError("Interactive human approval required for preparation")
+            answer = input("Type the exact PREPARE phrase: ")
+            result = migration_prepare.execute(config, candidate, prepared, answer,
+                lambda: current()[1], squery, commands.systemd, commands.podman)
+            show({"preparation_complete": True, "journal": result, "activation_authorized": False,
+                  "transaction_directory": str(root), "next": "adopt-recovery-status or reviewed activation"})
             return 0
         if args.command in ("adopt-preview", "adopt-preflight", "adopt-backup-preview", "adopt-transaction-preview"):
             proposal = adoption_preview.proposal(config, args.mode, adoption(config, inv, run), inv,
