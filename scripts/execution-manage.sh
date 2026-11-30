@@ -7,7 +7,25 @@ cd -- "$(dirname -- "$0")/.."
 m1=ai-contained-m1
 m2=ai-contained-m2
 units=("$m2.target" "$m2-webui.service" "$m2-execution.service" "$m2-ipc.service")
-webui_id=0e87e578987cb9b6aa7fcf4b1bd352666d303a416c581e909f48c9f489d341e3
+# Both exact, operator-tested image pairs are supported for revision rollback.
+qdir="${XDG_CONFIG_HOME:-$HOME/.config}/containers/systemd"
+configured_image() {
+    local line
+    line=$(grep '^Image=' "$qdir/$1.container") || return 1
+    line=${line#Image=}
+    printf '%s\n' "${line#sha256:}"
+}
+webui_id=$(configured_image "$m2-webui")
+inference_id=$(configured_image "$m1-inference")
+case "$inference_id:$webui_id" in
+    5f3659dfb7dbd4ce2b059c982f41c069a2f819890ae97bc65d63edf7e534e9ed:0e87e578987cb9b6aa7fcf4b1bd352666d303a416c581e909f48c9f489d341e3) revision=r1 ;;
+    9ce2de892423355d8c7882a42a4965688d8de5ea7ce82740a77a86049b6c076e:f33f745a10b345b30a3b95cd8ea7c79e01fccae4c6395c18a79640c93cdbbb3f)
+        revision=r2
+        [[ "$(grep '^Environment=AI_CONTAINED_INFERENCE_MODE=' "$qdir/$m1-inference.container")" == 'Environment=AI_CONTAINED_INFERENCE_MODE=nvidia' ]] || {
+            echo 'R2 requires explicit NVIDIA mode.' >&2; exit 1;
+        } ;;
+    *) echo 'Unreviewed or mixed image pair; inspect revision transition.' >&2; exit 1 ;;
+esac
 execution_id=77505c6ad83a25c1d47a2397d81279890c7a49fb5d3f29c4abed0b11932684de
 state() { systemctl --user show "$1" -p ActiveState --value; }
 absent() {
@@ -62,7 +80,7 @@ verify() {
         'PodmanArgs=--no-hosts --memory=2g --memory-swap=2g') webui_ram=2 ;;
         *) echo 'Unreviewed WebUI resource profile.' >&2; return 1 ;;
     esac
-    python3 - "$webui_id" "$execution_id" "$webui_ram" <<'PY'
+    python3 - "$webui_id" "$execution_id" "$webui_ram" "$inference_id" "$revision" <<'PY'
 import json
 import subprocess
 import sys
@@ -74,6 +92,13 @@ def inspect(name):
 webui = inspect("ai-contained-m2-webui")
 execution = inspect("ai-contained-m2-execution")
 inference = inspect("ai-contained-m1-inference")
+assert inference["Image"].removeprefix("sha256:") == sys.argv[4], "inference image mismatch"
+if sys.argv[5] == "r2":
+    assert [v for v in inference["Config"]["Env"] if v.startswith("AI_CONTAINED_INFERENCE_MODE=")] == ["AI_CONTAINED_INFERENCE_MODE=nvidia"], "NVIDIA mode missing"
+    assert inference["HostConfig"]["Memory"] == 24 * 1024**3
+    assert inference["HostConfig"]["MemorySwap"] == 28 * 1024**3
+    subprocess.run(["podman", "exec", inference["Id"], "python", "/opt/ai-contained/health.py"], check=True)
+    print("PASS R2 inference image, NVIDIA health and memory policy")
 for container, image, ram in ((webui, sys.argv[1], int(sys.argv[3])), (execution, sys.argv[2], 2)):
     assert container["Image"].removeprefix("sha256:") == image, "candidate image mismatch"
     assert container["Config"]["Labels"]["io.ai-contained.milestone"] == "M2"
@@ -258,7 +283,7 @@ if [[ "$1" == activate ]]; then
         stopped "$unit" || { echo "M2 unit not stopped: $unit" >&2; exit 1; }
     done
     absent "$m2-webui" && absent "$m2-execution" || { echo 'M2 container collision; aborting.' >&2; exit 1; }
-    for image in "$webui_id" "$execution_id"; do
+    for image in "$webui_id" "$execution_id" "$inference_id"; do
         podman image exists "$image"
     done
     for volume in workspace ui cache; do
