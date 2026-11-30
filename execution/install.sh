@@ -19,7 +19,25 @@ if [[ ! -e /usr/sbin/policy-rc.d ]]; then
     chmod 755 /usr/sbin/policy-rc.d
     created_policy=true
 fi
-apt-get -y --no-download --no-install-recommends --no-remove install /bundle/debs/*.deb
+# --no-download can leave local archive filenames unresolved in APT.
+# Disable all repository sources and use an empty index directory instead.
+# The outer build also runs with --network=none.
+mkdir -p /tmp/ai-contained-apt-lists/partial
+local_apt=(
+    apt-get
+    -o Dir::Etc::sourcelist=/dev/null
+    -o Dir::Etc::sourceparts=-
+    -o Dir::State::lists=/tmp/ai-contained-apt-lists
+    --no-install-recommends --no-remove
+)
+"${local_apt[@]}" -s install /bundle/debs/*.deb > /tmp/local-plan
+if grep -q '^Remv ' /tmp/local-plan; then
+    echo 'Unexpected removal in offline plan' >&2; exit 1
+fi
+sed -nE 's/^Inst ([^ ]+) \(([^ ]+) .*/\1=\2/p' /tmp/local-plan | sort > /tmp/local-resolved
+diff -u apt.lock /tmp/local-resolved
+echo 'PASS offline APT plan matches reviewed lock'
+"${local_apt[@]}" -y install /bundle/debs/*.deb
 if [[ $created_policy == true ]]; then rm /usr/sbin/policy-rc.d; fi
 inventory > /tmp/after
 comm -13 /tmp/before /tmp/after > /tmp/additions
@@ -43,5 +61,5 @@ cp apt.lock requirements.lock archives.sha256 /opt/ai-contained/build/
 cp /tmp/after /opt/ai-contained/build/debian-installed.txt
 python -m pip list --format=freeze > /opt/ai-contained/build/python-installed.txt
 apt-get clean
-rm -rf /var/lib/apt/lists/* /tmp/before /tmp/after /tmp/additions /tmp/removals /tmp/downloaded
+rm -rf /var/lib/apt/lists/* /tmp/before /tmp/after /tmp/additions /tmp/removals /tmp/downloaded /tmp/local-plan /tmp/local-resolved /tmp/ai-contained-apt-lists
 echo 'PASS installed dependency inventory'

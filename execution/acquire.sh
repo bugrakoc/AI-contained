@@ -14,8 +14,12 @@ sed -nE 's/^Inst ([^ ]+) \(([^ ]+) .*/\1=\2/p' /tmp/plan | sort > /tmp/resolved
 diff -u apt.lock /tmp/resolved
 echo 'PASS Debian plan matches reviewed lock'
 mapfile -t packages < apt.lock
+# Allow the _apt sandbox user to create archives only in the disposable
+# download directory; restore its previous permissions after acquisition.
 (
     cd debs
+    chmod 1777 .
+    trap 'chmod 755 .' EXIT
     apt-get download "${packages[@]}"
 )
 for archive in debs/*.deb; do
