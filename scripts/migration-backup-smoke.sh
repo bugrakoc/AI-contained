@@ -10,6 +10,7 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/m3-smoke-image.sh"
 image=$(m3_execution_image)
 command -v tar >/dev/null
 command -v python3 >/dev/null
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 umask 077
 work=$(mktemp -d "${XDG_RUNTIME_DIR:?}/ai-contained-backup-test.XXXXXXXX")
 token="${work##*.}"
@@ -89,6 +90,7 @@ os.setxattr(data,"user.ai-contained",b"fixture metadata")
 acl=struct.pack("<I",2)+b"".join(struct.pack("<HHI",tag,perm,uid) for tag,perm,uid in
     ((1,6,0xffffffff),(2,4,1002),(4,4,0xffffffff),(16,4,0xffffffff),(32,0,0xffffffff)))
 os.setxattr(data,"system.posix_acl_access",acl)
+os.setxattr(p/"nested","system.posix_acl_default",acl)
 os.link(data,p/"hardlink")
 (p/"relative-link").symlink_to("nested/data")
 os.lchown(p/"relative-link",1001,0)
@@ -103,63 +105,35 @@ for item in (data,p/"nested",p/"relative-link",p/"sparse",p/"root-only",p):
     os.utime(item,ns=(1700000000123456789,1700000000123456789),follow_symlinks=False)
 print("PASS synthetic rootless ownership, ACL and xattr fixture")
 PY
-# Capture exact synthetic inventory in mapped namespace. SELinux labels are
-# intentionally not archived; a new container must get its own mount label.
-cat > "$work/inventory.py" <<'PY'
-import hashlib,json,os,stat,sys
-from pathlib import Path
-root=Path(sys.argv[1])
-records={}
-links={}
-for p in sorted([root,*root.rglob("*")]):
-    rel=str(p.relative_to(root))
-    s=p.lstat()
-    kind=stat.S_IFMT(s.st_mode)
-    item={"kind":kind,"uid":s.st_uid,"gid":s.st_gid,"mode":stat.S_IMODE(s.st_mode),
-          "mtime_ns":s.st_mtime_ns}
-    if stat.S_ISREG(kind):
-        item["size"]=s.st_size
-        item["sha256"]=hashlib.file_digest(p.open("rb"),"sha256").hexdigest()
-        links.setdefault((s.st_dev,s.st_ino),[]).append(rel)
-    elif stat.S_ISLNK(kind):
-        item["target"]=os.readlink(p)
-    else:
-        assert stat.S_ISDIR(kind)
-    item["xattrs"]={n:os.getxattr(p,n,follow_symlinks=False).hex()
-        for n in sorted(os.listxattr(p,follow_symlinks=False))
-        if n.startswith("user.") or n.startswith("system.posix_acl_")}
-    records[rel]=item
-print(json.dumps({"entries":records,"hardlinks":sorted(sorted(v) for v in links.values() if len(v)>1)},sort_keys=True))
-PY
-podman unshare python3 -B "$work/inventory.py" "$source_path" > "$work/source.json"
-# No running or stopped consumer may exist before archive/restore.
+# Use the reusable adapter within the same mapped namespace. Both
+# disposable volumes must still be unconsumed.
 for v in "$src" "$dst"; do
     [[ -z "$(podman ps --all --filter "volume=$v" --format '{{.Names}}')" ]]
 done
-podman unshare tar --format=pax --numeric-owner --acls --xattrs \
-    '--xattrs-include=user.*' --sparse --one-file-system \
-    -cf "$work/backup.tar" -C "$source_path" .
-sha256sum "$work/backup.tar" > "$work/backup.sha256"
-sha256sum --check --status "$work/backup.sha256"
-# Reject changed bytes before extraction; do not extract an untrusted archive.
-cp -- "$work/backup.tar" "$work/tampered.tar"
-printf x >> "$work/tampered.tar"
-expected=$(cut -d ' ' -f1 "$work/backup.sha256")
-actual=$(sha256sum "$work/tampered.tar")
-[[ "${actual%% *}" != "$expected" ]]
-echo 'PASS archive digest and tamper detection'
-sha256sum --check --status "$work/backup.sha256"
-[[ -z "$(podman ps --all --filter "volume=$dst" --format '{{.Names}}')" ]]
-podman unshare python3 -B -c 'from pathlib import Path; import sys; assert not any(Path(sys.argv[1]).iterdir())' "$restore_path"
-podman unshare tar --numeric-owner --same-owner --same-permissions --acls --xattrs \
-    '--xattrs-include=user.*' --delay-directory-restore \
-    -xf "$work/backup.tar" -C "$restore_path"
-podman unshare python3 -B "$work/inventory.py" "$restore_path" > "$work/restore.json"
-cmp --silent "$work/source.json" "$work/restore.json" || {
-    echo 'Restored metadata or file content differs; retained synthetic evidence' >&2
-    exit 1
-}
-echo 'PASS complete synthetic inventory, ownership, modes, timestamps, links, ACLs and user xattrs'
+podman unshare python3 -B - "$source_path" "$restore_path" "$work" <<'PY'
+from pathlib import Path
+import json, os, shutil, sys
+from lifecycle import migration_archive as archive
+source, target, work = map(Path, sys.argv[1:])
+original = work / "backup.tar"
+receipt = archive.create(source, original)
+(work / "receipt.json").write_text(json.dumps(receipt, indent=2))
+print("PASS reusable archive adapter and receipt")
+bad = work / "tampered.tar"
+shutil.copyfile(original, bad)
+with bad.open("ab") as stream:
+    stream.write(b"x")
+try:
+    archive.restore_empty(target, bad, receipt)
+except archive.Error as e:
+    assert "digest or size mismatch" in str(e)
+else:
+    raise AssertionError("Tampered archive accepted")
+assert not any(target.iterdir())
+print("PASS archive tamper rejected before extraction")
+archive.restore_empty(target, original, receipt)
+print("PASS reusable restore and complete metadata/content inventory")
+PY
 # Verify fresh SELinux relabeling and runtime UID access under confinement.
 podman run --rm --name "$probe" --label "$label" --pull=never --network=none --read-only \
     --cap-drop=all --security-opt=no-new-privileges --memory=1g --memory-swap=1g \
