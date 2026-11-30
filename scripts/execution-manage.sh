@@ -91,16 +91,42 @@ for path in ("/proc/1/status", "/proc/self/status"):
     subprocess.run(["podman", "exec", container["Id"], "python", "-c", capability_probe], check=True)
     assert "container_t" in container["ProcessLabel"], "unexpected SELinux domain"
 print("PASS WebUI and Execution kernel capability masks all zero; no-new-privileges enabled")
-assert len({c["ProcessLabel"] for c in (webui, execution, inference)}) == 3
-assert execution["HostConfig"]["NetworkMode"] == "none"
-assert not execution["NetworkSettings"].get("Networks")
-assert not execution["NetworkSettings"].get("Ports")
-assert not execution["HostConfig"].get("Devices")
-assert not webui["HostConfig"].get("Devices")
-assert set(webui["NetworkSettings"]["Networks"]) == {"ai-contained-m1-net"}
-assert webui["NetworkSettings"]["Networks"]["ai-contained-m1-net"]["IPAddress"] == "10.203.71.3"
-assert inference["NetworkSettings"]["Networks"]["ai-contained-m1-net"]["IPAddress"] == "10.203.71.2"
-assert webui["NetworkSettings"]["Ports"]["8080/tcp"] == [{"HostIp": "127.0.0.1", "HostPort": "18080"}]
+assert len({c["ProcessLabel"] for c in (webui, execution, inference)}) == 3, "SELinux labels not distinct"
+assert execution["HostConfig"]["NetworkMode"] == "none", "Execution network mode not none"
+# Podman can include a synthetic "none" network and unbound EXPOSE
+# entries even when the container has no network attachment or published port.
+networks = execution["NetworkSettings"].get("Networks") or {}
+assert set(networks) <= {"none"}, "Execution attached to unexpected network"
+if "none" in networks:
+    placeholder = networks["none"]
+    assert placeholder.get("NetworkID") in ("none", "", None), "unexpected network identity"
+    for field in ("EndpointID", "Gateway", "IPAddress", "IPv6Gateway", "GlobalIPv6Address", "MacAddress"):
+        assert not placeholder.get(field), f"Execution none network has {field}"
+    for field in ("IPPrefixLen", "GlobalIPv6PrefixLen"):
+        assert not placeholder.get(field), f"Execution none network has {field}"
+ports = execution["NetworkSettings"].get("Ports") or {}
+assert all(bindings in (None, []) for bindings in ports.values()), "Execution has published ports"
+assert not any((execution["HostConfig"].get("PortBindings") or {}).values()), "Execution has configured port bindings"
+network_probe = """
+import socket
+from pathlib import Path
+assert {name for _, name in socket.if_nameindex()} == {"lo"}, "Execution has a non-loopback interface"
+routes = Path("/proc/net/route").read_text().splitlines()
+assert len(routes) == 1 and routes[0].split()[0] == "Iface", "Execution has IPv4 routes"
+# IPv6 may be disabled or have loopback/unreachable entries; no non-loopback
+# route is acceptable, regardless of the destination or its flags.
+ipv6 = Path("/proc/net/ipv6_route")
+if ipv6.exists():
+    assert all(line.split()[-1] == "lo" for line in ipv6.read_text().splitlines() if line.strip()), "Execution has non-loopback IPv6 routes"
+"""
+subprocess.run(["podman", "exec", execution["Id"], "python", "-c", network_probe], check=True)
+print("PASS Execution has only loopback, no IPv4 routes, no non-loopback IPv6 routes and no published ports")
+assert not execution["HostConfig"].get("Devices"), "Execution has configured devices"
+assert not webui["HostConfig"].get("Devices"), "WebUI has configured devices"
+assert set(webui["NetworkSettings"]["Networks"]) == {"ai-contained-m1-net"}, "unexpected WebUI networks"
+assert webui["NetworkSettings"]["Networks"]["ai-contained-m1-net"]["IPAddress"] == "10.203.71.3", "unexpected WebUI IP"
+assert inference["NetworkSettings"]["Networks"]["ai-contained-m1-net"]["IPAddress"] == "10.203.71.2", "unexpected inference IP"
+assert webui["NetworkSettings"]["Ports"]["8080/tcp"] == [{"HostIp": "127.0.0.1", "HostPort": "18080"}], "unexpected WebUI published port"
 def mounts(container):
     return {m["Destination"]: m for m in container["Mounts"]}
 w, e = mounts(webui), mounts(execution)
@@ -109,10 +135,10 @@ for entries, path, name in (
     (w, "/cache", "ai-contained-m2-cache"),
     (e, "/home/user/workspace", "ai-contained-m2-workspace"),
 ):
-    assert entries[path]["Name"] == name and entries[path]["RW"]
-assert w["/ipc"]["Source"] == e["/ipc"]["Source"] == os.path.join(os.environ["XDG_RUNTIME_DIR"], "ai-contained-m2-ipc")
-assert not w["/ipc"]["RW"] and e["/ipc"]["RW"]
-assert all(not str(m.get("Name", "")).startswith("ai-contained-m1-") for m in execution["Mounts"] + webui["Mounts"])
+    assert entries[path]["Name"] == name and entries[path]["RW"], "unexpected persistent volume or mode"
+assert w["/ipc"]["Source"] == e["/ipc"]["Source"] == os.path.join(os.environ["XDG_RUNTIME_DIR"], "ai-contained-m2-ipc"), "unexpected IPC source"
+assert not w["/ipc"]["RW"] and e["/ipc"]["RW"], "unexpected IPC mount modes"
+assert all(not str(m.get("Name", "")).startswith("ai-contained-m1-") for m in execution["Mounts"] + webui["Mounts"]), "M1 volume mounted in M2"
 print("PASS M2 candidate image IDs, isolation settings, network, mounts and distinct SELinux labels")
 PY
     podman exec "$m2-execution" python -c 'import os,socket; from pathlib import Path; w=Path("/home/user/workspace"); assert os.getuid()==1001 and w.stat().st_uid==1001 and os.access(w,os.W_OK); assert os.statvfs("/app").f_flag & os.ST_RDONLY; assert not Path("/dev/nvidia0").exists(); assert not ({"WEBUI_SECRET_KEY","WEBUI_ADMIN_EMAIL","WEBUI_ADMIN_PASSWORD"} & set(os.environ)); s=socket.socket(); s.settimeout(2); assert s.connect_ex(("10.203.71.2",11435)) != 0; s.close(); print("PASS Execution workspace, no WebUI secrets, no GPU and direct inference access denied")'
