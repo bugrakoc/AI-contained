@@ -123,12 +123,14 @@ from execution_http_policy import MachinePolicyError, restricted_machine_client,
 async def test_http_policy():
     from aiohttp import web
     hits = []
+    received = []
     async def trap(request):
         hits.append(request.path)
         return web.json_response({"unexpected": True})
     async def redirect(request):
         return web.HTTPFound(location=request.query["target"])
     async def ok(request):
+        received.append(dict(request.headers))
         return web.json_response({"ok": True})
     allowed = web.Application()
     async def too_large(request):
@@ -173,6 +175,26 @@ async def test_http_policy():
             assert not client.trust_env
             async with client.get("http://127.0.0.1:18081/health") as response:
                 assert (await response.json()) == {"ok": True}
+            assert received[-1]["Authorization"] == "Bearer " + key
+            assert "Cookie" not in received[-1]
+            for options in (
+                {"proxy": "http://127.0.0.1:18082"},
+                {"proxy_auth": aiohttp.BasicAuth("synthetic", "synthetic")},
+                {"auth": aiohttp.BasicAuth("synthetic", "synthetic")},
+                {"cookies": {"webui": "synthetic"}},
+                {"headers": {"Cookie": "webui=synthetic"}},
+                {"headers": {"Authorization": "Bearer synthetic-webui-token"}},
+                {"headers": {"X-API-Key": "synthetic"}},
+                {"headers": {"Host": "synthetic.invalid"}},
+            ):
+                try:
+                    async with client.get("http://127.0.0.1:18081/health", **options):
+                        raise AssertionError("Unreviewed credentials or proxy accepted")
+                except MachinePolicyError:
+                    pass
+            assert len(received) == 1
+            print("PASS only dedicated machine key forwarded; explicit proxy, cookie and foreign auth blocked")
+
             try:
                 async with client.get("http://127.0.0.1:18082/files/cwd"):
                     raise AssertionError("Unexpected request destination accepted")

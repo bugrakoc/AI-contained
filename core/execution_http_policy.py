@@ -4,6 +4,9 @@
 This is scoped to machine/tool-server HTTP clients, not a global firewall.
 """
 import sys
+import os
+import hmac
+from multidict import CIMultiDict
 import aiohttp
 from yarl import URL
 from execution_paths import allowed_http, allowed_ws
@@ -64,6 +67,80 @@ async def check_response(session, context, params):
         raise MachinePolicyError("AI-contained: " + reason)
 
 
+# Only metadata needed by the pinned native machine proxy/tool call paths.
+# aiohttp adds its own Host, framing and WebSocket protocol headers.
+ALLOWED_HEADERS = frozenset({
+    "authorization", "x-user-id", "x-session-id", "content-type",
+    "accept", "x-workspace-directory",
+})
+REQUEST_OPTIONS = frozenset({
+    "headers", "cookies", "ssl", "allow_redirects", "json", "data", "params",
+})
+WS_OPTIONS = frozenset({"headers", "ssl", "params"})
+
+
+class RestrictedSession:
+    """Expose only reviewed session operations; validate kwargs before aiohttp."""
+
+    def __init__(self, session, key):
+        self._session = session
+        self._key = key
+
+    @property
+    def trust_env(self):
+        return self._session.trust_env
+
+    async def close(self):
+        await self._session.close()
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        await self.close()
+
+    def _options(self, kwargs, websocket=False):
+        kwargs = dict(kwargs)
+        if set(kwargs) - (WS_OPTIONS if websocket else REQUEST_OPTIONS):
+            raise MachinePolicyError("AI-contained: unreviewed machine request option")
+        if kwargs.pop("cookies", None):
+            raise MachinePolicyError("AI-contained: machine cookie forwarding blocked")
+        headers = CIMultiDict(kwargs.pop("headers", None) or {})
+        if any(name.lower() not in ALLOWED_HEADERS for name in headers):
+            raise MachinePolicyError("AI-contained: unreviewed machine request header")
+        auth = headers.getall("Authorization", [])
+        if auth and (len(auth) != 1 or not hmac.compare_digest(
+            auth[0].encode("utf-8"), ("Bearer " + self._key).encode("utf-8")
+        )):
+            raise MachinePolicyError("AI-contained: foreign machine credential blocked")
+        headers["Authorization"] = "Bearer " + self._key
+        kwargs["headers"] = headers
+        return kwargs
+
+    def request(self, method, url, **kwargs):
+        check_destination(url)
+        return self._session.request(method, url, **self._options(kwargs))
+
+    def get(self, url, **kwargs):
+        return self.request("GET", url, **kwargs)
+
+    def post(self, url, **kwargs):
+        return self.request("POST", url, **kwargs)
+
+    def delete(self, url, **kwargs):
+        return self.request("DELETE", url, **kwargs)
+
+    def put(self, url, **kwargs):
+        return self.request("PUT", url, **kwargs)
+
+    def patch(self, url, **kwargs):
+        return self.request("PATCH", url, **kwargs)
+
+    def ws_connect(self, url, **kwargs):
+        check_destination(url)
+        return self._session.ws_connect(url, **self._options(kwargs, websocket=True))
+
+
 def restricted_machine_client(url, user_id=None, service="open_terminal", **kwargs):
     check_destination(url)
     if service != "open_terminal":
@@ -77,11 +154,15 @@ def restricted_machine_client(url, user_id=None, service="open_terminal", **kwar
     trace.on_request_start.append(check_request)
     trace.on_request_redirect.append(reject_redirect)
     trace.on_request_end.append(check_response)
-    return aiohttp.ClientSession(
+    key = os.environ.get("OPEN_TERMINAL_API_KEY", "")
+    if not key or not key.isascii() or any(c.isspace() for c in key):
+        raise MachinePolicyError("AI-contained: dedicated machine key missing or invalid")
+    session = aiohttp.ClientSession(
         trust_env=False, cookie_jar=aiohttp.DummyCookieJar(),
         auto_decompress=False, headers={"Accept-Encoding": "identity"},
         trace_configs=[trace], **kwargs
     )
+    return RestrictedSession(session, key)
 
 
 def install_machine_policy():
