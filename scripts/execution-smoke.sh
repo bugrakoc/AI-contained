@@ -2,13 +2,20 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Disposable candidate smoke test: no persistent mounts, no network, no pulls.
 set -euo pipefail
+[[ -z "${CONTAINER_HOST:-}" && -z "${CONTAINER_CONNECTION:-}" ]]
+podman() { command podman --remote=false "$@"; }
 [[ $EUID != 0 && "$(podman info --format '{{.Host.Security.Rootless}}')" == true ]] || { echo 'Rootless Podman required.' >&2; exit 1; }
 [[ "$(getenforce)" == Enforcing ]] || { echo 'SELinux must be enforcing.' >&2; exit 1; }
 image='ghcr.io/open-webui/open-terminal@sha256:ca62c2b612c1c9a9ff269fc53502352c779a3e05d4e185350232be04fa76ec29'
 case "${1:-}" in
     "") ;;
     --candidate) image=localhost/ai-contained-execution:m2-candidate ;;
-    *) echo "Usage: $0 [--candidate]" >&2; exit 2 ;;
+    --m3-reviewed)
+        source "$(dirname -- "${BASH_SOURCE[0]}")/m3-smoke-image.sh"
+        image=$(m3_execution_image)
+        echo "Testing immutable M3 Execution image: $image"
+        ;;
+    *) echo "Usage: $0 [--candidate|--m3-reviewed]" >&2; exit 2 ;;
 esac
 [[ $# -le 1 ]] || exit 2
 podman image exists "$image"

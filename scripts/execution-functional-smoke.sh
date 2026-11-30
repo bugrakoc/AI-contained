@@ -2,9 +2,21 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Offline functional tests with synthetic files; no persistent mounts.
 set -euo pipefail
+[[ -z "${CONTAINER_HOST:-}" && -z "${CONTAINER_CONNECTION:-}" ]]
+podman() { command podman --remote=false "$@"; }
 [[ $EUID != 0 && "$(podman info --format '{{.Host.Security.Rootless}}')" == true ]] || { echo 'Rootless Podman required.' >&2; exit 1; }
 [[ "$(getenforce)" == Enforcing ]] || { echo 'SELinux must be enforcing.' >&2; exit 1; }
 image=localhost/ai-contained-execution:m2-candidate
+case "${1:-}" in
+    "") [[ $# == 0 ]] || exit 2 ;;
+    --m3-reviewed)
+        [[ $# == 1 ]] || exit 2
+        source "$(dirname -- "${BASH_SOURCE[0]}")/m3-smoke-image.sh"
+        image=$(m3_execution_image)
+        echo "Testing immutable M3 Execution image: $image"
+        ;;
+    *) echo "Usage: $0 [--m3-reviewed]" >&2; exit 2 ;;
+esac
 podman image exists "$image"
 podman run --rm -i --pull=never --network=none --read-only \
     --cap-drop=all --security-opt=no-new-privileges --init \
