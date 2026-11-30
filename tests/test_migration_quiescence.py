@@ -93,3 +93,73 @@ class QuiescenceTests(unittest.TestCase):
         obs = list(self.observation())
         obs[4] = detailed
         self.assertFalse(m.evaluate(obs)["quiescent"])
+
+    def stopped_fixture(self, **changes):
+        state = {"id": "a"*64, "status": "exited", "pid": 0,
+                 "running": False, "paused": False, "restarting": False,
+                 "restart_policy": "no"}
+        state.update(changes)
+        return state
+
+    def stopped_query(self, state):
+        def podman(*args):
+            if args[0] == "container":
+                if args[-2] == "{{json .Mounts}}":
+                    return json.dumps([{"Type": "bind", "Source": "/store",
+                                        "Destination": "/host", "RW": True}])
+                return json.dumps(state)
+            return args[-1]
+        return podman
+
+    def test_stopped_exact_id_preview_only(self):
+        state = self.stopped_fixture()
+        podman = self.stopped_query(state)
+        default = m.bind_scan(podman, {"external"}, "/store")
+        self.assertEqual(default["blocking_bind_mounts"], 1)
+        report = m.bind_scan(podman, {"external"}, "/store", allow_stopped=[state["id"]])
+        self.assertEqual(report["overlapping_bind_mounts"], 1)
+        self.assertEqual(report["blocking_bind_mounts"], 0)
+        self.assertEqual(report["approved_stopped_bind_mounts"], 1)
+        self.assertEqual(report["approved_stopped_container_ids"], [state["id"]])
+        obs = list(self.observation(True))
+        obs[4] = report
+        self.assertTrue(m.evaluate(obs)["legacy_baseline_matches"])
+        self.assertFalse(m.evaluate(obs)["quiescent"])
+
+    def test_running_restart_or_wrong_identity_never_accepted(self):
+        for changes in ({"running": True}, {"paused": True}, {"restarting": True},
+                        {"pid": 123}, {"status": "running"}, {"restart_policy": "always"},
+                        {"id": "b"*64}):
+            state = self.stopped_fixture(**changes)
+            result = m.bind_scan(self.stopped_query(state), {"external"}, "/store",
+                                 allow_stopped=["a"*64])
+            self.assertEqual(result["blocking_bind_mounts"], 1)
+            self.assertEqual(result["unmatched_stopped_approval_count"], 1)
+
+    def test_project_mount_not_exempted_and_unmatched_fails(self):
+        state = self.stopped_fixture()
+        result = m.bind_scan(self.stopped_query(state), {"ai-contained-execution"}, "/store",
+                             allow_stopped=[state["id"]])
+        self.assertEqual(result["blocking_bind_mounts"], 1)
+        obs = list(self.observation())
+        obs[4] = dict(result, blocking_bind_mounts=0)
+        self.assertFalse(m.evaluate(obs)["quiescent"])
+
+    def test_invalid_id_refused(self):
+        for values in (["a"*12], ["a"*64, "a"*64], ["davincibox"]):
+            with self.assertRaises(m.Error):
+                m.approved_ids(values)
+
+    def test_restarted_during_check_refused(self):
+        state = self.stopped_fixture()
+        count = 0
+        query = self.stopped_query(state)
+        def podman(*args):
+            nonlocal count
+            if args[0] == "container" and args[-2] != "{{json .Mounts}}":
+                count += 1
+                if count == 2:
+                    return json.dumps(dict(state, running=True, pid=123, status="running"))
+            return query(*args)
+        with self.assertRaises(m.Error):
+            m.bind_scan(podman, {"external"}, "/store", allow_stopped=[state["id"]])

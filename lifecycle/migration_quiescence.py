@@ -54,7 +54,39 @@ def overlaps(a, b):
     return a == b or a in b.parents or b in a.parents
 
 
-def bind_scan(podman, containers, store, show_details=False):
+def stopped_state(podman, name):
+    # Selected fields only. Never read full container configuration or env.
+    fmt = ('{"id":{{json .Id}},"status":{{json .State.Status}},'
+           '"pid":{{json .State.Pid}},"running":{{json .State.Running}},'
+           '"paused":{{json .State.Paused}},"restarting":{{json .State.Restarting}},'
+           '"restart_policy":{{json .HostConfig.RestartPolicy.Name}}}')
+    state = json.loads(podman("container", "inspect", "--format", fmt, name))
+    if (not isinstance(state, dict) or set(state) != {"id", "status", "pid", "running",
+                                                     "paused", "restarting", "restart_policy"}
+            or not isinstance(state["id"], str) or not re.fullmatch(r"[0-9a-f]{64}", state["id"])
+            or type(state["pid"]) is not int or state["pid"] < 0
+            or any(type(state[k]) is not bool for k in ("running", "paused", "restarting"))
+            or not isinstance(state["status"], str) or not isinstance(state["restart_policy"], str)):
+        raise Error("Unexpected external container state")
+    return state
+
+
+def safely_stopped(state):
+    return (state["status"] in ("exited", "stopped") and state["pid"] == 0
+            and not any(state[k] for k in ("running", "paused", "restarting"))
+            and state["restart_policy"] in ("", "no"))
+
+
+def approved_ids(values):
+    ids = tuple(values)
+    if (len(ids) != len(set(ids)) or any(not isinstance(i, str)
+            or not re.fullmatch(r"[0-9a-f]{64}", i) for i in ids)):
+        raise Error("Stopped external container approvals require unique full container IDs")
+    return frozenset(ids)
+
+
+def bind_scan(podman, containers, store, show_details=False, allow_stopped=()):
+    allowed = approved_ids(allow_stopped)
     mounts = []
     unknown = 0
     for name in sorted(containers):
@@ -90,6 +122,9 @@ def bind_scan(podman, containers, store, show_details=False):
     n = len(roots)
     details = []
     count = 0
+    approved_count = 0
+    observed = {}
+    matched_ids = set()
     for (name, source, destination, writable), resolved in zip(mounts, canonical[n:]):
         matches = []
         for j, root in enumerate(roots):
@@ -100,18 +135,37 @@ def bind_scan(podman, containers, store, show_details=False):
                                 "canonical": canonical_match})
         if matches:
             count += 1
+            accepted = False
+            # Never exempt any project container, even by explicit ID.
+            if allowed and name not in KNOWN and not name.startswith("ai-contained-"):
+                if name not in observed:
+                    observed[name] = stopped_state(podman, name)
+                state = observed[name]
+                accepted = state["id"] in allowed and safely_stopped(state)
+                if accepted:
+                    matched_ids.add(state["id"])
+                    approved_count += 1
             if show_details:
                 details.append({"container": name, "source": source,
                                 "resolved_source": resolved, "destination": destination,
-                                "writable": writable, "matches": matches})
+                                "writable": writable, "matches": matches,
+                                "approved_stopped": accepted})
+    # A name swap, restart, or changed restart policy invalidates the snapshot.
+    for name, state in observed.items():
+        if state["id"] in matched_ids and stopped_state(podman, name) != state:
+            raise Error("Approved external container changed during inspection")
     result = {"bind_mounts_checked": len(sources), "overlapping_bind_mounts": count,
+              "blocking_bind_mounts": count - approved_count,
+              "approved_stopped_bind_mounts": approved_count,
+              "approved_stopped_container_ids": sorted(matched_ids),
+              "unmatched_stopped_approval_count": len(allowed - matched_ids),
               "unreviewed_mount_types": unknown}
     if show_details:
         result["overlap_details"] = details
     return result
 
 
-def observe(query, podman, show_details=False):
+def observe(query, podman, show_details=False, allow_stopped=()):
     states = {}
     for unit in UNITS:
         load = query("show", unit, "-p", "LoadState", "--value")
@@ -132,7 +186,8 @@ def observe(query, podman, show_details=False):
     store = podman("info", "--format", "{{.Store.VolumePath}}")
     if not Path(store).is_absolute() or ".." in Path(store).parts:
         raise Error("Unexpected volume storage path")
-    bind = bind_scan(podman, all_names, store, show_details=show_details)
+    bind = bind_scan(podman, all_names, store, show_details=show_details,
+                     allow_stopped=allow_stopped)
     if all_names != names(podman("ps", "--all", "--format", "{{.Names}}")):
         raise Error("Container inventory changed during query")
     # Check that the retained bridge has not disappeared.
@@ -149,7 +204,9 @@ def evaluate(observation):
         for key in mounts:
             expected[adoption.VOLUMES[key]] = {adoption.NAMES[component]}
     no_jobs = not pending
-    no_bind = bind["overlapping_bind_mounts"] == 0 and bind["unreviewed_mount_types"] == 0
+    no_bind = (bind.get("blocking_bind_mounts", bind["overlapping_bind_mounts"]) == 0
+               and bind["unreviewed_mount_types"] == 0
+               and bind.get("unmatched_stopped_approval_count", 0) == 0)
     baseline = (all(states[u] == {"load": "loaded", "active":
                                  "active" if u in ACTIVE_LEGACY else "inactive"}
                     for u in tx.OLD)
@@ -166,7 +223,7 @@ def evaluate(observation):
     if any(consumers.values()):
         blockers.append("Named volume consumers still exist")
     if not no_bind:
-        blockers.append("Overlapping bind mounts or unreviewed mount types")
+        blockers.append("Blocking bind mounts, unmatched stopped approvals or unreviewed mount types")
     if not network_ok:
         blockers.append("Retained network not active")
     return {"schema": 1, "read_only": True, "apply_allowed": False,
@@ -179,8 +236,9 @@ def evaluate(observation):
             "scope": "Snapshot of user systemd and local Podman; no host process or other store scan"}
 
 
-def check(query, podman, show_details=False):
-    return evaluate(observe(query, podman, show_details=show_details))
+def check(query, podman, show_details=False, allow_stopped=()):
+    return evaluate(observe(query, podman, show_details=show_details,
+                            allow_stopped=allow_stopped))
 
 
 def require_quiescent(query, podman):

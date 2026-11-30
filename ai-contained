@@ -242,6 +242,8 @@ def parser():
     quiescence = sub.add_parser("adopt-quiescence-preview", help="Inspect live shutdown prerequisites; no stop")
     quiescence.add_argument("--show-overlap-details", action="store_true",
                             help="Include private container names and paths for overlapping binds only")
+    quiescence.add_argument("--allow-stopped-bind-container", action="append", default=[],
+                            metavar="FULL_ID", help="Preview only: allow an exact stopped external container with no restart policy")
     sub.add_parser("doctor", help="Check rootless/SELinux and inventory legacy resources")
     adopt = sub.add_parser("adopt-preview", help="Read-only detailed transition proposal; no migration")
     adopt.add_argument("--mode", choices=("cpu", "nvidia"), required=True)
@@ -381,7 +383,8 @@ def main(argv=None):
         elif args.command == "adopt-quiescence-preview":
             report["quiescence_check"] = migration_quiescence.check(
                 lambda *a: checked(run, "systemctl", "--user", *a),
-                lambda *a: podman(run, *a), show_details=args.show_overlap_details)
+                lambda *a: podman(run, *a), show_details=args.show_overlap_details,
+                allow_stopped=args.allow_stopped_bind_container)
             code = 0 if report["quiescence_check"]["legacy_baseline_matches"] else 1
         elif args.command == "status":
             report["services"] = status(run, inv)
