@@ -14,7 +14,7 @@ import sys
 # Keep read-only previews free of repository bytecode writes.
 sys.dont_write_bytecode = True
 from lifecycle import preview as configuration
-from lifecycle import install_checks
+from lifecycle import install_checks, core_build
 
 M1 = "ai-contained-m1"
 M2 = "ai-contained-m2"
@@ -251,6 +251,9 @@ def parser():
     preflight.add_argument("--mode", choices=("cpu", "nvidia"), required=True)
     for component, ref in configuration.DEFAULT_REFS.items():
         preflight.add_argument("--" + component + "-image", default=ref)
+    build = sub.add_parser("build-core", help="Build approved Core candidates offline; no deployment changes")
+    build.add_argument("--component", choices=("all", "inference", "webui"), default="all")
+    build.add_argument("--dry-run", action="store_true", help="Show build plan without building")
     return p
 
 
@@ -264,6 +267,16 @@ def main(argv=None):
         if not config.is_absolute():
             raise PreflightError("XDG_CONFIG_HOME must be absolute")
         report = {"schema": 1, "read_only": True, "host": host(run)}
+        if args.command == "build-core":
+            if not args.dry_run and not sys.stdin.isatty():
+                raise PreflightError("Interactive human approval required for Core builds")
+            components = core_build.CORE if args.component == "all" else (args.component,)
+            def inspect_base(ref):
+                return core_build.image_info(lambda *a: podman(run, *a), ref)
+            core_build.run_build(components, inspect_base, lambda name: exists(run, "image", name),
+                core_build.execute_podman, lambda: input("Type the exact BUILD phrase: "),
+                lambda data: print(json.dumps(data, indent=2, sort_keys=True), flush=True), args.dry_run)
+            return 0
         if args.command in ("preview", "preflight"):
             refs = {c: getattr(args, c + "_image") for c in configuration.COMPONENTS}
             def inspect(ref):
@@ -306,9 +319,9 @@ def main(argv=None):
             code = 1 if inv["reserved_name_collisions"] else 0
         print(json.dumps(report, indent=2, sort_keys=True))
         return code
-    except (PreflightError, configuration.RenderError, OSError) as error:
-        print("Preflight failed: " + (str(error) if isinstance(error, (PreflightError, configuration.RenderError))
-                                     else "local filesystem query failed"), file=sys.stderr)
+    except (PreflightError, configuration.RenderError, core_build.BuildError, OSError, subprocess.TimeoutExpired, EOFError, KeyboardInterrupt) as error:
+        print("Preflight failed: " + (str(error) if isinstance(error, (PreflightError, configuration.RenderError, core_build.BuildError))
+                                     else "local operation failed or interrupted"), file=sys.stderr)
         return 1
 
 
