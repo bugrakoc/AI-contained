@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-only
+set -euo pipefail
+export LC_ALL=C DEBIAN_FRONTEND=noninteractive
+cd /bundle
+sha256sum -c archives.sha256
+for archive in debs/*.deb; do
+    printf '%s=%s\n' "$(dpkg-deb -f "$archive" Package)" "$(dpkg-deb -f "$archive" Version)"
+done | sort > /tmp/downloaded
+diff -u apt.lock /tmp/downloaded
+inventory() {
+    dpkg-query -W -f='${db:Status-Status}\t${Package}=${Version}\n' |
+        awk '$1 == "installed" {print $2}' | sort
+}
+inventory > /tmp/before
+created_policy=false
+if [[ ! -e /usr/sbin/policy-rc.d ]]; then
+    printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d
+    chmod 755 /usr/sbin/policy-rc.d
+    created_policy=true
+fi
+apt-get -y --no-download --no-install-recommends --no-remove install /bundle/debs/*.deb
+if [[ $created_policy == true ]]; then rm /usr/sbin/policy-rc.d; fi
+inventory > /tmp/after
+comm -13 /tmp/before /tmp/after > /tmp/additions
+comm -23 /tmp/before /tmp/after > /tmp/removals
+diff -u apt.lock /tmp/additions
+test ! -s /tmp/removals
+python -m pip --isolated --disable-pip-version-check --no-cache-dir install \
+    --no-index --find-links=/bundle/wheels --require-hashes --only-binary=:all: \
+    --no-deps --no-input -r requirements.lock
+python -m pip check
+python - <<'PY'
+from importlib.metadata import version
+from pathlib import Path
+assert version("open-terminal") == "0.18.8"
+for line in Path("requirements.lock").read_text().splitlines():
+    name, expected = line.split()[0].split("==")
+    assert version(name) == expected, (name, version(name), expected)
+PY
+mkdir -p /opt/ai-contained/build
+cp apt.lock requirements.lock archives.sha256 /opt/ai-contained/build/
+cp /tmp/after /opt/ai-contained/build/debian-installed.txt
+python -m pip list --format=freeze > /opt/ai-contained/build/python-installed.txt
+apt-get clean
+rm -rf /var/lib/apt/lists/* /tmp/before /tmp/after /tmp/additions /tmp/removals /tmp/downloaded
+echo 'PASS installed dependency inventory'
