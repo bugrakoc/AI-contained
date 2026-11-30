@@ -6,14 +6,25 @@ set -euo pipefail
 [[ "$(getenforce)" == Enforcing ]] || { echo 'SELinux must be enforcing.' >&2; exit 1; }
 server_image=localhost/ai-contained-execution:m2-candidate
 client_image=localhost/ai-contained-webui:m1
+packaged=false
+case "${1:-}" in
+    "") [[ $# == 0 ]] || exit 2 ;;
+    --packaged) [[ $# == 1 ]] || exit 2; packaged=true; client_image=localhost/ai-contained-webui:m2-candidate ;;
+    *) echo "Usage: $0 [--packaged]" >&2; exit 2 ;;
+esac
 podman image exists "$server_image"
 podman image exists "$client_image"
 umask 077
 shared=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/ai-contained-m2-uds.XXXXXXXX")
 server="ai-contained-m2-uds-test-${shared##*.}"
 started=false
+client_started=false
+client_name="ai-contained-m2-packaged-${shared##*.}"
 relay_dir=''
 cleanup() {
+    if [[ $client_started == true ]]; then
+        podman rm -f "$client_name" >/dev/null || { echo "Client cleanup failed: $client_name; retained $shared" >&2; return 1; }
+    fi
     if [[ $started == true ]]; then
         podman rm -f "$server" >/dev/null || { echo "Cleanup failed: $server; retained $shared" >&2; return 1; }
     fi
@@ -62,6 +73,100 @@ for ((i=0;i<45;i++)); do
 done
 podman exec "$server" python -c 'import os,stat; p="/ipc/terminal.sock"; s=os.lstat(p); assert stat.S_ISSOCK(s.st_mode) and stat.S_IMODE(s.st_mode)==0o660'
 echo "Server SELinux: $(podman inspect --format '{{.ProcessLabel}}' "$server")"
+if [[ $packaged == true ]]; then
+    export WEBUI_SECRET_KEY WEBUI_ADMIN_EMAIL WEBUI_ADMIN_PASSWORD
+    WEBUI_SECRET_KEY=$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')
+    WEBUI_ADMIN_EMAIL=m2-packaged@example.invalid
+    WEBUI_ADMIN_PASSWORD=$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')
+    podman run -d --name "$client_name" --pull=never --network=none --read-only \
+        --cap-drop=all --security-opt=no-new-privileges --init \
+        --memory=4g --memory-swap=4g --pids-limit=256 \
+        --tmpfs /app/backend/data:rw,nosuid,nodev,size=512m \
+        --tmpfs /cache:rw,nosuid,nodev,size=512m \
+        --user 0:0 -v "$shared:/ipc:ro,z" \
+        -e OPEN_TERMINAL_API_KEY -e WEBUI_SECRET_KEY -e WEBUI_ADMIN_EMAIL -e WEBUI_ADMIN_PASSWORD \
+        -e ENABLE_OLLAMA_API=false \
+        "$client_image" >/dev/null
+    client_started=true
+    # No source-code bind mount and no overridden image entrypoint.
+    if ! podman exec -i "$client_name" python - <<'PACKAGED'
+import asyncio
+import os
+import time
+import aiohttp
+
+async def main():
+    base = "http://127.0.0.1:8080"
+    machine = base + "/api/v1/machines/ai-contained-execution"
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15), trust_env=False) as client:
+        deadline = time.monotonic() + 300
+        while time.monotonic() < deadline:
+            try:
+                async with client.get(base + "/health") as response:
+                    if response.status == 200:
+                        break
+            except (aiohttp.ClientError, TimeoutError):
+                pass
+            await asyncio.sleep(1)
+        else:
+            raise RuntimeError("Packaged WebUI readiness timed out")
+        async with client.get(base + "/api/v1/machines/") as response:
+            assert response.status in (401, 403), response.status
+        async with client.post(base + "/api/v1/auths/signin", json={
+            "email": os.environ["WEBUI_ADMIN_EMAIL"],
+            "password": os.environ["WEBUI_ADMIN_PASSWORD"],
+        }) as response:
+            assert response.status == 200, response.status
+            auth = await response.json()
+        headers = {"Authorization": "Bearer " + auth["token"]}
+        async with client.get(base + "/api/v1/machines/", headers=headers) as response:
+            assert response.status == 200, response.status
+            machines = await response.json()
+            assert [m["id"] for m in machines] == ["ai-contained-execution"]
+            assert "key" not in machines[0]
+        async with client.get(base + "/api/config", headers=headers) as response:
+            features = (await response.json())["features"]
+            assert features["enable_machines"] and features["enable_tool_servers"]
+            assert not features["enable_tools"] and not features["enable_functions"]
+        for method, url in (
+            ("POST", base + "/api/v1/configs/machines"),
+            ("GET", machine + "/files/display"),
+            ("GET", machine + "/proxy/1234/"),
+        ):
+            async with client.request(method, url, headers=headers) as response:
+                assert response.status == 403, response.status
+        async with client.post(machine + "/execute?wait=5", headers=headers,
+                               json={"command": "printf M2_PACKAGED_OK"}) as response:
+            assert response.status == 200, response.status
+            result = await response.json()
+            assert result["exit_code"] == 0 and "M2_PACKAGED_OK" in str(result["output"])
+        print("PASS packaged WebUI real entrypoint, fixed machine discovery, restrictions and execution")
+        payload = b"packaged artifact test"
+        form = aiohttp.FormData()
+        form.add_field("file", payload, filename="m2-packaged.txt")
+        async with client.post(machine + "/files/upload", headers=headers,
+                               params={"directory": "."}, data=form) as response:
+            assert response.status == 200, response.status
+            saved = await response.json()
+        async with client.get(machine + "/files/view", headers=headers,
+                              params={"path": saved["path"]}) as response:
+            assert response.status == 200, response.status
+            assert response.headers["Content-Disposition"].startswith("attachment;")
+            assert await response.read() == payload
+        print("PASS packaged WebUI byte-exact attachment transfer")
+
+asyncio.run(main())
+PACKAGED
+    then
+        podman logs --tail=80 "$client_name" >&2
+        exit 1
+    fi
+    podman logs "$client_name" 2>&1 | grep -F 'AI-contained M2: live schema checked; fixed machine policies installed'
+    podman stop -t 30 "$client_name" >/dev/null
+    echo 'PASS packaged WebUI graceful stop'
+    echo 'Disposable packaged M2 WebUI smoke passed; no production data modified.'
+    exit 0
+fi
 podman run --rm -i --pull=never --network=none --read-only \
     --cap-drop=all --security-opt=no-new-privileges --init \
     --memory=4g --memory-swap=4g --pids-limit=256 \
