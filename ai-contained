@@ -15,7 +15,7 @@ import time
 # Keep read-only previews free of repository bytecode writes.
 sys.dont_write_bytecode = True
 from lifecycle import preview as configuration
-from lifecycle import install_checks, core_build, execution_build, adoption_preview, adoption_checks, backup_preview, migration_transaction, migration_config, migration_storage, migration_quiescence, migration_prepare, migration_commands, migration_recovery, migration_continue, migration_backup_continue
+from lifecycle import install_checks, core_build, execution_build, adoption_preview, adoption_checks, backup_preview, migration_transaction, migration_config, migration_storage, migration_quiescence, migration_prepare, migration_commands, migration_recovery, migration_continue, migration_backup_continue, migration_activation_preview
 
 M1 = "ai-contained-m1"
 M2 = "ai-contained-m2"
@@ -267,6 +267,8 @@ def parser():
     sub.add_parser("adopt-continue", help="Authorize pending-stop reconciliation and verified backups")
     sub.add_parser("adopt-backup-continue-preview", help="Verify existing archives and inspect pending source inventories")
     sub.add_parser("adopt-backup-continue", help="Authorize completion of the reviewed partial backup")
+    activation = sub.add_parser("adopt-activation-preview", help="Reverify completed checkpoint and local build evidence; never activate")
+    activation.add_argument("--mode", choices=("cpu", "nvidia"), required=True)
     plan = sub.add_parser("plan", help="Produce a non-executable, read-only preflight report")
     plan.add_argument("operation", choices=("install", "adopt"))
     plan.add_argument("--mode", choices=("cpu", "nvidia"))
@@ -362,6 +364,28 @@ def main(argv=None):
             return 1
         inv = inventory(config, run)
         report["inventory"] = inv
+        if args.command == "adopt-activation-preview":
+            root = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "ai-contained/backups/m3-adoption"
+            squery = lambda *a: checked(run, "systemctl", "--user", *a)
+            def legacy_inventory():
+                host(run)
+                return adoption(config, inventory(config, run), run)
+            def readonly_podman(*a):
+                if len(a) == 10 and a[:5] == ("unshare", "python3", "-B", "-c",
+                                                migration_activation_preview.vol.WORKER):
+                    if a[6] != "verify":
+                        raise PreflightError("Activation preview refuses archive mutations")
+                    result = subprocess.run(("podman", "--remote=false", *a),
+                        capture_output=True, text=True, timeout=600, check=False, stdin=subprocess.DEVNULL)
+                    if result.returncode:
+                        raise PreflightError("Checkpoint archive/source/restore verification failed")
+                    return result.stdout.strip()
+                return podman(run, *a)
+            reviewed = migration_activation_preview.proposal(config, root, args.mode, squery,
+                readonly_podman, lambda *a: checked(run, *a), legacy_inventory)
+            print(json.dumps({"read_only": True, "activation_review": reviewed},
+                             indent=2, sort_keys=True), flush=True)
+            return 1 if reviewed["blockers"] else 0
         if args.command in ("adopt-backup-continue-preview", "adopt-backup-continue"):
             root = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "ai-contained/backups/m3-adoption"
             pquery = lambda *a: podman(run, *a)
