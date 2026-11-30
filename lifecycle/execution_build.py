@@ -174,3 +174,197 @@ def installation_plan(acquisition, evidence):
     body["candidate"] = "localhost/ai-contained-execution:m3-" + core_build.canonical(body)[:24]
     body["plan_sha256"] = core_build.canonical(body)
     return body
+
+
+def cache_path():
+    # Fixed, dedicated namespace. Never use the model/UI/runtime cache.
+    parent = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+    path = parent / "ai-contained-execution-m3"
+    if not preview.SAFE_PATH.fullmatch(str(path)) or ".." in path.parts or path.resolve() != path:
+        raise core_build.BuildError("Unsupported or linked cache path")
+    return path
+
+
+def private(path, create=False):
+    if create:
+        path.mkdir(mode=0o700, exist_ok=True)
+    directory(path)
+    if path.stat().st_mode & 0o077:
+        raise core_build.BuildError("Cache directory must be private")
+
+
+def cache_root(path, create=False):
+    if create:
+        path.parent.mkdir(mode=0o700, exist_ok=True)
+    directory(path.parent)
+    private(path, create)
+    # A single slot, plus a possible retained interrupted stage. Unknown
+    # contents are a blocker, never a target for automatic deletion.
+    if {p.name for p in path.iterdir()} - {"verified"}:
+        raise core_build.BuildError("Unresolved cache staging or unknown contents; inspect before retry")
+    return path
+
+
+def write_json(path, value):
+    # Exclusive creation; no overwrite of an existing record.
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as stream:
+        json.dump(value, stream, sort_keys=True, indent=2)
+        stream.write("\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def read_json(path):
+    try:
+        return json.loads(regular(path, 2 * 1024**2))
+    except (ValueError, UnicodeError):
+        raise core_build.BuildError("Invalid cache record") from None
+
+
+def cached_plan(root, acquisition, files):
+    private(root)
+    slot = root / "verified"
+    private(slot)
+    allowed = {"bundle", "acquisition.json", "acquisition.log", "build-record.json", "last-build.log"}
+    if {p.name for p in slot.iterdir()} - allowed:
+        raise core_build.BuildError("Unknown verified slot contents")
+    record = read_json(slot / "acquisition.json")
+    evidence = verify_bundle(slot / "bundle", files)
+    expected = {"schema": 1, "kind": "local-acquisition-record", "plan": acquisition,
+                "bundle": evidence}
+    if record != expected:
+        raise core_build.BuildError("Cached bundle or acquisition plan changed; no reuse")
+    return installation_plan(acquisition, evidence)
+
+
+def execute_logged(log, *args):
+    # Private logs, no shell on host, no host proxy injection.
+    import subprocess
+    fd = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "wb") as stream:
+        try:
+            result = subprocess.run(("podman", "--remote=false", *args),
+                                    stdin=subprocess.DEVNULL, stdout=stream,
+                                    stderr=subprocess.STDOUT, check=False, timeout=1800)
+        except (OSError, subprocess.TimeoutExpired):
+            raise core_build.BuildError("Podman operation interrupted; retain staging and inspect " + str(log)) from None
+    if result.returncode:
+        raise core_build.BuildError("Podman operation failed; inspect " + str(log))
+
+
+def confirm(verb, plan, answer):
+    if answer != verb + " " + plan["plan_sha256"]:
+        raise core_build.BuildError("Operation not authorized")
+
+
+def acquire(root, inspect, execute, answer, show):
+    import tempfile
+    acquisition, _, _ = prepare(inspect)
+    show({"plan": acquisition, "approval_phrase": "ACQUIRE " + acquisition["plan_sha256"],
+          "downloads": True, "deployment_changes": False})
+    confirm("ACQUIRE", acquisition, answer())
+    with core_build.lock_runtime():
+        current, files, _ = prepare(inspect)
+        if current != acquisition:
+            raise core_build.BuildError("Acquisition inputs changed after approval")
+        cache_root(root, create=True)
+        if (root / "verified").exists() or (root / "verified").is_symlink():
+            raise core_build.BuildError("Verified slot already exists; use cached plan, no overwrite")
+        stage = Path(tempfile.mkdtemp(prefix="stage-", dir=root))
+        bundle = stage / "bundle"
+        bundle.mkdir(mode=0o700)
+        for name in ("debs", "wheels"):
+            (bundle / name).mkdir(mode=0o755)
+        for name in ("apt.lock", "requirements.lock", "acquire.sh"):
+            (bundle / name).write_bytes(files[name])
+            (bundle / name).chmod(0o644)
+        # Only the dedicated bundle is exposed to acquisition. APT's _apt
+        # user may create archives; restore mapped root ownership on success.
+        execute(stage / "acquisition.log", "run", "--rm", "--name",
+                "ai-contained-execution-acquire-" + stage.name,
+                "--pull=never", "--user", "0:0", "--network=pasta",
+                "--security-opt=no-new-privileges", "--http-proxy=false",
+                "--memory=2g", "--memory-swap=2g", "--pids-limit=128",
+                "--volume", str(bundle) + ":/bundle:rw,Z", "--entrypoint", "/bin/bash",
+                acquisition["base"]["id"], "-c",
+                "/bin/bash /bundle/acquire.sh && chown -hR 0:0 /bundle")
+        if base(inspect) != acquisition["base"]:
+            raise core_build.BuildError("Base changed during acquisition; staging retained")
+        evidence = verify_bundle(bundle, files)
+        write_json(stage / "acquisition.json", {"schema": 1, "kind": "local-acquisition-record",
+                                                "plan": acquisition, "bundle": evidence})
+        # Atomic publication on the same filesystem while holding build lock.
+        if os.path.lexists(root / "verified"):
+            raise core_build.BuildError("Verified slot collision")
+        stage.rename(root / "verified")
+        show({"acquisition_complete": True, "archive_count": len(evidence["archives"]),
+              "archive_bytes": evidence["archive_bytes"],
+              "offline_plan_sha256": installation_plan(acquisition, evidence)["plan_sha256"],
+              "cache_path": str(root / "verified"), "deployment_authorized": False})
+
+
+def build_cached(root, inspect, exists, execute, answer, show):
+    import tempfile
+    acquisition, files, _ = prepare(inspect)
+    cache_root(root)
+    plan = cached_plan(root, acquisition, files)
+    if exists(plan["candidate"]):
+        raise core_build.BuildError("Candidate already exists; refusing overwrite")
+    if os.path.lexists(root / "verified/build-record.json"):
+        raise core_build.BuildError("Build record already exists; refusing overwrite")
+    show({"plan": plan, "approval_phrase": "BUILD " + plan["plan_sha256"],
+          "downloads": False, "deployment_changes": False})
+    confirm("BUILD", plan, answer())
+    with core_build.lock_runtime():
+        cache_root(root)
+        current, files, context = prepare(inspect)
+        if current != acquisition or cached_plan(root, current, files) != plan:
+            raise core_build.BuildError("Cached inputs changed after approval")
+        if exists(plan["candidate"]) or os.path.lexists(root / "verified/build-record.json"):
+            raise core_build.BuildError("Candidate or record collision after approval")
+        slot = root / "verified"
+        # Keep the verified archives on any failed build. Use a separate
+        # private temporary context, not the repository or user home.
+        with tempfile.TemporaryDirectory(prefix="ai-contained-execution-build-") as tmp:
+            stage = Path(tmp) / "context"
+            stage.mkdir(mode=0o700)
+            for name, data in context.items():
+                (stage / name).write_bytes(data)
+            iid = Path(tmp) / "image-id"
+            log = Path(tmp) / "build.log"
+            try:
+                execute(log, "build", "--pull=never", "--network=none",
+                        "--http-proxy=false", "--no-cache", "--layers=false",
+                        "--rm=true", "--force-rm=true", "--platform", "linux/amd64",
+                        "--iidfile", str(iid), "--build-arg", "BASE_IMAGE=" + current["base"]["id"],
+                        "--volume", str(slot / "bundle") + ":/bundle:ro,Z",
+                        "--label", "io.ai-contained.component=execution",
+                        "--label", "io.ai-contained.build-plan=" + plan["plan_sha256"],
+                        "--tag", plan["candidate"], "--file", str(stage / "Containerfile"), str(stage))
+            except core_build.BuildError:
+                raise core_build.BuildError("Offline build failed; verified bundle retained; see last-build.log") from None
+            finally:
+                if log.is_file():
+                    with log.open("rb") as stream:
+                        stream.seek(max(0, log.stat().st_size - 65536))
+                        tail = stream.read(65536)
+                    # Atomic replacement of our own diagnostic only, not
+                    # archive contents or existing image/receipt.
+                    fd, name = tempfile.mkstemp(prefix=".build-log-", dir=slot)
+                    with os.fdopen(fd, "wb") as stream:
+                        stream.write(tail)
+                    os.replace(name, slot / "last-build.log")
+            output = preview.normalize_id(iid.read_text().strip())
+            found = inspect(plan["candidate"])
+            if (preview.normalize_id(found["id"]), found["os"], found["arch"]) != (
+                    output, "linux", "amd64") or inspect(output) != found:
+                raise core_build.BuildError("Execution output identity mismatch")
+            if base(inspect) != current["base"] or verify_bundle(slot / "bundle", files) != plan["bundle"]:
+                raise core_build.BuildError("Build inputs changed during installation")
+        record = {"schema": 1, "kind": "local-controlled-build-record",
+                  "plan": plan, "output_image_id": output, "platform": "linux/amd64",
+                  "runtime_validated": False, "independent_attestation": False,
+                  "deployment_authorized": False}
+        write_json(slot / "build-record.json", record)
+        show(record)

@@ -254,8 +254,12 @@ def parser():
     build = sub.add_parser("build-core", help="Build approved Core candidates offline; no deployment changes")
     build.add_argument("--component", choices=("all", "inference", "webui"), default="all")
     build.add_argument("--dry-run", action="store_true", help="Show build plan without building")
-    execution = sub.add_parser("build-execution", help="Inspect pinned Execution acquisition plan; build disabled in this stage")
-    execution.add_argument("--dry-run", action="store_true", required=True, help="No acquisition or image build")
+    execution = sub.add_parser("build-execution", help="Plan, acquire or build Execution without deployment")
+    actions = execution.add_mutually_exclusive_group(required=True)
+    actions.add_argument("--dry-run", action="store_true", help="No acquisition or image build")
+    actions.add_argument("--acquire", action="store_true", help="Authorize locked dependency acquisition only")
+    actions.add_argument("--cached-plan", action="store_true", help="Verify cached bundle and print offline plan")
+    actions.add_argument("--build-cached", action="store_true", help="Authorize exact offline build from verified cache")
     return p
 
 
@@ -270,8 +274,27 @@ def main(argv=None):
             raise PreflightError("XDG_CONFIG_HOME must be absolute")
         report = {"schema": 1, "read_only": True, "host": host(run)}
         if args.command == "build-execution":
-            plan, _, _ = execution_build.prepare(lambda ref: core_build.image_info(lambda *a: podman(run, *a), ref))
-            print(json.dumps({"read_only": True, "acquisition_allowed": False, "plan": plan}, indent=2, sort_keys=True))
+            inspect_base = lambda ref: core_build.image_info(lambda *a: podman(run, *a), ref)
+            show = lambda data: print(json.dumps(data, indent=2, sort_keys=True), flush=True)
+            if args.dry_run:
+                plan, _, _ = execution_build.prepare(inspect_base)
+                show({"read_only": True, "acquisition_allowed": False, "plan": plan})
+                return 0
+            root = execution_build.cache_path()
+            if args.cached_plan:
+                plan, files, _ = execution_build.prepare(inspect_base)
+                execution_build.cache_root(root)
+                offline = execution_build.cached_plan(root, plan, files)
+                show({"read_only": True, "plan": offline, "approval_phrase": "BUILD " + offline["plan_sha256"]})
+                return 0
+            if not sys.stdin.isatty():
+                raise PreflightError("Interactive human approval required for Execution operations")
+            answer = lambda: input("Type the exact approval phrase: ")
+            if args.acquire:
+                execution_build.acquire(root, inspect_base, execution_build.execute_logged, answer, show)
+            else:
+                execution_build.build_cached(root, inspect_base, lambda name: exists(run, "image", name),
+                                             execution_build.execute_logged, answer, show)
             return 0
         if args.command == "build-core":
             if not args.dry_run and not sys.stdin.isatty():
