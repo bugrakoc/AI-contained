@@ -8,12 +8,12 @@ Consolidate four-component design, security, persistent-data recovery, subscript
 ## M1 — Core (accepted for NVIDIA development, 2026-11-30)
 Review exact upstream versions, image digests, provenance and licenses. Build independently pinned WebUI and inference images; inference supervisor runs Ollama and the allowlist proxy. Use a systemd target for the two standalone services. Test independent restart and API isolation. Rootless Quadlet, authenticated loopback UI, internal-only Ollama, explicit models/cache/UI volumes. CPU baseline and NVIDIA CDI profile, no silent SELinux relaxation. Operator model provisioning and read-only runtime model storage where compatible. Test local chat, vision, tool-call formatting, shutdown and offline networking.
 
-## M2 — Execution (NVIDIA development validation passed, 2026-11-30; merge approval pending)
+## M2 — Execution (NVIDIA development validation passed, 2026-11-30; merged into main)
 Build restricted Open Terminal image with preapproved Python, PDF/OCR, document tools and optional data/media profiles. Dedicated workspace, no GPU or internet, no unauthorized Core management API access. Test actual network isolation, resource limits, imports/exports, approved execution and denied package acquisition.
 
 M2 R2 validated local agent tool calls, original filesystem attachments, byte-exact artifact downloads, document/data workflows and bilingual OCR, independent R1 service restarts, R2 revision rollback/reactivation and persistent chats/workspace. See [M2 evidence](docs/M2.md). Scope is the existing NVIDIA development deployment, not complete release-gate assurance.
 
-## M3 — Lifecycle and software approval (next milestone)
+## M3 — Lifecycle and software approval (in development; see [M3 status](docs/M3.md))
 Extend the basic M1 lifecycle helper into the unified on-demand CLI and standard Quadlets; install/plan/dry-run, start/stop, status/doctor, repair one/all, backup, update/rollback, uninstall and scoped purge. No custom resident host daemon. Preserve data by default, detect collisions, retain approved local images and manifests. Implement approval-bound package requests and reproducible Execution derivative image build; test rejection, tampering, stale/replayed approvals, bypass paths, failure recovery and rollback. Manual downloads/application only; update checker integration follows M4.
 
 ### M3 — Hardware-aware lifecycle

@@ -4,7 +4,7 @@ A reproducible, security-first local and hybrid AI agent deployment for Linux.
 
 One installation and lifecycle interface, five standalone rootless Podman containers organized into four logical components. Fedora with SELinux enforcing is the initial target.
 
-**Status: M2 R2 Execution development candidate; functional and revision-lifecycle validation passed on the existing Fedora NVIDIA deployment (2026-11-30). Awaiting maintainer merge approval. Generalized installer, CPU/fresh-install, remaining security and release validation are open. Not production-ready.**
+**Status: M2 R2 Execution development candidate; functional and revision-lifecycle validation passed on the existing Fedora NVIDIA deployment (2026-11-30). Merged into main; M3 lifecycle development underway on the milestone branch. Generalized installer, CPU/fresh-install, remaining security and release validation are open. Not production-ready.**
 
 | Component | Responsibility |
 | --- | --- |
@@ -21,6 +21,6 @@ No custom resident host daemon; use a trusted on-demand management CLI and stand
 
 See [architecture](docs/architecture.md), [security policy](docs/security.md), [roadmap](ROADMAP.md), [cloud integration design](docs/cloud.md) and [acceptance tests](docs/acceptance.md).
 
-Currently validated: three standalone containers (inference, WebUI and network-isolated Execution). The remaining two optional containers are planned for M4/M5. See [M2 evidence and operating limitations](docs/M2.md). The milestone-specific scripts are development tools tied to reviewed local image IDs and are not a general-purpose installer; M3 will replace that workflow.
+Currently validated: three standalone containers (inference, WebUI and network-isolated Execution). The remaining two optional containers are planned for M4/M5. See [M2 evidence and operating limitations](docs/M2.md) and [M3 development status](docs/M3.md). The milestone-specific scripts are development tools tied to reviewed local image IDs and are not a general-purpose installer; M3 will replace that workflow.
 
 Project code is GPLv3. Upstream software retains its respective license; review distribution and branding requirements before publishing bundled artifacts.

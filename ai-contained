@@ -14,6 +14,7 @@ import sys
 # Keep read-only previews free of repository bytecode writes.
 sys.dont_write_bytecode = True
 from lifecycle import preview as configuration
+from lifecycle import install_checks
 
 M1 = "ai-contained-m1"
 M2 = "ai-contained-m2"
@@ -246,6 +247,10 @@ def parser():
     render.add_argument("--mode", choices=("cpu", "nvidia"), required=True)
     for component, ref in configuration.DEFAULT_REFS.items():
         render.add_argument("--" + component + "-image", default=ref)
+    preflight = sub.add_parser("preflight", help="Check fresh-install prerequisites; never apply")
+    preflight.add_argument("--mode", choices=("cpu", "nvidia"), required=True)
+    for component, ref in configuration.DEFAULT_REFS.items():
+        preflight.add_argument("--" + component + "-image", default=ref)
     return p
 
 
@@ -259,7 +264,7 @@ def main(argv=None):
         if not config.is_absolute():
             raise PreflightError("XDG_CONFIG_HOME must be absolute")
         report = {"schema": 1, "read_only": True, "host": host(run)}
-        if args.command == "preview":
+        if args.command in ("preview", "preflight"):
             refs = {c: getattr(args, c + "_image") for c in configuration.COMPONENTS}
             def inspect(ref):
                 fields = podman(run, "image", "inspect", "--format",
@@ -267,9 +272,25 @@ def main(argv=None):
                 if len(fields) != 3:
                     raise configuration.RenderError("Unexpected image inspection result")
                 return tuple(fields)
-            report["preview"] = configuration.preview(refs, inspect, args.mode, config)
+            candidate = configuration.preview(refs, inspect, args.mode, config)
+            if args.command == "preview":
+                report["preview"] = candidate
+                print(json.dumps(report, indent=2, sort_keys=True))
+                return 0
+            inv = inventory(config, run)
+            blockers = fresh(inv, args.mode)["blockers"]
+            checks, errors = install_checks.checks(lambda *a: checked(run, *a),
+                lambda *a: podman(run, *a), args.mode, inv, config, candidate["files"])
+            blockers.extend(errors)
+            blockers.append("Portable reviewed build provenance not established")
+            if args.mode == "nvidia":
+                blockers.append("Disposable CUDA accessibility and discovery check pending")
+            report["preflight"] = {"mode": args.mode, "apply_allowed": False,
+                "preview_sha256": candidate["preview_sha256"],
+                "image_evidence": install_checks.image_evidence(candidate["images"]),
+                "checks": checks, "blockers": blockers}
             print(json.dumps(report, indent=2, sort_keys=True))
-            return 0
+            return 1
         inv = inventory(config, run)
         report["inventory"] = inv
         if args.command == "plan":
