@@ -110,6 +110,7 @@ class Backups:
         self.token = transaction_sha256
         self.archives = self.root / "archives"
         self.receipts = {}
+        self.restored_receipt = None
 
     def check(self):
         if self.quiescent() is not True or namespace_digest(self.podman) != self.mapping:
@@ -194,4 +195,35 @@ class Backups:
         record["receipt_sha256"] = core_build.canonical(record)
         cfg.write_exclusive(self.root / "restore-receipt.json",
                             json.dumps(record, sort_keys=True).encode())
+        self.restored_receipt = record
         return record
+
+    def verify_restored(self):
+        if self.verify() is not True or self.restored_receipt is None:
+            raise Error("No complete restoration evidence")
+        raw, mode = cfg.read_file(self.root / "restore-receipt.json", private=True)
+        record = json.loads(raw)
+        if mode != 0o600 or record != self.restored_receipt:
+            raise Error("Restoration receipt changed")
+        body = dict(record)
+        digest = body.pop("receipt_sha256", None)
+        if (digest != core_build.canonical(body) or body["transaction_sha256"] != self.token
+                or set(body["restored"]) != set(KEYS)):
+            raise Error("Invalid restoration receipt")
+        for key in KEYS:
+            self.check()
+            item = body["restored"][key]
+            name = "ai-contained-m3-restore-" + self.token[:24] + "-" + key
+            expected = {"volume": name, "inventory_sha256": self.receipts[key]["inventory_sha256"]}
+            raw, mode = cfg.read_file(self.root / ("restore-" + key + ".json"), private=True)
+            if mode != 0o600 or item != expected or json.loads(raw) != expected:
+                raise Error("Disposable restore receipt mismatch")
+            if self.podman("volume", "inspect", "--format",
+                           '{{index .Labels "' + LABEL + '"}}', name) != self.token:
+                raise Error("Disposable restore ownership changed")
+            path, _ = path_for(self.podman, name)
+            actual = worker(self.podman, "verify", path, self.archives / (key + ".tar"),
+                            self.receipts[key])
+            if actual != {"inventory_sha256": expected["inventory_sha256"]}:
+                raise Error("Disposable restored contents changed")
+        return self.check()

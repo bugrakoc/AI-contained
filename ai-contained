@@ -14,7 +14,7 @@ import sys
 # Keep read-only previews free of repository bytecode writes.
 sys.dont_write_bytecode = True
 from lifecycle import preview as configuration
-from lifecycle import install_checks, core_build, execution_build, adoption_preview, adoption_checks, backup_preview, migration_transaction, migration_config, migration_storage, migration_quiescence
+from lifecycle import install_checks, core_build, execution_build, adoption_preview, adoption_checks, backup_preview, migration_transaction, migration_config, migration_storage, migration_quiescence, migration_prepare
 
 M1 = "ai-contained-m1"
 M2 = "ai-contained-m2"
@@ -253,6 +253,10 @@ def parser():
     backup.add_argument("--mode", choices=("cpu", "nvidia"), required=True)
     transaction = sub.add_parser("adopt-transaction-preview", help="Inspect migration phases and recovery boundaries; no apply")
     transaction.add_argument("--mode", choices=("cpu", "nvidia"), required=True)
+    preparation = sub.add_parser("adopt-prepare-preview", help="Review exact stopped-backup preparation plan; no changes")
+    preparation.add_argument("--mode", choices=("cpu", "nvidia"), required=True)
+    preparation.add_argument("--allow-stopped-bind-container", action="append", default=[],
+                             metavar="FULL_ID")
     plan = sub.add_parser("plan", help="Produce a non-executable, read-only preflight report")
     plan.add_argument("operation", choices=("install", "adopt"))
     plan.add_argument("--mode", choices=("cpu", "nvidia"))
@@ -348,6 +352,30 @@ def main(argv=None):
             return 1
         inv = inventory(config, run)
         report["inventory"] = inv
+        if args.command == "adopt-prepare-preview":
+            pquery = lambda *a: podman(run, *a)
+            squery = lambda *a: checked(run, "systemctl", "--user", *a)
+            candidate = adoption_preview.proposal(config, args.mode, adoption(config, inv, run), inv,
+                status(run, inv), pquery, read_owned)
+            preflight = adoption_checks.run_checks(config, candidate, lambda *a: checked(run, *a),
+                                                  pquery, read_owned)
+            target = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "ai-contained/backups"
+            backup = backup_preview.proposal(candidate, preflight, pquery, target)
+            if backup["blockers"]:
+                raise PreflightError("Preparation backup preview blocked")
+            storage_check = migration_storage.check(config, pquery, backup)
+            baseline = migration_quiescence.check(squery, pquery,
+                        allow_stopped=args.allow_stopped_bind_container)
+            prepared = migration_prepare.proposal(config, candidate, preflight, backup,
+                        storage_check, baseline, target / "m3-adoption", args.allow_stopped_bind_container)
+            print(json.dumps({"schema": 1, "read_only": True, "apply_allowed": False,
+                              "preparation": prepared, "capacity": backup["capacity"],
+                              "destination_exists": backup["destination"]["exists"],
+                              "legacy_baseline_matches": baseline["legacy_baseline_matches"],
+                              "notes": ["No configuration or backup directory created.",
+                                        "This is a review plan, not an executable approval.",
+                                        "M3 activation remains blocked."]}, indent=2, sort_keys=True))
+            return 0
         if args.command in ("adopt-preview", "adopt-preflight", "adopt-backup-preview", "adopt-transaction-preview"):
             proposal = adoption_preview.proposal(config, args.mode, adoption(config, inv, run), inv,
                 status(run, inv), lambda *a: podman(run, *a), read_owned)

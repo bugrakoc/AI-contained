@@ -6,8 +6,9 @@ preflight, interactive human approval and the reviewed local command runners.
 No M3 start, production restore, legacy file removal or automatic recovery.
 """
 import json
+import os
 from pathlib import Path
-from lifecycle import core_build, migration_config as cfg, migration_guard as guard
+from lifecycle import backup_preview as bp, core_build, migration_config as cfg, migration_guard as guard
 from lifecycle import migration_quiescence as quiet, migration_storage as storage
 from lifecycle import migration_transaction as tx, migration_volume_backup as volumes
 
@@ -27,8 +28,9 @@ def proposal(config, adoption, preflight, backup, storage_check, baseline, root,
         raise Error("Stopped external container evidence mismatch")
     old, new = cfg.snapshot(config, adoption)
     root = Path(root)
-    cfg.safe_dir(root.parent, private=True)
-    if root.parent != Path(backup["destination"]["path"]) or root.exists() or root.is_symlink():
+    bp.destination(root.parent)
+    if (root.name != "m3-adoption" or root.parent != Path(backup["destination"]["path"])
+            or os.path.lexists(root)):
         raise Error("Unexpected or existing preparation directory")
     source_root = Path(__file__).resolve().parent
     files = ("migration_prepare.py", "migration_volume_backup.py", "migration_config.py",
@@ -46,9 +48,28 @@ def proposal(config, adoption, preflight, backup, storage_check, baseline, root,
               "namespace_mapping_sha256": storage_check["namespace_mapping_sha256"],
               "approved_stopped_external_ids": allowed, "transaction_directory": str(root),
               "source_hashes": source_hashes, "steps": list(STEPS),
-              "restore_copies_retained": True}
+              "restore_copies_retained": True,
+              "retained_network_unit": tx.KEEP,
+              "writable_volumes": sorted(volumes.adoption.VOLUMES[k] for k in volumes.KEYS),
+              "legacy_stop_units": list(tx.OLD),
+              "activation_authorized": False}
     result["plan_sha256"] = tx.digest_record(result)
     return result
+
+
+def create_backup_parent(path):
+    # Missing project-owned directories may only be created after approval.
+    bp.destination(path)
+    missing = []
+    parent = path
+    while not os.path.lexists(parent):
+        missing.append(parent)
+        parent = parent.parent
+    for directory in reversed(missing):
+        cfg.safe_dir(directory.parent)
+        directory.mkdir(mode=0o700)
+        cfg.sync_dir(directory.parent)
+    return cfg.safe_dir(path, private=True)
 
 
 def approval_phrase(plan):
@@ -75,7 +96,7 @@ def execute(config, adoption, reviewed, answer, recheck, query, command, podman,
         if recheck() != reviewed:
             raise Error("Preparation plan changed after approval")
         root = Path(reviewed["transaction_directory"])
-        cfg.safe_dir(root.parent, private=True)
+        create_backup_parent(root.parent)
         root.mkdir(mode=0o700)
         cfg.sync_dir(root.parent)
         cfg.write_exclusive(root / "preparation-plan.json", json.dumps(reviewed, sort_keys=True).encode())
@@ -107,6 +128,18 @@ def execute(config, adoption, reviewed, answer, recheck, query, command, podman,
             # Reject any unexpected loaded drop-in, even if ours is present.
             from lifecycle import adoption_checks
             for unit in tx.OLD:
+                # SourcePath is authoritative for generated Quadlets; use
+                # FragmentPath for native units. Confirm exact captured source.
+                source = query("show", unit, "-p", "SourcePath", "--value")
+                if not source:
+                    source = query("show", unit, "-p", "FragmentPath", "--value")
+                suffix = unit.removesuffix(".service")
+                expected = (config / "containers/systemd" / (suffix + ".container")
+                            if suffix in ("ai-contained-m1-inference", "ai-contained-m1-webui",
+                                          "ai-contained-m2-webui", "ai-contained-m2-execution")
+                            else config / "systemd/user" / unit)
+                if source != str(expected):
+                    raise Error("Effective unit source changed: " + unit)
                 paths = query("show", unit, "-p", "DropInPaths", "--value").split()
                 paths.remove(str(guard.guard_path(config, unit)))
                 for row in adoption_checks.dropin_summary(" ".join(paths)):
@@ -164,5 +197,5 @@ def execute(config, adoption, reviewed, answer, recheck, query, command, podman,
 
         journal.advance("backup_writable", archive, backup_verify)
         journal.advance("verify_disposable_restore", restore,
-                        lambda: (root / "restore-receipt.json").is_file() and backup_verify())
+                        backup.verify_restored)
         return journal.read()
