@@ -47,7 +47,7 @@ class MigrationTransactionTests(unittest.TestCase):
     def test_data_risk_and_final_acceptance(self):
         for step in m.STEPS:
             state = self.j.advance(step, lambda: None, lambda: True)
-            if step == "start_new":
+            if step in ("unfence_new", "start_new"):
                 self.assertEqual(m.recovery_class(state), "new-writes-possible")
         self.assertEqual(m.recovery_class(state), "validation-recorded-operator-acceptance-required")
 

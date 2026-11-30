@@ -19,9 +19,9 @@ STEPS = ("capture_configuration", "fence_legacy", "stop_legacy",
          "verify_quiescent", "backup_writable", "verify_disposable_restore",
          "install_fenced_configuration", "verify_effective_units",
          "unfence_new", "start_new", "validate_new")
-# No rollback is automatic. After any attempt to start a new service, old
-# writable state may have changed. Even a failed start can mutate a database.
-DATA_RISK = STEPS.index("start_new")
+# No rollback is automatic. Once new services are unfenced, an external start may modify writable data.
+# Even a failed start can mutate a database.
+DATA_RISK = STEPS.index("unfence_new")
 
 
 def digest_record(record):
@@ -48,8 +48,8 @@ def proposal(adoption, preflight, backup):
         "steps": list(STEPS),
         "configuration_hashes": {k: v["sha256"] for k, v in adoption["files"].items()},
         "rollback_policy": {
-            "before_new_start": "Verify no new consumers; restore old config/fences; restart legacy only after checks.",
-            "after_new_start_attempt": "Fence and stop new services; require explicit data reconciliation or verified backup restoration before legacy restart.",
+            "before_new_unfence": "Verify no new consumers; restore old config/fences; restart legacy only after checks.",
+            "after_new_unfence_attempt": "Fence and stop new services; require explicit data reconciliation or verified backup restoration before legacy restart.",
             "interrupted_step": "Inspect and reconcile actual state; never infer completion or replay automatically.",
         },
         "preliminary_blockers": blockers,
