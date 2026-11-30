@@ -132,7 +132,9 @@ def check(config, podman, backup):
         if min(records[k]["available_bytes"] for k in keys) < estimate + backup_preview.RESERVE:
             blockers.append("Insufficient estimated restore filesystem capacity")
     return {"schema": 1, "read_only": True, "apply_allowed": False,
-            "namespace_mapping_matches": matches, "volume_storage": records,
+            "namespace_mapping_matches": matches,
+            "namespace_mapping_sha256": core_build.canonical({"uid": uid, "gid": gid}),
+            "volume_storage": records,
             "restore_filesystem_groups": sorted(sorted(keys) for keys in devices.values()),
             "guard_preview": guards, "blockers": blockers,
             "limitations": ["Live metadata only; no quiescence or full tree inventory established.",
