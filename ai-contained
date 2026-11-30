@@ -1,0 +1,276 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+"""M3 read-only preflight. No provisioning or lifecycle mutations."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import sys
+
+M1 = "ai-contained-m1"
+M2 = "ai-contained-m2"
+NAMES = {"inference": M1 + "-inference", "webui": M2 + "-webui",
+         "execution": M2 + "-execution"}
+# Legacy migration evidence, not a portable artifact lock or a build input.
+R2 = dict(zip(NAMES, (
+    "9ce2de892423355d8c7882a42a4965688d8de5ea7ce82740a77a86049b6c076e",
+    "f33f745a10b345b30a3b95cd8ea7c79e01fccae4c6395c18a79640c93cdbbb3f",
+    "77505c6ad83a25c1d47a2397d81279890c7a49fb5d3f29c4abed0b11932684de")))
+VOLUMES = tuple(M1 + "-" + v for v in ("models", "ollama-state", "ui", "cache")) + tuple(
+    M2 + "-" + v for v in ("workspace", "ui", "cache"))
+SECRETS = tuple(M1 + "-" + v for v in ("webui-key", "admin-email", "admin-password")) + tuple(
+    M2 + "-" + v for v in ("execution-key", "webui-key"))
+IMAGE = re.compile(r"(?:sha256:)?([0-9a-f]{64})")
+NEW = "ai-contained"
+UNIT_FILES = {
+    "inference": ("containers/systemd", NAMES["inference"] + ".container"),
+    "webui": ("containers/systemd", NAMES["webui"] + ".container"),
+    "execution": ("containers/systemd", NAMES["execution"] + ".container"),
+    "network": ("containers/systemd", M1 + ".network"),
+    "target": ("systemd/user", M2 + ".target"),
+    "ipc": ("systemd/user", M2 + "-ipc.service"),
+    "ipc-helper": ("ai-contained/m2", "ipc-lifecycle.sh"),
+}
+LEGACY_EXTRA = (("containers/systemd", M1 + "-webui.container"),
+                ("systemd/user", M1 + ".target"))
+NEW_UNITS = tuple(("containers/systemd", NEW + "-" + c + ".container") for c in NAMES) + (
+    ("containers/systemd", NEW + ".network"), ("systemd/user", NEW + ".target"),
+    ("systemd/user", NEW + "-ipc.service"))
+
+
+class PreflightError(RuntimeError):
+    pass
+
+
+def run(*args):
+    try:
+        return subprocess.run(args, capture_output=True, text=True, timeout=30,
+                              check=False, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        raise PreflightError("Local command unavailable or timed out: " + args[0]) from None
+
+
+def checked(runner, *args):
+    result = runner(*args)
+    if result.returncode:
+        # Do not print arbitrary command output; it may contain private data.
+        raise PreflightError("Local query failed: " + " ".join(args[:3]))
+    return result.stdout.strip()
+
+
+def podman(runner, *args):
+    return checked(runner, "podman", "--remote=false", *args)
+
+
+def exists(runner, kind, name):
+    result = runner("podman", "--remote=false", kind, "exists", name)
+    if result.returncode not in (0, 1):
+        raise PreflightError("Unable to determine existence: " + kind + " " + name)
+    return result.returncode == 0
+
+
+def read_owned(path):
+    # Refuse symlinks and foreign/writable-by-others files, including during open.
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                    or info.st_mode & 0o022 or info.st_size > 1024 * 1024):
+                raise PreflightError("Unsafe unit file: " + str(path))
+            data = stream.read(1024 * 1024 + 1)
+            if len(data) > 1024 * 1024:
+                raise PreflightError("Oversized unit file: " + str(path))
+            return data
+    except OSError:
+        raise PreflightError("Cannot read unit file: " + str(path)) from None
+
+
+def present(path):
+    # Unlike exists(), a dangling symlink is a collision.
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return False
+    return True
+
+
+def container_fields(data, expected_name):
+    try:
+        lines = data.decode("utf-8").splitlines()
+    except UnicodeError:
+        raise PreflightError("Unit is not UTF-8") from None
+    values = {}
+    section = ""
+    for line in lines:
+        line = line.strip()
+        if line.startswith("[") and line.endswith("]"):
+            section = line[1:-1]
+        if section == "Container" and "=" in line and not line.startswith(("#", ";")):
+            k, v = line.split("=", 1)
+            if k in ("Image", "Pull", "ContainerName"):
+                if k in values:
+                    raise PreflightError("Duplicate container directive: " + k)
+                values[k] = v
+    if values.get("ContainerName") != expected_name or values.get("Pull") != "never":
+        raise PreflightError("Unexpected container name or pull policy: " + expected_name)
+    match = IMAGE.fullmatch(values.get("Image", ""))
+    if not match:
+        raise PreflightError("Unit requires immutable local image ID: " + expected_name)
+    return match.group(1)
+
+
+def host(runner):
+    if os.geteuid() == 0:
+        raise PreflightError("Run as the unprivileged deployment owner")
+    if os.environ.get("CONTAINER_HOST") or os.environ.get("CONTAINER_CONNECTION"):
+        raise PreflightError("Remote Podman configuration is not supported")
+    if podman(runner, "info", "--format", "{{.Host.Security.Rootless}}") != "true":
+        raise PreflightError("Rootless Podman is required")
+    if checked(runner, "getenforce") != "Enforcing":
+        raise PreflightError("SELinux must be enforcing")
+    return {"rootless": True, "selinux": "Enforcing"}
+
+
+def inventory(config, runner):
+    unit_presence = {key: present(config.joinpath(*rel)) for key, rel in UNIT_FILES.items()}
+    extra = ["/".join(rel) for rel in LEGACY_EXTRA if present(config.joinpath(*rel))]
+    containers = {name: exists(runner, "container", name)
+                  for name in (*NAMES.values(), M1 + "-webui", M1 + "-core")}
+    volumes = {name: exists(runner, "volume", name) for name in VOLUMES}
+    # Query names only, never secret inspect payloads.
+    secrets = set(podman(runner, "secret", "ls", "--format", "{{.Name}}").splitlines())
+    legacy_secrets = {name: name in secrets for name in SECRETS}
+    network = exists(runner, "network", M1 + "-net")
+    collision = ["/".join(rel) for rel in NEW_UNITS if present(config.joinpath(*rel))]
+    for kind, names in (
+        ("container", [NEW + "-" + c for c in NAMES]),
+        ("volume", [NEW + "-" + v for v in ("models", "ollama-state", "ui", "cache", "workspace")]),
+        ("network", [NEW + "-net"]),
+    ):
+        collision.extend(kind + ":" + name for name in names if exists(runner, kind, name))
+    collision.extend("secret:" + NEW + "-" + suffix for suffix in
+                     ("webui-key", "admin-email", "admin-password", "execution-key")
+                     if NEW + "-" + suffix in secrets)
+    return {"units": unit_presence, "legacy_extra_units": extra,
+            "containers": containers, "volumes": volumes, "secrets_present": legacy_secrets,
+            "network_present": network, "reserved_name_collisions": collision}
+
+
+def legacy_present(inv):
+    return (any(inv["units"].values()) or bool(inv["legacy_extra_units"])
+            or any(inv["containers"].values()) or any(inv["volumes"].values())
+            or any(inv["secrets_present"].values()) or inv["network_present"])
+
+
+def adoption(config, inv, runner):
+    blockers = []
+    records = {}
+    for key, rel in UNIT_FILES.items():
+        if not inv["units"][key]:
+            blockers.append("Missing unit/helper: " + key)
+            continue
+        try:
+            data = read_owned(config.joinpath(*rel))
+            record = {"path": "/".join(rel), "sha256": hashlib.sha256(data).hexdigest()}
+            if key in NAMES:
+                image = container_fields(data, NAMES[key])
+                record["image_id"] = image
+                if image != R2[key]:
+                    blockers.append("Not the tested legacy R2 image: " + key)
+                if not exists(runner, "image", image):
+                    blockers.append("Missing local image: " + key)
+                if inv["containers"][NAMES[key]]:
+                    actual = podman(runner, "container", "inspect", "--format",
+                                    "{{.Image}}", NAMES[key]).removeprefix("sha256:")
+                    if actual != image:
+                        blockers.append("Running/container image mismatch: " + key)
+            records[key] = record
+        except PreflightError as error:
+            blockers.append(str(error))
+    for name, found in inv["volumes"].items():
+        if not found:
+            blockers.append("Missing legacy volume: " + name)
+    for name, found in inv["secrets_present"].items():
+        if not found:
+            blockers.append("Missing legacy secret: " + name)
+    for name in (M1 + "-webui", M1 + "-core"):
+        if inv["containers"][name]:
+            blockers.append("Conflicting legacy container: " + name)
+    if inv["reserved_name_collisions"]:
+        blockers.append("Reserved M3 names already exist")
+    return {"kind": "adopt", "records": records, "blockers": blockers,
+            "note": "Inventory only; ownership, unit policy, backups and migration still require review."}
+
+
+def fresh(inv, mode):
+    blockers = []
+    if legacy_present(inv):
+        blockers.append("Legacy footprint detected; use plan adopt, not a fresh install")
+    if inv["reserved_name_collisions"]:
+        blockers.append("Reserved M3 names already exist")
+    return {"kind": "install", "mode": mode, "blockers": blockers,
+            "note": "Preliminary plan only; artifact lock, port/subnet, hardware and unit validation pending."}
+
+
+def status(runner, inv):
+    result = {}
+    for key, name in NAMES.items():
+        state = checked(runner, "systemctl", "--user", "show", name + ".service",
+                        "-p", "ActiveState", "--value")
+        probe = None
+        if inv["containers"][name]:
+            probe = podman(runner, "container", "inspect", "--format",
+                           "{{.State.Status}} {{.State.Health.Status}}", name)
+        result[key] = {"unit_state": state, "container_health": probe}
+    return result
+
+
+def parser():
+    p = argparse.ArgumentParser(description=__doc__)
+    sub = p.add_subparsers(dest="command", required=True)
+    sub.add_parser("status", help="Inspect the known legacy services")
+    sub.add_parser("doctor", help="Check rootless/SELinux and inventory legacy resources")
+    plan = sub.add_parser("plan", help="Produce a non-executable, read-only preflight report")
+    plan.add_argument("operation", choices=("install", "adopt"))
+    plan.add_argument("--mode", choices=("cpu", "nvidia"))
+    return p
+
+
+def main(argv=None):
+    p = parser()
+    args = p.parse_args(argv)
+    if args.command == "plan" and ((args.operation == "install") != (args.mode is not None)):
+        p.error("plan install requires --mode cpu|nvidia; plan adopt does not accept --mode")
+    config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    try:
+        if not config.is_absolute():
+            raise PreflightError("XDG_CONFIG_HOME must be absolute")
+        report = {"schema": 1, "read_only": True, "host": host(run)}
+        inv = inventory(config, run)
+        report["inventory"] = inv
+        if args.command == "plan":
+            plan = adoption(config, inv, run) if args.operation == "adopt" else fresh(inv, args.mode)
+            report["plan"] = plan
+            code = 1 if plan["blockers"] else 0
+        elif args.command == "status":
+            report["services"] = status(run, inv)
+            code = 0 if all(v["unit_state"] == "active" and v["container_health"] == "running healthy"
+                            for v in report["services"].values()) else 1
+        else:
+            report["classification"] = "legacy-footprint" if legacy_present(inv) else "no-legacy-footprint"
+            code = 1 if inv["reserved_name_collisions"] else 0
+        print(json.dumps(report, indent=2, sort_keys=True))
+        return code
+    except (PreflightError, OSError) as error:
+        print("Preflight failed: " + (str(error) if isinstance(error, PreflightError)
+                                     else "local filesystem query failed"), file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
