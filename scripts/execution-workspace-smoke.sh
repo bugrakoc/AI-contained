@@ -103,6 +103,24 @@ stop() {
     [[ ! -e "$shared/terminal.sock" && ! -L "$shared/terminal.sock" ]]
     echo 'PASS graceful shutdown removed IPC socket'
 }
+# Test-only recovery: this directory and container belong exclusively to this
+# invocation. Production recovery also needs a lifecycle lock and ownership
+# records for all consumers of its shared runtime directory.
+recover_stopped_socket() {
+    local id=$1 path="$shared/terminal.sock"
+    [[ "$(podman inspect --format '{{index .Config.Labels "io.ai-contained.test"}}' "$id")" == "$token" ]] || return 1
+    [[ "$(podman inspect --format '{{.State.Status}}' "$id")" == exited ]] || return 1
+    [[ ! -L "$path" ]] || return 1
+    if [[ -e "$path" && ! -S "$path" ]]; then
+        return 1
+    fi
+    # Do not force removal. If the exact container has restarted, rm fails.
+    podman rm "$id" >/dev/null || return 1
+    if [[ -S "$path" ]]; then
+        rm -- "$path" || return 1
+    fi
+    [[ ! -e "$path" && ! -L "$path" ]] || return 1
+}
 start
 first=$(podman inspect --format '{{.Id}}' "$server")
 probe write
@@ -111,6 +129,36 @@ start
 second=$(podman inspect --format '{{.Id}}' "$server")
 [[ "$first" != "$second" ]]
 probe read
+if recover_stopped_socket "$second"; then
+    echo 'ERROR: recovery accepted a running container' >&2
+    exit 1
+fi
+[[ -S "$shared/terminal.sock" ]]
+probe read
+echo 'PASS live server rejected by stale-socket recovery'
+podman kill --signal KILL "$second" >/dev/null
+podman wait "$second" >/dev/null
+[[ "$(podman inspect --format '{{.State.Status}}' "$second")" == exited ]]
+[[ -S "$shared/terminal.sock" && ! -L "$shared/terminal.sock" ]]
+echo 'PASS abrupt termination left stale socket'
+# Refuse to remove non-socket objects, even after an owned container exits.
+mv -- "$shared/terminal.sock" "$shared/terminal.sock.saved"
+printf 'do not delete' > "$shared/terminal.sock"
+if recover_stopped_socket "$second"; then
+    echo 'ERROR: recovery accepted a regular file' >&2
+    exit 1
+fi
+[[ "$(cat "$shared/terminal.sock")" == 'do not delete' ]]
+rm -- "$shared/terminal.sock"
+mv -- "$shared/terminal.sock.saved" "$shared/terminal.sock"
+echo 'PASS recovery rejects unexpected regular file'
+recover_stopped_socket "$second"
+echo 'PASS stopped owned container and stale socket removed'
+start
+third=$(podman inspect --format '{{.Id}}' "$server")
+[[ "$third" != "$second" ]]
+probe read
+echo 'PASS workspace survives abrupt termination and recovery'
 stop
 podman volume rm "$volume" >/dev/null
 volume_created=false
