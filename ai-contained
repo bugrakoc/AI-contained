@@ -275,6 +275,7 @@ def parser():
     sub.add_parser("adopt-stage-status", help="Read staged or interrupted state; never start")
     sub.add_parser("adopt-staged-activation-preview", help="Review completed staged activation prerequisites without starting")
     sub.add_parser("adopt-rollback-preview", help="Review fresh rollback volume mapping; no writes")
+    sub.add_parser("adopt-rollback-rehearse", help="Approve restoration into fresh rollback volumes only")
     sub.add_parser("adopt-stage-verify-preview", help="Verify pending staged units without changing state")
     sub.add_parser("adopt-stage-verify", help="Authorize completion of pending verification only")
     sub.add_parser("adopt-reverse-stage", help="Authorize removal of exact staged files before startup")
@@ -375,7 +376,7 @@ def main(argv=None):
         report["inventory"] = inv
         if args.command in ("adopt-stage-preview", "adopt-stage", "adopt-stage-status",
                             "adopt-reverse-stage", "adopt-stage-verify-preview", "adopt-stage-verify",
-                            "adopt-staged-activation-preview", "adopt-rollback-preview"):
+                            "adopt-staged-activation-preview", "adopt-rollback-preview", "adopt-rollback-rehearse"):
             root = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "ai-contained/backups/m3-adoption"
             squery = lambda *a: checked(run, "systemctl", "--user", *a)
             pquery = lambda *a: podman(run, *a)
@@ -405,6 +406,23 @@ def main(argv=None):
                     raise PreflightError("Unreviewed staging command")
                 return migration_commands.invoke(("systemctl", "--user", *a), root, 600)
             show = lambda data: print(json.dumps(data, indent=2, sort_keys=True), flush=True)
+            if args.command == "adopt-rollback-rehearse":
+                review, rollback = migration_rollback.rehearsal_proposal(config, root, squery, readonly_podman,
+                    lambda *a: checked(run, *a), legacy_inventory)
+                phrase = "REHEARSE-ROLLBACK " + rollback["plan_sha256"]
+                show({"read_only": True, "rehearsal_only": True, "approval_phrase": phrase,
+                      "fresh_volumes": rollback["fresh_volumes"],
+                      "archive_logical_bytes": rollback["archive_logical_bytes"],
+                      "mapped_legacy_sources": {k: v["sha256"] for k, v in rollback["mapped_legacy_sources"].items()},
+                      "effects": ["Create four fresh named rollback volumes and restore verified archives",
+                                  "Verify restored inventories; retain private mapping and receipts",
+                                  "No installed configuration change, startup, SELinux or original volume writes"]})
+                if not sys.stdin.isatty() or not sys.stdout.isatty():
+                    raise PreflightError("Interactive human approval required for rollback rehearsal")
+                result = migration_rollback.rehearse(config, root, rollback, input("Type the exact REHEARSE-ROLLBACK phrase: "),
+                    squery, readonly_podman, lambda *a: checked(run, *a), legacy_inventory)
+                show(result)
+                return 0
             if args.command == "adopt-rollback-preview":
                 review = migration_staged_activation.proposal(config, root, squery, readonly_podman,
                     lambda *a: checked(run, *a), legacy_inventory)

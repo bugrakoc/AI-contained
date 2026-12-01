@@ -13,6 +13,8 @@ from lifecycle import adoption_preview as adoption, backup_preview as bp
 from lifecycle import migration_config as cfg, migration_guard as guard
 from lifecycle import migration_transaction as tx, migration_recovery as rec
 from lifecycle import migration_volume_backup as vol
+from lifecycle import migration_quiescence as quiet, migration_stage as stage
+from lifecycle import migration_commands, migration_staged_activation as staged_activation
 
 Error = cfg.Error
 LABEL = "io.ai-contained.migration-rollback"
@@ -128,7 +130,7 @@ def plan(root, preparation, review, activation_sha=None):
     return result
 
 
-def restore_fresh(root, reviewed, answer, podman, check):
+def restore_fresh(root, reviewed, answer, podman, check, *, rehearsal=False):
     """Internal approved restore adapter; no live source publication.
 
     Caller holds lock, revalidates plan and post-containment state, supplies
@@ -137,12 +139,14 @@ def restore_fresh(root, reviewed, answer, podman, check):
     Original source data can differ from pre-migration backup; do not
     compare it to that backup or restore into it. Keep it in place.
     """
+    verb = "REHEARSE-ROLLBACK" if rehearsal else "RESTORE-ROLLBACK"
     if (reviewed.get("operation") != "prepare-fresh-rollback-volumes"
-            or reviewed.get("rehearsal_only") is not False
+            or reviewed.get("rehearsal_only") is not rehearsal
+            or (reviewed.get("activation_sha256") is None) != rehearsal
             or reviewed.get("legacy_start_authorized") is not False
             or reviewed.get("restore_authorized") is not False
             or tx.digest_record(reviewed) != reviewed.get("plan_sha256")
-            or answer != "RESTORE-ROLLBACK " + reviewed["plan_sha256"]):
+            or answer != verb + " " + reviewed["plan_sha256"]):
         raise Error("Fresh rollback restoration not authorized")
     token = reviewed["rollback_identity"]
     names = volume_names(token)
@@ -227,6 +231,168 @@ def restore_fresh(root, reviewed, answer, podman, check):
     quiet()
     result = {"schema": 1, "plan_sha256": reviewed["plan_sha256"],
               "restored": restored, "legacy_start_authorized": False,
-              "originals_retained": True}
+              "originals_retained": True, "rehearsal_only": rehearsal}
     cfg.write_exclusive(destination / "complete.json", json.dumps(result, sort_keys=True).encode())
     return result
+
+
+def no_target_consumers(podman, names, approved_ids):
+    """Inspect fresh/disposable roots too, not just the original seven.
+
+    Preserve existing exact stopped external-container exceptions. Reject
+    custom mount types, unknown bind sources and any named consumer.
+    """
+    from lifecycle import migration_quiescence as q
+    store = Path(podman("info", "--format", "{{.Store.VolumePath}}"))
+    if not store.is_absolute() or ".." in store.parts:
+        raise Error("Unexpected rollback volume store")
+    roots = [str(store / name) for name in sorted(names)]
+    before = q.names(podman("ps", "--all", "--format", "{{.Names}}"))
+    sources = []
+    for name in sorted(before):
+        rows = json.loads(podman("container", "inspect", "--format", "{{json .Mounts}}", name))
+        if rows is None:
+            rows = []
+        if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+            raise Error("Malformed rollback consumer inventory")
+        for row in rows:
+            kind = row.get("Type")
+            if kind == "volume" and row.get("Name") in names:
+                raise Error("Rollback volume has a named consumer")
+            if kind == "bind":
+                source = row.get("Source")
+                if not isinstance(source, str) or not Path(source).is_absolute():
+                    raise Error("Unexpected rollback bind source")
+                sources.append((name, source))
+            elif kind not in ("volume", "tmpfs"):
+                raise Error("Unreviewed rollback mount type")
+    items = roots + [source for _, source in sources]
+    canonical = []
+    for offset in range(0, len(items), 32):
+        batch = items[offset:offset+32]
+        resolved = json.loads(podman("unshare", "python3", "-B", "-c", q.RESOLVE, json.dumps(batch)))
+        if (not isinstance(resolved, list) or len(resolved) != len(batch)
+                or any(not isinstance(p, str) or not Path(p).is_absolute() for p in resolved)):
+            raise Error("Malformed rollback canonical path inventory")
+        canonical.extend(resolved)
+    approved = set(approved_ids)
+    observed = {}
+    for (name, source), resolved in zip(sources, canonical[len(roots):]):
+        if any(q.overlaps(source, original) or q.overlaps(resolved, actual)
+               for original, actual in zip(roots, canonical[:len(roots)])):
+            if name.startswith("ai-contained-") or name in q.KNOWN:
+                raise Error("Project container overlaps rollback target")
+            if name not in observed:
+                observed[name] = q.stopped_state(podman, name)
+            state = observed[name]
+            if state["id"] not in approved or not q.safely_stopped(state):
+                raise Error("External container overlaps rollback target")
+    for name, state in observed.items():
+        if q.stopped_state(podman, name) != state:
+            raise Error("External rollback consumer changed")
+    if q.names(podman("ps", "--all", "--format", "{{.Names}}")) != before:
+        raise Error("Rollback consumer inventory changed")
+    return True
+
+
+class RehearsalCommands:
+    """Only exact reviewed fresh volume creation and archive restore.
+
+    All other commands pass through the read-only metadata adapter. Restore
+    cannot target any other path, even if a caller supplies a different one.
+    """
+    def __init__(self, root, reviewed, query, run=migration_commands.invoke):
+        self.root = Path(root)
+        self.review = reviewed
+        self.query = query
+        self.run = run
+
+    def __call__(self, *args):
+        names = self.review["fresh_volumes"]
+        token = self.review["rollback_identity"]
+        if args[:2] == ("volume", "create"):
+            if len(args) != 5 or args[2:4] != ("--label", LABEL + "=" + token) or args[4] not in names.values():
+                raise Error("Unreviewed rollback volume creation")
+            return self.run(("podman", "--remote=false", *args), self.root, 120)
+        if args[:4] == ("unshare", "python3", "-B", "-c") and len(args) >= 5 and args[4] == vol.WORKER:
+            if (len(args) != 10 or args[5] != str(vol.ROOT)
+                    or args[6] not in ("verify", "restore")):
+                raise Error("Unreviewed rollback archive operation")
+            archive = Path(args[8])
+            key = archive.stem
+            if (key not in vol.KEYS or archive != self.root / "archives" / (key + ".tar")
+                    or json.loads(args[9]) != self.review["archive_receipts"][key]):
+                raise Error("Unreviewed rollback archive receipt or path")
+            target = names[key]
+            if args[6] == "restore":
+                if self.query("volume", "inspect", "--format",
+                              '{{index .Labels "' + LABEL + '"}}', target) != token:
+                    raise Error("Restore target label mismatch")
+                path, _ = vol.path_for(self.query, target)
+                if Path(args[7]) != path:
+                    raise Error("Restore target outside approved fresh volume")
+                return self.run(("podman", "--remote=false", *args), self.root, 1800)
+            allowed = [self.review["verified_disposable_restores"]["restored"][key]["volume"]]
+            if target in self.query("volume", "ls", "--format", "{{.Name}}").splitlines():
+                allowed.append(target)
+            if not any(Path(args[7]) == vol.path_for(self.query, name)[0] for name in allowed):
+                raise Error("Unreviewed verification target")
+            return self.query(*args)
+        # Use existing observation-only whitelist, explicitly exclude all
+        # mutation families (including systemd and all other archive workers).
+        if (args[:2] in (("container", "inspect"), ("volume", "inspect"),
+                         ("volume", "ls"), ("network", "inspect"),
+                         ("unshare", "cat"), ("unshare", "/usr/bin/du"))
+                or args[:1] in (("ps",), ("info",))
+                or (len(args) == 6 and args[:4] == ("unshare", "python3", "-B", "-c")
+                    and args[4] in (vol.storage.PATH_PROBE, quiet.RESOLVE))):
+            return self.query(*args)
+        raise Error("Unreviewed rollback operation")
+
+
+def rehearsal_proposal(config, root, query, podman, system_query, legacy_inventory):
+    review = staged_activation.proposal(config, root, query, podman, system_query, legacy_inventory)
+    # An expired GPU permission does not prevent volume restoration.
+    # All other preflight blockers must be resolved first.
+    if review["blockers"] not in ([], ["NVIDIA host prerequisites not satisfied"]):
+        raise Error("Unexpected staged activation blockers")
+    preparation = rec.read_plan(root)
+    rollback = plan(root, preparation, review)
+    names = set(rollback["fresh_volumes"].values())
+    if names & set(podman("volume", "ls", "--format", "{{.Name}}").splitlines()):
+        raise Error("Rollback rehearsal volume collision; do not replay")
+    if os.path.lexists(root / ("rollback-" + rollback["rollback_identity"][:24])):
+        raise Error("Rollback rehearsal evidence already exists; do not replay")
+    protected = names | {item["volume"] for item in rollback["verified_disposable_restores"]["restored"].values()}
+    no_target_consumers(podman, protected, preparation["approved_stopped_external_ids"])
+    return review, rollback
+
+
+def rehearse(config, root, reviewed, answer, query, podman, system_query, legacy_inventory,
+             lock=cfg.core_build.lock_runtime):
+    if (reviewed.get("rehearsal_only") is not True
+            or tx.digest_record(reviewed) != reviewed.get("plan_sha256")
+            or answer != "REHEARSE-ROLLBACK " + reviewed["plan_sha256"]):
+        raise Error("Rollback rehearsal not authorized")
+    with lock():
+        review, fresh = rehearsal_proposal(config, root, query, podman, system_query, legacy_inventory)
+        if fresh != reviewed:
+            raise Error("Rollback rehearsal plan changed after approval")
+        preparation, staged, state = stage.read_stage(root)
+        if state != review["journal"]:
+            raise Error("Journal changed before rollback rehearsal")
+        protected = set(fresh["fresh_volumes"].values()) | {
+            item["volume"] for item in fresh["verified_disposable_restores"]["restored"].values()}
+        def check():
+            stage.stopped(config, root, preparation, staged, query, podman, legacy_inventory)
+            if tx.Journal(root, preparation["plan_sha256"]).read() != state:
+                raise Error("Journal changed during rehearsal")
+            return no_target_consumers(podman, protected, preparation["approved_stopped_external_ids"])
+        commands = RehearsalCommands(root, fresh, podman)
+        result = restore_fresh(root, fresh, answer, commands, check, rehearsal=True)
+        # Recheck all originals, archives, independently restored evidence,
+        # exact effective configuration and image identities after writes.
+        if staged_activation.proposal(config, root, query, podman, system_query, legacy_inventory) != review:
+            raise Error("Original staged activation evidence changed during rehearsal")
+        check()
+        return result
