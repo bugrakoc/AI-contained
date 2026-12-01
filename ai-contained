@@ -15,7 +15,7 @@ import time
 # Keep read-only previews free of repository bytecode writes.
 sys.dont_write_bytecode = True
 from lifecycle import preview as configuration
-from lifecycle import install_checks, core_build, execution_build, adoption_preview, adoption_checks, backup_preview, migration_transaction, migration_config, migration_storage, migration_quiescence, migration_prepare, migration_commands, migration_recovery, migration_continue, migration_backup_continue, migration_activation_preview
+from lifecycle import install_checks, core_build, execution_build, adoption_preview, adoption_checks, backup_preview, migration_transaction, migration_config, migration_storage, migration_quiescence, migration_prepare, migration_commands, migration_recovery, migration_continue, migration_backup_continue, migration_activation_preview, migration_stage
 
 M1 = "ai-contained-m1"
 M2 = "ai-contained-m2"
@@ -269,6 +269,11 @@ def parser():
     sub.add_parser("adopt-backup-continue", help="Authorize completion of the reviewed partial backup")
     activation = sub.add_parser("adopt-activation-preview", help="Reverify completed checkpoint and local build evidence; never activate")
     activation.add_argument("--mode", choices=("cpu", "nvidia"), required=True)
+    for name in ("adopt-stage-preview", "adopt-stage"):
+        stage = sub.add_parser(name, help="Review or install only fenced M3 configuration")
+        stage.add_argument("--mode", choices=("cpu", "nvidia"), required=True)
+    sub.add_parser("adopt-stage-status", help="Read staged or interrupted state; never start")
+    sub.add_parser("adopt-reverse-stage", help="Authorize removal of exact staged files before startup")
     plan = sub.add_parser("plan", help="Produce a non-executable, read-only preflight report")
     plan.add_argument("operation", choices=("install", "adopt"))
     plan.add_argument("--mode", choices=("cpu", "nvidia"))
@@ -364,6 +369,83 @@ def main(argv=None):
             return 1
         inv = inventory(config, run)
         report["inventory"] = inv
+        if args.command in ("adopt-stage-preview", "adopt-stage", "adopt-stage-status",
+                            "adopt-reverse-stage"):
+            root = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "ai-contained/backups/m3-adoption"
+            squery = lambda *a: checked(run, "systemctl", "--user", *a)
+            pquery = lambda *a: podman(run, *a)
+            def legacy_inventory():
+                host(run)
+                inv = inventory(config, run)
+                # Only exact new source paths may be present during staging;
+                # module separately checks bytes and modes. New Podman
+                # resources/other collisions remain blockers.
+                inv["reserved_name_collisions"] = [
+                    c for c in inv["reserved_name_collisions"] if c not in migration_config.NEW]
+                return adoption(config, inv, run)
+            def readonly_podman(*a):
+                if len(a) == 10 and a[:5] == ("unshare", "python3", "-B", "-c",
+                                                migration_activation_preview.vol.WORKER):
+                    if a[6] != "verify":
+                        raise PreflightError("Staging preview refuses archive mutations")
+                    result = subprocess.run(("podman", "--remote=false", *a),
+                        capture_output=True, text=True, timeout=600, check=False, stdin=subprocess.DEVNULL)
+                    if result.returncode:
+                        raise PreflightError("Checkpoint archive/source/restore verification failed")
+                    return result.stdout.strip()
+                return pquery(*a)
+            def command(*a):
+                # Staging and reversal can only reload the user manager.
+                if a != ("daemon-reload",):
+                    raise PreflightError("Unreviewed staging command")
+                return migration_commands.invoke(("systemctl", "--user", *a), root, 600)
+            show = lambda data: print(json.dumps(data, indent=2, sort_keys=True), flush=True)
+            if args.command == "adopt-stage-status":
+                plan, stage, state = migration_stage.read_stage(root)
+                report = {"read_only": True, "journal": state, "stage_sha256": stage["plan_sha256"],
+                          "activation_authorized": False,
+                          "stage_complete_record_present": present(root / migration_stage.COMPLETE),
+                          "reversal_intent_present": present(root / migration_stage.REVERSE_INTENT),
+                          "reversal_complete_present": present(root / migration_stage.REVERSE_COMPLETE)}
+                try:
+                    report["quiescence"] = migration_stage.stopped(
+                        config, root, plan, stage, squery, pquery, legacy_inventory)
+                    report["staged_files"] = migration_stage.inspect_files(config, stage)
+                    if report["stage_complete_record_present"] and not report["reversal_intent_present"]:
+                        report["effective"] = migration_stage.effective(config, stage, squery)
+                    report["inspection_passed"] = True
+                except (OSError, ValueError, RuntimeError, KeyError, TypeError) as error:
+                    report["inspection_passed"] = False
+                    report["blocker"] = str(error) if isinstance(error, core_build.BuildError) else type(error).__name__
+                show(report)
+                return 0 if report["inspection_passed"] else 1
+            if args.command == "adopt-reverse-stage":
+                reviewed = migration_stage.reversal_plan(config, root, squery, pquery, legacy_inventory)
+                phrase = "REVERSE-STAGE " + reviewed["plan_sha256"]
+                show({"reversal": reviewed, "approval_phrase": phrase})
+                if not sys.stdin.isatty() or not sys.stdout.isatty():
+                    raise PreflightError("Interactive human approval required for reversal")
+                result = migration_stage.reverse(config, root, reviewed, input("Type the exact REVERSE-STAGE phrase: "),
+                    squery, pquery, legacy_inventory, command)
+                show(result)
+                return 0
+            def current():
+                return migration_stage.proposal(config, root, args.mode, squery, readonly_podman,
+                    lambda *a: checked(run, *a), legacy_inventory)
+            reviewed = current()
+            phrase = "STAGE " + reviewed["plan_sha256"]
+            show({"read_only": True, "staging": reviewed, "approval_phrase": phrase,
+                  "effects": ["Install six exact M3 user configuration files, retain legacy files",
+                              "Reload user manager and verify effective units",
+                              "Both deployments remain fenced; no container starts"]})
+            if args.command == "adopt-stage-preview":
+                return 0
+            if not sys.stdin.isatty() or not sys.stdout.isatty():
+                raise PreflightError("Interactive human approval required for staging")
+            result = migration_stage.execute(config, root, reviewed, input("Type the exact STAGE phrase: "),
+                current, squery, pquery, legacy_inventory, command)
+            show(result)
+            return 0
         if args.command == "adopt-activation-preview":
             root = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "ai-contained/backups/m3-adoption"
             squery = lambda *a: checked(run, "systemctl", "--user", *a)
