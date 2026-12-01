@@ -1,15 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Internal activation transaction coordinator.
 
-Not exposed for startup until rollback publication and runtime validation
-are integrated. All actual systemd/Podman operations must be supplied by a
-scoped adapter. No implicit fallback to legacy or destructive restore.
+Actual systemd/Podman operations are supplied by scoped adapters. No implicit fallback to legacy or destructive restore.
 """
 import json
 from pathlib import Path
 from lifecycle import migration_config as cfg, migration_guard as guard
 from lifecycle import migration_transaction as tx, migration_rollback as rollback
 from lifecycle import migration_reserve as reserve
+from lifecycle import migration_runtime as runtime, migration_switchback as switchback
 
 Error = cfg.Error
 INTENT = "activation-intent.json"
@@ -41,10 +40,13 @@ def readiness(config, root, query, podman, system_query, legacy_inventory):
               "activation_review_sha256": review["plan_sha256"],
               "journal": state, "reserve": recovery, "rollback_generation": generation,
               "hardware": review["hardware"], "blockers": review["blockers"],
-              "implementation_blockers": ["Live rollback mapping publication and legacy startup validation",
-                                         "Scoped runtime validation adapter and activation CLI integration"],
+              "implementation_blockers": [],
               "source_hashes": {"migration_reserve.py": cfg.preview.digest(Path(reserve.__file__).read_bytes()),
-                                "migration_live.py": cfg.preview.digest(Path(__file__).read_bytes())},
+                                "migration_live.py": cfg.preview.digest(Path(__file__).read_bytes()),
+                                "migration_runtime.py": cfg.preview.digest(Path(runtime.__file__).read_bytes()),
+                                "migration_switchback.py": cfg.preview.digest(Path(switchback.__file__).read_bytes()),
+                                "migration_rollback.py": cfg.preview.digest(Path(rollback.__file__).read_bytes()),
+                                "ai-contained": cfg.preview.digest((Path(__file__).resolve().parents[1] / "ai-contained").read_bytes())},
               "activation_authorized": False, "apply_allowed": False}
     result["plan_sha256"] = tx.digest_record(result)
     return result
@@ -57,7 +59,7 @@ def execute(config, root, reviewed, answer, recheck, stopped, command, observe, 
 
     A caller must supply a fully implemented readiness adapter with no
     implementation blockers, verified reserve and scoped runtime checks.
-    Current CLI never invokes this function. Failure never starts legacy.
+    Failure never starts legacy.
     """
     if (reviewed.get("operation") != "review-controlled-activation"
             or reviewed.get("activation_authorized") is not False

@@ -15,7 +15,7 @@ import time
 # Keep read-only previews free of repository bytecode writes.
 sys.dont_write_bytecode = True
 from lifecycle import preview as configuration
-from lifecycle import install_checks, core_build, execution_build, adoption_preview, adoption_checks, backup_preview, migration_transaction, migration_config, migration_storage, migration_quiescence, migration_prepare, migration_commands, migration_recovery, migration_continue, migration_backup_continue, migration_activation_preview, migration_stage, migration_staged_activation, migration_rollback, migration_live
+from lifecycle import install_checks, core_build, execution_build, adoption_preview, adoption_checks, backup_preview, migration_transaction, migration_config, migration_storage, migration_quiescence, migration_prepare, migration_commands, migration_recovery, migration_continue, migration_backup_continue, migration_activation_preview, migration_stage, migration_staged_activation, migration_rollback, migration_live, migration_runtime, migration_switchback
 
 M1 = "ai-contained-m1"
 M2 = "ai-contained-m2"
@@ -277,6 +277,8 @@ def parser():
     sub.add_parser("adopt-rollback-preview", help="Review fresh rollback volume mapping; no writes")
     sub.add_parser("adopt-rollback-rehearse", help="Approve restoration into fresh rollback volumes only")
     sub.add_parser("adopt-activation-ready", help="Verify retained rollback reserve and staged activation readiness")
+    sub.add_parser("adopt-activate", help="Approve startup of exact staged M3 deployment")
+    sub.add_parser("adopt-rollback", help="Approve rollback to verified reserve after activation")
     sub.add_parser("adopt-stage-verify-preview", help="Verify pending staged units without changing state")
     sub.add_parser("adopt-stage-verify", help="Authorize completion of pending verification only")
     sub.add_parser("adopt-reverse-stage", help="Authorize removal of exact staged files before startup")
@@ -378,7 +380,7 @@ def main(argv=None):
         if args.command in ("adopt-stage-preview", "adopt-stage", "adopt-stage-status",
                             "adopt-reverse-stage", "adopt-stage-verify-preview", "adopt-stage-verify",
                             "adopt-staged-activation-preview", "adopt-rollback-preview", "adopt-rollback-rehearse",
-                            "adopt-activation-ready"):
+                            "adopt-activation-ready", "adopt-activate", "adopt-rollback"):
             root = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "ai-contained/backups/m3-adoption"
             squery = lambda *a: checked(run, "systemctl", "--user", *a)
             pquery = lambda *a: podman(run, *a)
@@ -408,6 +410,54 @@ def main(argv=None):
                     raise PreflightError("Unreviewed staging command")
                 return migration_commands.invoke(("systemctl", "--user", *a), root, 600)
             show = lambda data: print(json.dumps(data, indent=2, sort_keys=True), flush=True)
+            if args.command in ("adopt-activate", "adopt-rollback"):
+                host(run)
+                sysquery = lambda *a: checked(run, *a)
+                def live_command(*a):
+                    if a not in (("start", migration_transaction.NEW[0]), ("stop", *migration_transaction.NEW),
+                                  ("stop", *migration_transaction.OLD), ("start", "ai-contained-m2.target"),
+                                  ("daemon-reload",)):
+                        raise PreflightError("Unreviewed live lifecycle operation")
+                    return migration_commands.invoke(("systemctl", "--user", *a), root, 600)
+                if args.command == "adopt-rollback":
+                    reviewed = migration_switchback.proposal(config, root, squery, readonly_podman, sysquery)
+                    show({"rollback": reviewed, "approval_phrase": "ROLLBACK " + reviewed["plan_sha256"],
+                          "effects": ["Stop and fence M3; verify reserve; replace three exact legacy Quadlets",
+                                      "Reload fenced user manager; validate policy; start and validate M2 on reserve volumes",
+                                      "Original volumes, archives, images and M3 sources retained; no Fedora policy changes"]})
+                    if reviewed["blockers"]:
+                        return 1
+                    if not sys.stdin.isatty() or not sys.stdout.isatty():
+                        raise PreflightError("Interactive rollback approval required")
+                    show(migration_switchback.execute(config, root, reviewed, input("Type the exact ROLLBACK phrase: "),
+                        squery, readonly_podman, sysquery, live_command))
+                    return 0
+                def current():
+                    return migration_live.readiness(config, root, squery, readonly_podman, sysquery, legacy_inventory)
+                reviewed = current()
+                show({"activation": reviewed, "approval_phrase": "ACTIVATE " + reviewed["plan_sha256"],
+                      "effects": ["Publish new-only startup permit and start M3",
+                                  "M3 may write original application data; verified rollback reserve retained",
+                                  "Validate health, mounts, GPU access, local model inventory and authenticated execution",
+                                  "On failure fence both roles and stop M3; no automatic legacy start"]})
+                if reviewed["blockers"] or reviewed["implementation_blockers"]:
+                    return 1
+                if not sys.stdin.isatty() or not sys.stdout.isatty():
+                    raise PreflightError("Interactive activation approval required")
+                preparation, staged, state = migration_stage.read_stage(root)
+                def observe():
+                    return migration_quiescence.check(squery, pquery,
+                        allow_stopped=preparation["approved_stopped_external_ids"])
+                def stopped():
+                    migration_stage.stopped(config, root, preparation, staged, squery, pquery, legacy_inventory)
+                    return not install_checks.hardware(sysquery, staged["mode"])[1]
+                def validate():
+                    return migration_runtime.validate(config, root, "new",
+                        {k: v[0] for k, v in adoption_preview.REVIEWED.items()},
+                        adoption_preview.VOLUMES, squery, pquery, preparation)
+                show(migration_live.execute(config, root, reviewed, input("Type the exact ACTIVATE phrase: "),
+                    current, stopped, live_command, observe, validate))
+                return 0
             if args.command == "adopt-activation-ready":
                 reviewed = migration_live.readiness(config, root, squery, readonly_podman,
                     lambda *a: checked(run, *a), legacy_inventory)
