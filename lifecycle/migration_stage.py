@@ -239,8 +239,25 @@ def normalize_run(line):
     return prefix + ' ' + ' '.join(sorted(pairs)) + ' ' + tail
 
 
+def normalize_network(line):
+    # Only independent, unique flags of the retained network create command.
+    # All remaining arguments, including driver, subnet and gateway, retain
+    # their exact spelling and order. Missing/duplicate flags do not normalize.
+    match = re.fullmatch(
+        r'(ExecStart=/usr/bin/podman network create --ignore) '
+        r'((?:(?:--disable-dns|--internal|--ipv6=false) ){3})'
+        r'(--driver bridge --subnet [0-9./]+ --gateway [0-9.]+ ai-contained-m1-net)', line)
+    if not match:
+        return line
+    prefix, group, tail = match.groups()
+    flags = group.split()
+    if set(flags) != {"--disable-dns", "--internal", "--ipv6=false"}:
+        return line
+    return prefix + ' ' + ' '.join(sorted(flags)) + ' ' + tail
+
+
 def normalized(text):
-    return '\n'.join(normalize_run(line) for line in text.splitlines()
+    return '\n'.join(normalize_network(normalize_run(line)) for line in text.splitlines()
                      if line.strip() and not line.lstrip().startswith(('#', ';')))
 
 

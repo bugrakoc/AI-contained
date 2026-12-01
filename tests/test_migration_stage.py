@@ -251,3 +251,25 @@ class StagingTests(unittest.TestCase):
                       "--pull never --unknown value --pids-limit 128 "):
             line = prefix + group + "--init " + "a"*64
             self.assertEqual(m.normalized(line), line)
+
+    def test_retained_network_all_flag_permutations(self):
+        import itertools
+        prefix = "ExecStart=/usr/bin/podman network create --ignore "
+        tail = " --driver bridge --subnet 10.203.71.0/29 --gateway 10.203.71.1 ai-contained-m1-net"
+        flags = ("--disable-dns", "--internal", "--ipv6=false")
+        expected = m.normalized(prefix + " ".join(flags) + tail)
+        for permutation in itertools.permutations(flags):
+            self.assertEqual(m.normalized(prefix + " ".join(permutation) + tail), expected)
+
+    def test_retained_network_policy_changes_rejected(self):
+        line = ("ExecStart=/usr/bin/podman network create --ignore --disable-dns --internal --ipv6=false "
+                "--driver bridge --subnet 10.203.71.0/29 --gateway 10.203.71.1 ai-contained-m1-net")
+        expected = m.normalized(line)
+        for old, new in (("--disable-dns ", ""), ("--internal ", ""), ("--ipv6=false", "--ipv6=true"),
+                         ("--internal", "--disable-dns"), ("--ignore", "--ignore=false"),
+                         ("--driver bridge", "--driver macvlan"), ("10.203.71.0/29", "10.203.71.0/24"),
+                         ("10.203.71.1", "10.203.71.2"), ("ai-contained-m1-net", "other-net"),
+                         ("--internal", "--internal --opt x=y"),
+                         ("--subnet 10.203.71.0/29 --gateway 10.203.71.1",
+                          "--gateway 10.203.71.1 --subnet 10.203.71.0/29")):
+            self.assertNotEqual(m.normalized(line.replace(old, new)), expected)
