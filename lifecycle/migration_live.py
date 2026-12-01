@@ -81,9 +81,11 @@ def execute(config, root, reviewed, answer, recheck, stopped, command, observe, 
         try:
             journal.advance("unfence_new", lambda: permit(config, "new", stopped),
                             lambda: role(config) == "new")
-            journal.advance("start_new", lambda: command("start", tx.NEW[0]),
-                            lambda: role(config) == "new" and all(
-                                observe()["unit_states"][unit]["active"] == "active" for unit in tx.NEW))
+            def started():
+                observed = observe()
+                return role(config) == "new" and all(
+                    observed["unit_states"][unit]["active"] == "active" for unit in tx.NEW)
+            journal.advance("start_new", lambda: command("start", tx.NEW[0]), started)
             evidence = {}
             def validation():
                 result = validate()

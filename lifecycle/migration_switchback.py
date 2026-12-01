@@ -163,6 +163,9 @@ def verify_effective(config, query):
         if any(set(query("show", unit, "-p", p, "--value").split()) & set(tx.NEW if role=="legacy" else tx.OLD)
                for p in ("Wants","Requires","PartOf","BindsTo","Triggers","TriggeredBy")):
             raise Error("Unexpected cross-role dependency")
+    if any(not d["reviewed_policy_matches"] for d in stage.adoption_checks.dropin_summary(
+            query("show", tx.KEEP, "-p", "DropInPaths", "--value"))):
+        raise Error("Unexpected retained network drop-in")
     target = "ai-contained-m2.target"
     if not (quiet.ACTIVE_LEGACY - {target}) <= set(query("show", target, "-p", "Wants", "--value").split()):
         raise Error("Legacy target startup dependencies missing")
@@ -252,7 +255,17 @@ def execute(config, root, reviewed, answer, query, podman, system_query, command
             # No automatic switch back to M3. The reserve may now contain
             # legacy writes, so do not re-extract or reuse its old receipt.
             guard.block_all(config)
-            command("stop", *tx.OLD)
-            if not observe()["quiescent"]:
+            failures = []
+            for units in (tx.NEW, tx.OLD):
+                try:
+                    command("stop", *units)
+                except BaseException:
+                    failures.append(units[0])
+            report = observe()
+            if failures or not report["quiescent"]:
                 raise Error("Rollback containment incomplete; both roles blocked")
+            cfg.write_exclusive(root / "rollback-containment-complete.json", json.dumps({
+                "schema": 1, "rollback_sha256": reviewed["plan_sha256"],
+                "quiescence": report, "reserve_writes_possible": True,
+                "originals_retained": True}, sort_keys=True).encode())
             raise

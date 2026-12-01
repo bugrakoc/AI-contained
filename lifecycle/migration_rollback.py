@@ -236,7 +236,7 @@ def restore_fresh(root, reviewed, answer, podman, check, *, rehearsal=False):
     return result
 
 
-def no_target_consumers(podman, names, approved_ids):
+def no_target_consumers(podman, names, approved_ids, expected_named=None):
     """Inspect fresh/disposable roots too, not just the original seven.
 
     Preserve existing exact stopped external-container exceptions. Reject
@@ -249,6 +249,9 @@ def no_target_consumers(podman, names, approved_ids):
     roots = [str(store / name) for name in sorted(names)]
     before = q.names(podman("ps", "--all", "--format", "{{.Names}}"))
     sources = []
+    expected_named = {} if expected_named is None else expected_named
+    if not set(expected_named) <= set(names):
+        raise Error("Unexpected allowed named consumer mapping")
     for name in sorted(before):
         rows = json.loads(podman("container", "inspect", "--format", "{{json .Mounts}}", name))
         if rows is None:
@@ -258,7 +261,8 @@ def no_target_consumers(podman, names, approved_ids):
         for row in rows:
             kind = row.get("Type")
             if kind == "volume" and row.get("Name") in names:
-                raise Error("Rollback volume has a named consumer")
+                if expected_named.get(row["Name"]) != name:
+                    raise Error("Rollback volume has an unexpected named consumer")
             if kind == "bind":
                 source = row.get("Source")
                 if not isinstance(source, str) or not Path(source).is_absolute():

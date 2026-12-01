@@ -8,7 +8,7 @@ import time
 from lifecycle import adoption_preview as adoption, adoption_checks, preview
 from lifecycle import migration_config as cfg, migration_guard as guard
 from lifecycle import migration_quiescence as quiet, migration_transaction as tx
-from lifecycle import migration_commands
+from lifecycle import migration_commands, migration_rollback, migration_reserve
 
 Error = cfg.Error
 CAPS = """from pathlib import Path
@@ -129,6 +129,12 @@ def validate(config, root, role, images, volumes, query, podman, preparation,
         if name not in names.values() or code not in (CAPS, INTERFACES, WEB):
             raise Error("Unreviewed runtime probe")
         return run(("podman", "--remote=false", "exec", name, "python", "-I", "-B", "-c", code), root, 120)
+    reserve_intent, _ = migration_reserve.read_reserve(root, preparation)
+    rollback_names = set(reserve_intent["fresh_volumes"].values())
+    disposable_names = {item["volume"] for item in reserve_intent["verified_disposable_restores"]["restored"].values()}
+    allowed_reserve = {} if role == "new" else {
+        volumes[key]: names[component] for component, mounts in adoption.MOUNTS.items()
+        for key in mounts if key != "models"}
     def state_check():
         if guard.verify(config) != role:
             raise Error("Deployment authorization changed")
@@ -148,6 +154,8 @@ def validate(config, root, role, images, volumes, query, podman, preparation,
         for volume, found in consumers.items():
             if volume not in volumes.values() and found:
                 raise Error("Unexpected original or inactive volume consumer")
+        migration_rollback.no_target_consumers(podman, rollback_names | disposable_names,
+            preparation["approved_stopped_external_ids"], expected_named=allowed_reserve)
         if set(podman("ps", "--all", "--filter", "network=ai-contained-m1-net", "--format", "{{.Names}}").splitlines()) != {
                 names["inference"], names["webui"]}:
             raise Error("Unexpected live bridge membership")
