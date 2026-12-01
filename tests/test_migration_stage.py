@@ -197,3 +197,57 @@ class StagingTests(unittest.TestCase):
         with self.assertRaises(m.Error):
             m.finish_verification(None, None, plan, "VERIFY-STAGE", self.fail, self.fail,
                                   self.fail, lock=self.fail)
+
+    def test_quadlet_observed_initial_option_permutations(self):
+        import itertools
+        for component, options in (
+                ("execution", ["--pids-limit 128", "--pull never"]),
+                ("webui", ["--pids-limit 128", "--pull never", "--ip 10.203.71.3"]),
+                ("inference", ["--pids-limit 384", "--pull never", "--ip 10.203.71.2"])):
+            prefix = "ExecStart=/usr/bin/podman run --name ai-contained-" + component + " --replace --rm --cgroups=split "
+            suffix = " --init --network none --read-only " + "a"*64
+            expected = m.normalized(prefix + " ".join(options) + suffix)
+            for permutation in itertools.permutations(options):
+                self.assertEqual(m.normalized(prefix + " ".join(permutation) + suffix), expected)
+
+    def test_quadlet_exact_inference_label_environment_swap(self):
+        prefix = ("ExecStart=/usr/bin/podman run --name ai-contained-inference --replace --rm --cgroups=split "
+                  "--pids-limit 384 --ip 10.203.71.2 --pull never --init --network ai-contained-m1-net "
+                  "--sdnotify=conmon -d --security-opt=no-new-privileges --device nvidia.com/gpu=all "
+                  "--cap-drop all --read-only -v ai-contained-m1-models:/models:ro "
+                  "-v ai-contained-m1-ollama-state:/root/.ollama:rw ")
+        label = "--label io.ai-contained.component=inference"
+        env = "--env AI_CONTAINED_INFERENCE_MODE=nvidia"
+        tail = r' --health-cmd "[\"python\",\"-c\",\"print(1)\"]" ' + "a"*64
+        expected = m.normalized(prefix + label + " " + env + tail)
+        actual = prefix + env + " " + label + tail
+        self.assertEqual(m.normalized(actual), expected)
+        for changed in (actual.replace("=nvidia", "=cpu"), actual.replace("/models:ro", "/models:rw"),
+                        actual.replace("print(1)", "print(2)"),
+                        actual.replace("--cap-drop all", "--cap-drop NET_ADMIN")):
+            self.assertNotEqual(m.normalized(changed), expected)
+
+    def test_quadlet_other_values_and_order_not_normalized(self):
+        base = ("ExecStart=/usr/bin/podman run --name ai-contained-execution --replace --rm --cgroups=split "
+                "--pull never --pids-limit 128 --init --network none --read-only "
+                "-v volume:/workspace:rw -v %t/ipc:/ipc:ro,z "
+                "--env X=1 --env Y=2 --secret secret,type=env,target=KEY "
+                "--health-retries 3 --memory=2g " + "a"*64)
+        expected = m.normalized(base)
+        for old, new in (("--pull never", "--pull always"), ("--pids-limit 128", "--pids-limit 256"),
+                         ("--network none", "--network host"), ("--read-only", "--read-only=false"),
+                         (":/ipc:ro,z", ":/ipc:rw,z"), ("--env X=1 --env Y=2", "--env Y=2 --env X=1"),
+                         ("-v volume:/workspace:rw -v %t/ipc:/ipc:ro,z",
+                          "-v %t/ipc:/ipc:ro,z -v volume:/workspace:rw"),
+                         ("target=KEY", "target=OTHER"), ("--health-retries 3", "--health-retries 4"),
+                         ("--memory=2g", "--memory=4g"), ("a"*64, "b"*64)):
+            self.assertNotEqual(m.normalized(base.replace(old, new)), expected)
+        self.assertNotEqual(m.normalized(base + " /bin/sh"), expected)
+
+    def test_quadlet_duplicate_missing_or_unknown_prefix_option_not_normalized(self):
+        prefix = "ExecStart=/usr/bin/podman run --name ai-contained-execution --replace --rm --cgroups=split "
+        for group in ("--pull never --pull never --pids-limit 128 ",
+                      "--pids-limit 128 ", "--pull never --ip 10.203.71.2 ",
+                      "--pull never --unknown value --pids-limit 128 "):
+            line = prefix + group + "--init " + "a"*64
+            self.assertEqual(m.normalized(line), line)

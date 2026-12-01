@@ -207,11 +207,41 @@ def atomic_install(path, data, mode):
             os.unlink(name)
 
 
+def normalize_run(line):
+    # Only the observed Quadlet 5.8.9 permutations, not general shell/argv
+    # equivalence. Preserve raw quoting, argument values and all other order.
+    match = re.fullmatch(
+        r'(ExecStart=/usr/bin/podman run --name ai-contained-(inference|webui|execution)'
+        r' --replace --rm --cgroups=split) '
+        r'((?:(?:--pids-limit [0-9]+|--pull never|--ip [0-9.]+) ){2,3})(.+)', line)
+    if not match:
+        return line
+    prefix, component, group, tail = match.groups()
+    pairs = re.findall(r'(--pids-limit [0-9]+|--pull never|--ip [0-9.]+) ', group)
+    expected = {'--pids-limit', '--pull'}
+    if component != 'execution':
+        expected.add('--ip')
+    if len(pairs) != len(expected) or {p.split(' ', 1)[0] for p in pairs} != expected:
+        return line
+    # Exact adjacent inference label/environment pair at its known boundary.
+    # Keep mount order, all other labels/environments/secrets, flags, health
+    # command escapes and immutable image reference byte-for-byte.
+    if component == 'inference':
+        anchor = ('--init --network ai-contained-m1-net --sdnotify=conmon -d '
+                  '--security-opt=no-new-privileges --device nvidia.com/gpu=all '
+                  '--cap-drop all --read-only -v ai-contained-m1-models:/models:ro '
+                  '-v ai-contained-m1-ollama-state:/root/.ollama:rw ')
+        label = '--label io.ai-contained.component=inference'
+        env = '--env AI_CONTAINED_INFERENCE_MODE=nvidia'
+        swapped = anchor + env + ' ' + label + ' --health-cmd '
+        if tail.startswith(swapped):
+            tail = anchor + label + ' ' + env + ' --health-cmd ' + tail[len(swapped):]
+    return prefix + ' ' + ' '.join(sorted(pairs)) + ' ' + tail
+
+
 def normalized(text):
-    # Compare complete generated directive sequence, excluding only comments
-    # and blank lines. No normalization of argument or directive values.
-    return "\n".join(line for line in text.splitlines()
-                     if line.strip() and not line.lstrip().startswith(("#", ";")))
+    return '\n'.join(normalize_run(line) for line in text.splitlines()
+                     if line.strip() and not line.lstrip().startswith(('#', ';')))
 
 
 def generated_fragments(config):
