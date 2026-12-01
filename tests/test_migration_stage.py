@@ -74,3 +74,56 @@ class StagingTests(unittest.TestCase):
             return m.tx.OLD[0] if args[3] == "Wants" else ""
         with self.assertRaises(m.Error):
             m.verify_dependencies("ai-contained.target", query)
+
+    def review_fixture(self):
+        review = {"mode": "nvidia", "blockers": [],
+                  "hardware": {"mode": "nvidia", "cdi_all": True,
+                               "host_gpu_detected": True, "broad_devices_permission_off": True,
+                               "temporary_xserver_permission_on": True, "host_checks_passed": True},
+                  "configuration": {"fixture": "unchanged"}}
+        review["plan_sha256"] = m.tx.digest_record(review)
+        return review
+
+    def expired_review(self):
+        review = self.review_fixture()
+        expected = review["plan_sha256"]
+        review["hardware"].update(temporary_xserver_permission_on=False, host_checks_passed=False)
+        review["blockers"] = ["NVIDIA host prerequisites not satisfied"]
+        review["plan_sha256"] = m.tx.digest_record(review)
+        return review, expected
+
+    def test_original_review_accepted(self):
+        review = self.review_fixture()
+        self.assertEqual(m.review_for_staging(review, review["plan_sha256"]), [])
+
+    def test_expired_permission_only_deferred(self):
+        review, expected = self.expired_review()
+        before = m.tx.digest_record(review)
+        self.assertTrue(m.review_for_staging(review, expected))
+        self.assertEqual(m.tx.digest_record(review), before)
+        self.assertFalse(review["hardware"]["temporary_xserver_permission_on"])
+        self.assertTrue(review["blockers"])
+
+    def test_other_drift_not_deferred(self):
+        for field in ("cdi_all", "host_gpu_detected", "broad_devices_permission_off"):
+            review, expected = self.expired_review()
+            review["hardware"][field] = False
+            review["plan_sha256"] = m.tx.digest_record(review)
+            with self.assertRaises(m.Error):
+                m.review_for_staging(review, expected)
+        review, expected = self.expired_review()
+        review["configuration"]["fixture"] = "changed"
+        review["plan_sha256"] = m.tx.digest_record(review)
+        with self.assertRaises(m.Error):
+            m.review_for_staging(review, expected)
+
+    def test_additional_blocker_or_bad_digest_refused(self):
+        review, expected = self.expired_review()
+        review["blockers"].append("Other blocker")
+        review["plan_sha256"] = m.tx.digest_record(review)
+        with self.assertRaises(m.Error):
+            m.review_for_staging(review, expected)
+        review, expected = self.expired_review()
+        review["plan_sha256"] = "a"*64
+        with self.assertRaises(m.Error):
+            m.review_for_staging(review, expected)

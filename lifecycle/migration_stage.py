@@ -74,14 +74,39 @@ def check_native(files):
     return True
 
 
+def review_for_staging(review, expected=REVIEWED_ACTIVATION):
+    """Only the expired temporary NVIDIA permission may be deferred.
+
+    Match the entire accepted review after projecting exactly the known
+    hardware-state delta. Never change the live report or claim readiness
+    for startup. The fresh STAGE digest includes the actual blocked review.
+    """
+    if tx.digest_record(review) != review["plan_sha256"]:
+        raise Error("Activation review digest mismatch")
+    if not review["blockers"] and review["plan_sha256"] == expected:
+        return []
+    hardware = review["hardware"]
+    if (review["mode"] != "nvidia"
+            or review["blockers"] != ["NVIDIA host prerequisites not satisfied"]
+            or hardware["mode"] != "nvidia"
+            or hardware["temporary_xserver_permission_on"] is not False
+            or hardware["host_checks_passed"] is not False
+            or any(hardware[key] is not True for key in
+                   ("cdi_all", "host_gpu_detected", "broad_devices_permission_off"))):
+        raise Error("Activation review blocked; only expired temporary GPU permission may be deferred for staging")
+    projected = dict(review, blockers=[], hardware=dict(hardware,
+                     temporary_xserver_permission_on=True, host_checks_passed=True))
+    if tx.digest_record(projected) != expected:
+        raise Error("Activation review differs beyond the reviewed temporary GPU permission")
+    return ["NVIDIA temporary SELinux GPU permission is off; startup remains blocked"]
+
+
 def proposal(config, root, mode, query, podman, system_query, legacy_inventory):
     for name in (INTENT, COMPLETE, REVERSE_INTENT, REVERSE_COMPLETE):
         if os.path.lexists(root / name):
             raise Error("Existing staging evidence; inspect rather than replay")
     review = activation.proposal(config, root, mode, query, podman, system_query, legacy_inventory)
-    if (review["blockers"] or tx.digest_record(review) != review["plan_sha256"]
-            or review["plan_sha256"] != REVIEWED_ACTIVATION):
-        raise Error("Activation review differs from approved local review or is blocked")
+    deferred = review_for_staging(review)
     files = validate_files(review["configuration"])
     check_native(files)
     # Verify no target file or unexpected helper directory already exists.
@@ -89,7 +114,10 @@ def proposal(config, root, mode, query, podman, system_query, legacy_inventory):
         raise Error("Existing M3 helper directory")
     result = {"schema": 1, "operation": "stage-fenced-configuration",
               "preparation_sha256": review["preparation_sha256"],
-              "activation_review_sha256": review["plan_sha256"],
+              "activation_review_sha256": REVIEWED_ACTIVATION,
+              "current_activation_review_sha256": review["plan_sha256"],
+              "startup_blockers": deferred,
+              "hardware_observed": review["hardware"],
               "configuration": review["configuration"], "mode": mode,
               "source_hashes": source_hashes(), "activation_authorized": False,
               "legacy_sources_retained": True, "retained_network": tx.KEEP,

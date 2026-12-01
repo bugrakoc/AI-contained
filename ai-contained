@@ -401,6 +401,15 @@ def main(argv=None):
                 return migration_commands.invoke(("systemctl", "--user", *a), root, 600)
             show = lambda data: print(json.dumps(data, indent=2, sort_keys=True), flush=True)
             if args.command == "adopt-stage-status":
+                if not present(root / migration_stage.INTENT):
+                    plan = migration_recovery.read_plan(root)
+                    state = migration_transaction.Journal(root, plan["plan_sha256"]).read()
+                    show({"read_only": True, "stage_started": False,
+                          "journal": state, "activation_authorized": False,
+                          "quiescence": migration_quiescence.check(squery, pquery,
+                              allow_stopped=plan["approved_stopped_external_ids"]),
+                          "message": "No staging intent exists; inspect activation preview for preflight blockers"})
+                    return 0
                 plan, stage, state = migration_stage.read_stage(root)
                 report = {"read_only": True, "journal": state, "stage_sha256": stage["plan_sha256"],
                           "activation_authorized": False,
