@@ -105,6 +105,52 @@ def captured_files(root, plan, staged):
     return {rel: record["sha256"] for rel, record in files.items()}
 
 
+def verified_fragments(query, expected, runtime=None):
+    """Reuse only exact generated fragments bound to the approved receipt.
+
+    The prior verification independently compared these bytes to regenerated
+    Quadlets. Fresh generation is nondeterministic and is unnecessary if
+    these exact bytes, their source files and live manager policy are intact.
+    Never accept a changed fragment, including one regenerated after reload.
+    """
+    units = expected.get("units", {})
+    if set(units) != set(tx.NEW) | {tx.KEEP}:
+        raise Error("Incomplete approved effective-unit inventory")
+    runtime = Path(os.environ["XDG_RUNTIME_DIR"]) if runtime is None else Path(runtime)
+    if not runtime.is_absolute():
+        raise Error("Invalid user runtime directory")
+    result = {}
+    for unit in sorted(stage.GENERATED | {tx.KEEP}):
+        record = units[unit]
+        if (record.get("regeneration_matches") is not True
+                or record.get("source_matches") is not True):
+            raise Error("Missing prior independent generated-service verification: " + unit)
+        fragment = Path(query("show", unit, "-p", "FragmentPath", "--value"))
+        if fragment not in {runtime / "systemd" / folder / unit
+                            for folder in ("generator", "generator.early", "generator.late")}:
+            raise Error("Generated service outside user generator directory: " + unit)
+        data, _ = cfg.read_file(fragment)
+        if preview.digest(data) != record.get("fragment_sha256"):
+            raise Error("Previously verified generated fragment changed: " + unit)
+        result[unit] = stage.normalized(data.decode("utf-8"))
+    return result
+
+
+def reverify_effective(config, staged, query, expected, verify=stage.effective):
+    # stage.effective's comparison input is now authenticated by the
+    # previously approved fragment hashes, not a new Quadlet run. Its
+    # regeneration_matches fields preserve the historical receipt meaning.
+    # The entire new observation must match that receipt exactly, including
+    # the raw hashes of every fragment read again by stage.effective.
+    if expected.get("native_systemd_verify_passed") is not True:
+        raise Error("Missing completed native verification evidence")
+    observed = verify(config, staged, query,
+                      generate=lambda _: verified_fragments(query, expected))
+    if observed != expected:
+        raise Error("Loaded policy differs from completed staging verification")
+    return observed
+
+
 def proposal(config, root, query, podman, system_query, legacy_inventory):
     plan, staged, state = stage.read_stage(root)
     intent, sources = completion(root, plan, staged, state)
@@ -113,9 +159,7 @@ def proposal(config, root, query, podman, system_query, legacy_inventory):
         return True
     check()
     hashes = captured_files(root, plan, staged)
-    effective = stage.effective(config, staged, query)
-    if effective != intent["effective"]:
-        raise Error("Loaded policy differs from completed staging verification")
+    effective = reverify_effective(config, staged, query, intent["effective"])
     backup = backups(root, plan, check, podman)
     build = build_evidence.check(podman)
     hardware, blockers = install_checks.hardware(system_query, staged["mode"])
@@ -134,8 +178,7 @@ def proposal(config, root, query, podman, system_query, legacy_inventory):
     if not runtime or not Path(runtime).is_absolute() or os.path.lexists(Path(runtime) / "ai-contained-ipc"):
         blockers.append("New IPC runtime path collision or unavailable runtime directory")
     check()
-    if stage.effective(config, staged, query) != effective:
-        raise Error("Effective configuration changed during review")
+    reverify_effective(config, staged, query, effective)
     if completion(root, plan, staged, state) != (intent, sources):
         raise Error("Completed staging evidence changed")
     if tx.Journal(root, plan["plan_sha256"]).read() != state:
@@ -144,6 +187,7 @@ def proposal(config, root, query, podman, system_query, legacy_inventory):
               "preparation_sha256": plan["plan_sha256"], "stage_sha256": staged["plan_sha256"],
               "verification_sha256": REVIEWED_VERIFICATION, "journal": state,
               "staged_file_hashes": hashes, "effective": effective, "backups": backup,
+              "generated_fragment_verification": "exact previously independently verified bytes; no fresh Quadlet regeneration",
               "build_evidence": build, "hardware": hardware, "blockers": blockers,
               "source_hashes": dict(sources, **{"migration_staged_activation.py":
                   preview.digest(Path(__file__).read_bytes())}),

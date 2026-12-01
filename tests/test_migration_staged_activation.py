@@ -27,3 +27,66 @@ class StagedActivationTests(unittest.TestCase):
                 with self.assertRaises(m.Error):
                     m.completion(root, {}, staged, state)
                 path.unlink()
+
+    def fragment_fixture(self, runtime):
+        units = {}
+        paths = {}
+        directory = runtime / "systemd/generator"
+        directory.mkdir(parents=True)
+        for unit in m.tx.NEW + (m.tx.KEEP,):
+            generated = unit in m.stage.GENERATED | {m.tx.KEEP}
+            units[unit] = {"regeneration_matches": generated, "source_matches": True,
+                           "fragment_sha256": m.preview.digest(unit.encode())}
+            if generated:
+                path = directory / unit
+                path.write_bytes(unit.encode())
+                paths[unit] = path
+        def query(*args):
+            return str(paths[args[1]])
+        return {"units": units, "native_systemd_verify_passed": True}, query, paths
+
+    def test_exact_previously_verified_fragments_accepted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            runtime = Path(tmp)
+            expected, query, paths = self.fragment_fixture(runtime)
+            self.assertEqual(m.verified_fragments(query, expected, runtime),
+                             {unit: unit for unit in paths})
+
+    def test_changed_raw_fragment_even_comment_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            runtime = Path(tmp)
+            expected, query, paths = self.fragment_fixture(runtime)
+            unit = sorted(paths)[0]
+            paths[unit].write_bytes(paths[unit].read_bytes() + b"\n# harmless text\n")
+            with self.assertRaises(m.Error):
+                m.verified_fragments(query, expected, runtime)
+
+    def test_wrong_fragment_path_refused_even_with_matching_bytes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            runtime = Path(tmp)
+            expected, query, paths = self.fragment_fixture(runtime)
+            unit = sorted(paths)[0]
+            paths[unit] = runtime / unit
+            paths[unit].write_bytes(unit.encode())
+            with self.assertRaises(m.Error):
+                m.verified_fragments(query, expected, runtime)
+
+    def test_missing_prior_verification_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            runtime = Path(tmp)
+            expected, query, paths = self.fragment_fixture(runtime)
+            unit = sorted(paths)[0]
+            expected["units"][unit]["regeneration_matches"] = False
+            with self.assertRaises(m.Error):
+                m.verified_fragments(query, expected, runtime)
+            del expected["units"][unit]
+            with self.assertRaises(m.Error):
+                m.verified_fragments(query, expected, runtime)
+
+    def test_live_effective_policy_must_still_match_receipt(self):
+        expected = {"native_systemd_verify_passed": True, "units": {"test": {}}}
+        def verify(*args, **kwargs):
+            self.assertTrue(callable(kwargs["generate"]))
+            return dict(expected, changed=True)
+        with self.assertRaises(m.Error):
+            m.reverify_effective(None, None, None, expected, verify=verify)
