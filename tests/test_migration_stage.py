@@ -127,3 +127,73 @@ class StagingTests(unittest.TestCase):
         review["plan_sha256"] = "a"*64
         with self.assertRaises(m.Error):
             m.review_for_staging(review, expected)
+
+    def test_loaded_assertion_typed_property(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp)
+            calls = []
+            unit = "ai-contained.target"
+            target = m.guard.selector_path(config) / "active/new.permit"
+            def bus(*args):
+                calls.append(args)
+                if args[0] == "call":
+                    return 'o "/org/freedesktop/systemd1/unit/ai_2dcontained_2etarget"'
+                return 'a(sbbsi) 1 "AssertPathExists" false false "' + str(target) + '" 0'
+            self.assertTrue(m.assert_loaded(config, unit, "new", bus))
+            self.assertEqual(calls[0][-3:], ("LoadUnit", "s", unit))
+            self.assertEqual(calls[1][-1], "Asserts")
+
+    def test_assertion_requires_exact_positive_non_triggering_rule(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp)
+            target = str(m.guard.selector_path(config) / "active/new.permit")
+            valid = 'a(sbbsi) 1 "AssertPathExists" false false "' + target + '" 0'
+            for invalid in ("", "a(sbbsi) 0", valid.replace("false false", "true false"),
+                            valid.replace("false false", "false true"),
+                            valid.replace("AssertPathExists", "AssertPathExistsGlob"),
+                            valid.replace(target, target + ".other"), valid + " extra",
+                            valid.replace("a(sbbsi) 1", "a(sbbsi) 2")):
+                def bus(*args):
+                    if args[0] == "call":
+                        return 'o "/org/freedesktop/systemd1/unit/test"'
+                    return invalid
+                with self.assertRaises(m.Error):
+                    m.assert_loaded(config, "ai-contained.target", "new", bus)
+
+    def test_assertion_rejects_other_role_or_existing_permit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp)
+            with self.assertRaises(m.Error):
+                m.assert_loaded(config, m.tx.OLD[0], "new", self.fail)
+            target = m.guard.selector_path(config) / "active/new.permit"
+            target.parent.mkdir(parents=True)
+            target.touch()
+            def bus(*args):
+                if args[0] == "call":
+                    return 'o "/org/freedesktop/systemd1/unit/test"'
+                return 'a(sbbsi) 1 "AssertPathExists" false false "' + str(target) + '" 0'
+            with self.assertRaises(m.Error):
+                m.assert_loaded(config, "ai-contained.target", "new", bus)
+
+    def test_pending_effective_verification_can_be_reconciled_only_after_check(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            j = m.tx.Journal(Path(tmp), "a"*64)
+            j.initialize()
+            for step in m.tx.STEPS[:7]:
+                j.advance(step, lambda: None, lambda: True)
+            with self.assertRaises(m.Error):
+                j.advance("verify_effective_units", lambda: None, lambda: False)
+            state = j.read()
+            with self.assertRaises(m.Error):
+                j.reconcile_pending("verify_effective_units", state, lambda: False)
+            self.assertEqual(j.read(), state)
+            j.reconcile_pending("verify_effective_units", state, lambda: True)
+            self.assertEqual(j.read()["completed"], list(m.tx.STEPS[:8]))
+            self.assertIsNone(j.read()["pending"])
+
+    def test_finish_verification_wrong_approval_never_locks(self):
+        plan = {"operation": "finish-effective-verification", "activation_authorized": False}
+        plan["plan_sha256"] = m.tx.digest_record(plan)
+        with self.assertRaises(m.Error):
+            m.finish_verification(None, None, plan, "VERIFY-STAGE", self.fail, self.fail,
+                                  self.fail, lock=self.fail)

@@ -157,7 +157,7 @@ class Journal:
         # Only caller with lock and durable reconciliation intent may use.
         # Never invoke or replay the pending mutation.
         state = self.read()
-        if step not in ("stop_legacy", "backup_writable") or state != observed or state["pending"] != step:
+        if step not in ("stop_legacy", "backup_writable", "verify_effective_units") or state != observed or state["pending"] != step:
             raise core_build.BuildError("Pending reconciliation mismatch")
         if verify() is not True or self.read() != state:
             raise core_build.BuildError("Reconciled step postcondition not verified")

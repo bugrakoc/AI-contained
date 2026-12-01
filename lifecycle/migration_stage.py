@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import tempfile
 from lifecycle import core_build, preview, install_checks, adoption_checks
@@ -280,12 +281,59 @@ def verify_dependencies(unit, query):
             for key, value in props.items()}
 
 
-def effective(config, stage, query, generate=generated_fragments, verify_native=True):
+
+def bus_query(*args):
+    result = subprocess.run(("busctl", "--user", "--no-pager", *args),
+                            capture_output=True, text=True, timeout=30,
+                            check=False, stdin=subprocess.DEVNULL)
+    if result.returncode or len(result.stdout) > 65536:
+        raise Error("Unable to read loaded systemd assertion property")
+    return result.stdout.strip()
+
+
+def assert_loaded(config, unit, role, bus=bus_query):
+    # systemctl show does not reliably render complex D-Bus properties.
+    # LoadUnit loads metadata only (like systemctl show); never StartUnit.
+    # The documented Unit.Asserts type is a(sbbsi):
+    # directive, trigger, negated, parameter, last evaluation.
+    if role not in guard.ROLES or unit not in guard.ROLES[role]:
+        raise Error("Unreviewed assertion query")
+    service = "org.freedesktop.systemd1"
+    try:
+        obj = shlex.split(bus("call", service, "/org/freedesktop/systemd1",
+                              service + ".Manager", "LoadUnit", "s", unit))
+        if (len(obj) != 2 or obj[0] != "o"
+                or not re.fullmatch(r"/org/freedesktop/systemd1/unit/[A-Za-z0-9_]+", obj[1])):
+            raise Error("Unexpected unit object path: " + unit)
+        fields = shlex.split(bus("get-property", service, obj[1], service + ".Unit", "Asserts"))
+    except ValueError as exc:
+        if isinstance(exc, Error):
+            raise
+        raise Error("Malformed loaded assertion property: " + unit) from None
+    wanted = str(guard.selector_path(config) / "active" / (role + ".permit"))
+    # Exactly one positive, non-triggering assertion. Evaluation status
+    # may be untested, succeeded or failed; do not use it as proof of policy.
+    if (len(fields) != 7 or fields[:6] != ["a(sbbsi)", "1", "AssertPathExists",
+                                          "false", "false", wanted]
+            or fields[6] not in ("-1", "0", "1")):
+        raise Error("Effective startup assertion does not match reviewed policy: " + unit)
+    if os.path.lexists(wanted):
+        raise Error("Startup permit unexpectedly exists: " + unit)
+    return True
+
+
+def effective(config, stage, query, generate=generated_fragments, verify_native=True,
+              assert_check=assert_loaded):
     if inspect_files(config, stage) != {k: v["sha256"] for k, v in stage["configuration"].items()}:
         raise Error("Incomplete staged configuration")
     guard.verify_loaded(config, query, tx.NEW)
     if guard.verify(config) is not None:
         raise Error("Both roles must remain blocked during staging")
+    # The old role must also be denied by its actually loaded assertions.
+    prep.loaded_legacy(config, query)
+    for unit in tx.OLD:
+        if assert_check(config, unit, "legacy") is not True:
+            raise Error("Effective legacy startup assertion not confirmed: " + unit)
     fragments = generate(config)
     records = {}
     paths = []
@@ -304,9 +352,7 @@ def effective(config, stage, query, generate=generated_fragments, verify_native=
             if dropins.count(own) != 1:
                 raise Error("Guard drop-in not loaded exactly once: " + unit)
             dropins.remove(own)
-            assertion = query("show", unit, "-p", "Asserts", "--value")
-            expected_assertion = str(guard.selector_path(config) / "active/new.permit")
-            if expected_assertion not in assertion:
+            if assert_check(config, unit, "new") is not True:
                 raise Error("Effective startup assertion not confirmed: " + unit)
         if any(not item["reviewed_policy_matches"] for item in adoption_checks.dropin_summary(" ".join(dropins))):
             raise Error("Unreviewed effective drop-in: " + unit)
@@ -336,7 +382,8 @@ def effective(config, stage, query, generate=generated_fragments, verify_native=
                                 text=True, timeout=60, check=False, stdin=subprocess.DEVNULL)
         if result.returncode or result.stderr.strip():
             raise Error("Native/effective systemd verification reported errors or warnings")
-    return {"units": records, "native_systemd_verify_passed": verify_native}
+    return {"units": records, "legacy_assertions_verified": list(tx.OLD),
+            "native_systemd_verify_passed": verify_native}
 
 
 def execute(config, root, reviewed, answer, recheck, query, podman, legacy_inventory,
@@ -440,4 +487,72 @@ def reverse(config, root, reviewed, answer, query, podman, legacy_inventory, com
                   "both_roles_blocked": True, "activation_authorized": False,
                   "legacy_start_authorized": False, "backups_retained": True}
         cfg.write_exclusive(root / REVERSE_COMPLETE, json.dumps(result, sort_keys=True).encode())
+        return result
+
+# Verification-only continuation: no manager reload, file installation,
+# permission change, volume mutation, or startup. Preserve original intent.
+VERIFY_INTENT = "stage-verification-intent.json"
+VERIFY_COMPLETE = "stage-verification-complete.json"
+REVIEWED_STAGE = "a9e5054f28274fa2a7e3faab3387f563dafe0aea6dc92d6f43b3a9f9b4c16ad2"
+VERIFIER_CHANGES = {"migration_stage.py", "migration_transaction.py", "../ai-contained"}
+
+
+def verify_proposal(config, root, query, podman, legacy_inventory, verify=effective):
+    plan, stage, state = read_stage(root)
+    if (stage["plan_sha256"] != REVIEWED_STAGE
+            or state["completed"] != list(tx.STEPS[:7])
+            or state["pending"] != "verify_effective_units"):
+        raise Error("Only the reviewed pending effective-verification boundary is supported")
+    for name in (COMPLETE, VERIFY_INTENT, VERIFY_COMPLETE, REVERSE_INTENT, REVERSE_COMPLETE,
+                 "activation-intent.json", "recovery-intent.json", "recovery-complete.json"):
+        if os.path.lexists(root / name):
+            raise Error("Unexpected completion/reversal/recovery evidence; no replay")
+    sources = source_hashes()
+    if set(sources) != set(stage["source_hashes"]):
+        raise Error("Staging implementation inventory changed")
+    for name, digest in stage["source_hashes"].items():
+        if name not in VERIFIER_CHANGES and sources[name] != digest:
+            raise Error("Unchanged staging source drift: " + name)
+    report = stopped(config, root, plan, stage, query, podman, legacy_inventory)
+    evidence = verify(config, stage, query)
+    if evidence.get("native_systemd_verify_passed") is not True:
+        raise Error("Effective unit verification incomplete")
+    stopped(config, root, plan, stage, query, podman, legacy_inventory)
+    result = {"schema": 1, "operation": "finish-effective-verification",
+              "preparation_sha256": plan["plan_sha256"], "stage_sha256": stage["plan_sha256"],
+              "journal": state, "source_hashes": sources, "effective": evidence,
+              "quiescence": report, "activation_authorized": False,
+              "startup_blockers": stage["startup_blockers"],
+              "configuration_unchanged": True}
+    result["plan_sha256"] = tx.digest_record(result)
+    return result
+
+
+def finish_verification(config, root, reviewed, answer, query, podman, legacy_inventory,
+                        lock=core_build.lock_runtime, verify=effective):
+    if (reviewed.get("operation") != "finish-effective-verification"
+            or reviewed.get("activation_authorized") is not False
+            or tx.digest_record(reviewed) != reviewed.get("plan_sha256")
+            or answer != "VERIFY-STAGE " + reviewed["plan_sha256"]):
+        raise Error("Stage verification not authorized")
+    with lock():
+        if verify_proposal(config, root, query, podman, legacy_inventory, verify) != reviewed:
+            raise Error("Effective verification review changed after approval")
+        plan, stage, state = read_stage(root)
+        journal = tx.Journal(root, plan["plan_sha256"])
+        cfg.write_exclusive(root / VERIFY_INTENT, json.dumps(reviewed, sort_keys=True).encode())
+
+        def confirm():
+            stopped(config, root, plan, stage, query, podman, legacy_inventory)
+            if verify(config, stage, query) != reviewed["effective"]:
+                raise Error("Effective configuration changed")
+            stopped(config, root, plan, stage, query, podman, legacy_inventory)
+            return True
+
+        journal.reconcile_pending("verify_effective_units", state, confirm)
+        result = {"schema": 1, "stage_sha256": stage["plan_sha256"], "journal": journal.read(),
+                  "effective": reviewed["effective"], "activation_authorized": False,
+                  "verification_reconciliation_sha256": reviewed["plan_sha256"]}
+        cfg.write_exclusive(root / COMPLETE, json.dumps(result, sort_keys=True).encode())
+        cfg.write_exclusive(root / VERIFY_COMPLETE, json.dumps(result, sort_keys=True).encode())
         return result

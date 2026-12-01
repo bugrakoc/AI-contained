@@ -273,6 +273,8 @@ def parser():
         stage = sub.add_parser(name, help="Review or install only fenced M3 configuration")
         stage.add_argument("--mode", choices=("cpu", "nvidia"), required=True)
     sub.add_parser("adopt-stage-status", help="Read staged or interrupted state; never start")
+    sub.add_parser("adopt-stage-verify-preview", help="Verify pending staged units without changing state")
+    sub.add_parser("adopt-stage-verify", help="Authorize completion of pending verification only")
     sub.add_parser("adopt-reverse-stage", help="Authorize removal of exact staged files before startup")
     plan = sub.add_parser("plan", help="Produce a non-executable, read-only preflight report")
     plan.add_argument("operation", choices=("install", "adopt"))
@@ -370,7 +372,7 @@ def main(argv=None):
         inv = inventory(config, run)
         report["inventory"] = inv
         if args.command in ("adopt-stage-preview", "adopt-stage", "adopt-stage-status",
-                            "adopt-reverse-stage"):
+                            "adopt-reverse-stage", "adopt-stage-verify-preview", "adopt-stage-verify"):
             root = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "ai-contained/backups/m3-adoption"
             squery = lambda *a: checked(run, "systemctl", "--user", *a)
             pquery = lambda *a: podman(run, *a)
@@ -428,6 +430,20 @@ def main(argv=None):
                     report["blocker"] = str(error) if isinstance(error, core_build.BuildError) else type(error).__name__
                 show(report)
                 return 0 if report["inspection_passed"] else 1
+            if args.command in ("adopt-stage-verify-preview", "adopt-stage-verify"):
+                reviewed = migration_stage.verify_proposal(config, root, squery, pquery, legacy_inventory)
+                phrase = "VERIFY-STAGE " + reviewed["plan_sha256"]
+                show({"read_only": True, "verification": reviewed, "approval_phrase": phrase,
+                      "effects": ["Record verified effective configuration and complete pending journal step",
+                                  "No configuration reinstall, reload, startup or SELinux change"]})
+                if args.command == "adopt-stage-verify-preview":
+                    return 0
+                if not sys.stdin.isatty() or not sys.stdout.isatty():
+                    raise PreflightError("Interactive human approval required for stage verification")
+                result = migration_stage.finish_verification(config, root, reviewed,
+                    input("Type the exact VERIFY-STAGE phrase: "), squery, pquery, legacy_inventory)
+                show(result)
+                return 0
             if args.command == "adopt-reverse-stage":
                 reviewed = migration_stage.reversal_plan(config, root, squery, pquery, legacy_inventory)
                 phrase = "REVERSE-STAGE " + reviewed["plan_sha256"]
