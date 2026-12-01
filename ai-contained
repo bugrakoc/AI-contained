@@ -15,7 +15,7 @@ import time
 # Keep read-only previews free of repository bytecode writes.
 sys.dont_write_bytecode = True
 from lifecycle import preview as configuration
-from lifecycle import install_checks, core_build, execution_build, adoption_preview, adoption_checks, backup_preview, migration_transaction, migration_config, migration_storage, migration_quiescence, migration_prepare, migration_commands, migration_recovery, migration_continue, migration_backup_continue, migration_activation_preview, migration_stage, migration_staged_activation
+from lifecycle import install_checks, core_build, execution_build, adoption_preview, adoption_checks, backup_preview, migration_transaction, migration_config, migration_storage, migration_quiescence, migration_prepare, migration_commands, migration_recovery, migration_continue, migration_backup_continue, migration_activation_preview, migration_stage, migration_staged_activation, migration_rollback
 
 M1 = "ai-contained-m1"
 M2 = "ai-contained-m2"
@@ -274,6 +274,7 @@ def parser():
         stage.add_argument("--mode", choices=("cpu", "nvidia"), required=True)
     sub.add_parser("adopt-stage-status", help="Read staged or interrupted state; never start")
     sub.add_parser("adopt-staged-activation-preview", help="Review completed staged activation prerequisites without starting")
+    sub.add_parser("adopt-rollback-preview", help="Review fresh rollback volume mapping; no writes")
     sub.add_parser("adopt-stage-verify-preview", help="Verify pending staged units without changing state")
     sub.add_parser("adopt-stage-verify", help="Authorize completion of pending verification only")
     sub.add_parser("adopt-reverse-stage", help="Authorize removal of exact staged files before startup")
@@ -374,7 +375,7 @@ def main(argv=None):
         report["inventory"] = inv
         if args.command in ("adopt-stage-preview", "adopt-stage", "adopt-stage-status",
                             "adopt-reverse-stage", "adopt-stage-verify-preview", "adopt-stage-verify",
-                            "adopt-staged-activation-preview"):
+                            "adopt-staged-activation-preview", "adopt-rollback-preview"):
             root = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "ai-contained/backups/m3-adoption"
             squery = lambda *a: checked(run, "systemctl", "--user", *a)
             pquery = lambda *a: podman(run, *a)
@@ -404,6 +405,24 @@ def main(argv=None):
                     raise PreflightError("Unreviewed staging command")
                 return migration_commands.invoke(("systemctl", "--user", *a), root, 600)
             show = lambda data: print(json.dumps(data, indent=2, sort_keys=True), flush=True)
+            if args.command == "adopt-rollback-preview":
+                review = migration_staged_activation.proposal(config, root, squery, readonly_podman,
+                    lambda *a: checked(run, *a), legacy_inventory)
+                preparation = migration_recovery.read_plan(root)
+                rollback = migration_rollback.plan(root, preparation, review)
+                existing = set(pquery("volume", "ls", "--format", "{{.Name}}").splitlines())
+                collisions = sorted(existing & set(rollback["fresh_volumes"].values()))
+                # Compact operator view; omit source content and repetitive evidence.
+                show({"read_only": True, "rehearsal_only": True,
+                      "activation_review_sha256": review["plan_sha256"],
+                      "rollback_plan_sha256": rollback["plan_sha256"],
+                      "fresh_volumes": rollback["fresh_volumes"],
+                      "mapped_legacy_sources": {k: v["sha256"] for k, v in rollback["mapped_legacy_sources"].items()},
+                      "archive_logical_bytes": rollback["archive_logical_bytes"],
+                      "target_collisions": collisions, "startup_blockers": review["blockers"],
+                      "originals_preserved": True, "restore_authorized": False,
+                      "legacy_start_authorized": False})
+                return 1 if collisions else 0
             if args.command == "adopt-staged-activation-preview":
                 reviewed = migration_staged_activation.proposal(config, root, squery, readonly_podman,
                     lambda *a: checked(run, *a), legacy_inventory)
