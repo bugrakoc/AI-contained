@@ -3,7 +3,7 @@
 import os
 from pathlib import Path
 
-from lifecycle import build_evidence, migration_registry, migration_status
+from lifecycle import build_evidence, migration_registry, migration_status, migration_runtime, preview
 from lifecycle import package_operations as ops, package_review as review
 
 
@@ -26,7 +26,12 @@ def run(operation, path, config, *, host_check, query, podman, exists,
         value = ops.read_review(path)
         evidence = build_evidence.check(podman)
         observed = migration_status.report(config, registry, query, podman)
-        return ops.acquisition_plan(value, evidence, observed)
+        plan = ops.acquisition_plan(value, evidence, observed)
+        active = podman("container", "inspect", "--format", "{{.Image}}",
+                        migration_runtime.names_for("new")["execution"])
+        if preview.normalize_id(active) != plan["review"]["base"]["image_id"]:
+            raise ops.Error("Running Execution image differs from reviewed base")
+        return plan
 
     if operation == "plan":
         host_check()
