@@ -141,6 +141,10 @@ class Registry:
         value=validate_plan(read(directory/"plan.json"))
         if reference(value)!=ref:
             raise Error("Registry reference mismatch")
+        if "host_context" in value["source_hashes"]:
+            context=read(directory/"host-context.json")
+            if cfg.core_build.canonical(context)!=value["source_hashes"]["host_context"]:
+                raise Error("Host context identity differs from approved plan")
         journal=tx.Journal(directory,ref["plan_sha256"])
         return value,journal.read()
 
@@ -204,10 +208,14 @@ class Registry:
         return {"reference":ref,"plan":p,"journal":state,"terminal":self.terminal(ref),
                 "activation":self.receipt(ref,"activated"),"recovery_data":recovery_data(state)}
 
-    def begin(self,reviewed,answer,live_volumes):
+    def begin(self,reviewed,answer,live_volumes,*,host_context=None):
         reviewed=validate_plan(reviewed)
         if answer!="MIGRATE "+reviewed["plan_sha256"] or mapping.checked(live_volumes)!=reviewed["source_volumes"]:
             raise Error("Migration not approved or live mapping changed")
+        expected=reviewed["source_hashes"].get("host_context")
+        if (expected is None and host_context is not None or
+                expected is not None and (host_context is None or cfg.core_build.canonical(host_context)!=expected)):
+            raise Error("Approved host context missing or changed")
         prior=self.inspect()
         if prior is None:
             if reviewed["predecessor"] is not None:
@@ -223,6 +231,8 @@ class Registry:
         directory.mkdir(mode=0o700)
         cfg.sync_dir(directory.parent)
         write(directory/"plan.json",reviewed)
+        if host_context is not None:
+            write(directory/"host-context.json",host_context)
         tx.Journal(directory,ref["plan_sha256"]).initialize()
         # No host operation until publication and re-read complete. Interrupted
         # publication leaves an orphan that blocks new transactions.
