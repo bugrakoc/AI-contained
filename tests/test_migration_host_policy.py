@@ -72,10 +72,45 @@ class PolicyTests(unittest.TestCase):
                 calls.append(args)
                 if args[1]==p.tx.NEW[0]:
                     raise p.Error("stop failed")
-            with patch.object(manager,"fence_existing",return_value=True),patch.object(manager,"command",side_effect=command):
+            with patch.object(manager,"fence_existing",return_value=True),patch.object(manager,"stop_role",side_effect=lambda units: command("stop",*units)):
                 with self.assertRaises(p.Error):
                     manager.stop_both(lambda:True)
             self.assertEqual(calls,[("stop",*p.tx.NEW),("stop",*p.tx.OLD)])
+
+    def test_containment_skips_absent_new_units(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            calls=[]
+            def query(*args):
+                unit,prop=args[1],args[3]
+                if prop=="LoadState":
+                    return "not-found" if unit in p.tx.NEW else "loaded"
+                return "inactive"
+            manager=p.Manager(Path(tmp),None,query,run=lambda args,*rest:calls.append(args))
+            with patch.object(manager,"fence_existing",return_value=True), \
+                 patch.object(p.guard,"verify",return_value=None):
+                self.assertTrue(manager.stop_both(lambda:True))
+            self.assertEqual(calls,[("systemctl","--user","stop",*p.tx.OLD)])
+
+    def test_containment_refuses_unrecognized_unit_state(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            def query(*args):
+                return "masked" if args[3]=="LoadState" else "inactive"
+            manager=p.Manager(Path(tmp),None,query,run=self.fail)
+            with patch.object(p.guard,"verify",return_value=None):
+                with self.assertRaises(p.Error):
+                    manager.stop_role(p.tx.NEW)
+
+    def test_stop_subset_never_accepts_duplicates_mixed_roles_or_network(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            calls=[]
+            manager=p.Manager(Path(tmp),None,None,run=lambda args,*rest:calls.append(args))
+            with patch.object(p.guard,"verify",return_value=None):
+                for units in ((p.tx.NEW[0],p.tx.NEW[0]),(p.tx.NEW[0],p.tx.OLD[0]),
+                              (p.tx.KEEP,),tuple(reversed(p.tx.NEW))):
+                    with self.assertRaises(p.Error):
+                        manager.command("stop",*units)
+                manager.command("stop",p.tx.NEW[0])
+            self.assertEqual(calls,[("systemctl","--user","stop",p.tx.NEW[0])])
 
 
 class RuntimeIdentityTests(unittest.TestCase):

@@ -145,8 +145,13 @@ class Manager:
         self.run=run
 
     def command(self,*args):
-        if args not in (("daemon-reload",),("stop",*tx.OLD),("stop",*tx.NEW),
-                        ("start",tx.NEW[0]),("start",tx.OLD[0])):
+        # A stop may target a canonical ordered subset of exactly one role.
+        # Missing units before staging are not errors; the caller observes
+        # them separately. Never allow a foreign unit or the retained bridge.
+        stop=args[:1]==("stop",) and len(args)>1 and any(
+            tuple(u for u in units if u in args[1:])==args[1:]
+            for units in (tx.OLD,tx.NEW))
+        if not stop and args not in (("daemon-reload",),("start",tx.NEW[0]),("start",tx.OLD[0])):
             raise Error("Unreviewed user-manager mutation")
         if args[0]=="start":
             role="new" if args[1]==tx.NEW[0] else "legacy"
@@ -180,6 +185,22 @@ class Manager:
         guard.verify_loaded(self.config,self.query,tx.OLD)
         return self.fence_existing()
 
+    def stop_role(self,units):
+        if units not in (tx.OLD,tx.NEW) or guard.verify(self.config) is not None:
+            raise Error("Unreviewed or unfenced role stop")
+        loaded=[]
+        for unit in units:
+            load=self.query("show",unit,"-p","LoadState","--value")
+            active=self.query("show",unit,"-p","ActiveState","--value")
+            if load=="not-found" and active=="inactive":
+                continue
+            if load!="loaded":
+                raise Error("Unrecognized unit state during containment: "+unit)
+            loaded.append(unit)
+        if loaded:
+            self.command("stop",*loaded)
+        return True
+
     def stop_both(self,check):
         self.fence_existing()
         # Attempt each exact role stop even if the other fails. No start or
@@ -187,8 +208,8 @@ class Manager:
         failures=[]
         for units in (tx.NEW,tx.OLD):
             try:
-                self.command("stop",*units)
-            except Exception:
+                self.stop_role(units)
+            except BaseException:
                 failures.append(units[0])
         if failures or check() is not True:
             raise Error("Containment incomplete; both startup roles blocked")
