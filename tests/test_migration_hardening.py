@@ -143,7 +143,10 @@ os.statvfs=lambda path: SimpleNamespace(f_flag=0)
                     self.assertTrue((Path(name)/"ai-contained-build.lock").is_file())
 
     def test_stop_both_retains_interrupt_and_attempts_other_role(self):
-        manager=policy.Manager(Path("/unused"),Path("/unused"),self.fail)
+        directory=tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root=Path(directory.name)
+        manager=policy.Manager(root,root,self.fail)
         calls=[]
         def stop(units):
             calls.append(units)
