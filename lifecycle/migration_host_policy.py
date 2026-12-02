@@ -215,6 +215,14 @@ class Manager:
             raise Error("Containment incomplete; both startup roles blocked")
         return True
 
+    def reset_reviewed_legacy_execution(self,check):
+        """Clear only the exact, fenced and observed historical exit-143."""
+        from lifecycle import migration_continue as prior
+        if guard.verify(self.config) is not None or check() is not True:
+            raise Error("Legacy Execution reset requires reviewed stopped state")
+        prior.failure_state(self.query)
+        return self.run(("systemctl","--user","reset-failed",prior.UNIT),self.root,60)
+
     def permit(self,role,check):
         guard.permit(self.config,role,check)
         return guard.verify(self.config)==role

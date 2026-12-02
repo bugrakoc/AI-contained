@@ -16,7 +16,7 @@ from lifecycle import migration_host_storage as storage, migration_host_runtime 
 from lifecycle import migration_transaction as tx, migration_guard as guard
 from lifecycle import migration_recovery as historical_recovery
 from lifecycle import migration_volume_backup as vol, migration_quiescence as quiet
-from lifecycle import migration_storage as storage_policy, migration_commands
+from lifecycle import migration_storage as storage_policy, migration_commands, migration_continue
 from lifecycle import install_checks, preview
 
 Error=cfg.Error
@@ -118,6 +118,49 @@ class Host:
             raise Error("Stopped namespace changed")
         return True
 
+    def reviewed_exit_143(self):
+        """Strict reconciliation of the one previously observed stop failure.
+
+        Do not broaden quiescence to accept arbitrary failed units. Every
+        other deployment unit, job and protected volume must be stopped.
+        """
+        if guard.verify(self.config) is not None:
+            raise Error("Both roles must remain fenced")
+        observed=quiet.check(self.query,self.podman,allow_stopped=self.ids)
+        states=observed["unit_states"]
+        unit=migration_continue.UNIT
+        if (set(states)!=set(quiet.UNITS)
+                or states[unit]!={"load":"loaded","active":"failed"}
+                or any(states[u]["active"]!="inactive" for u in tx.OLD+tx.NEW if u!=unit)
+                or observed["known_containers_present"] or observed["queued_units"]
+                or any(observed["named_volume_consumer_counts"].values())
+                or observed["quiescence_blockers"]!=["Deployment units not all inactive"]
+                or not observed["retained_network_active"]):
+            raise Error("Shutdown has blockers beyond reviewed legacy Execution exit")
+        policy.guard.verify_loaded(self.config,self.query,(unit,))
+        policy.stage.assert_loaded(self.config,unit,"legacy")
+        if vol.namespace_digest(self.podman)!=self.namespace:
+            raise Error("Namespace changed")
+        storage.old_rollback.no_target_consumers(self.podman,storage.protected_names(self.podman,self.plan),self.ids)
+        migration_continue.failure_state(self.query)
+        return True
+
+    def stop_both(self):
+        try:
+            return self.manager.stop_both(self.stopped)
+        except Error:
+            # The approved migration/rollback already contains a pending
+            # stop operation. Preserve the exact diagnostic before clearing
+            # only the failed status, never restarting or deleting anything.
+            if self.reviewed_exit_143() is not True:
+                raise
+            reg.write(self.root/("legacy-exit143-"+uuid.uuid4().hex+".json"),
+                      {"schema":1,"transaction":reg.reference(self.plan),
+                       "unit":migration_continue.UNIT,"status":migration_continue.failure_state(self.query),
+                       "forward":tx.Journal(self.root,self.plan["plan_sha256"]).read()})
+            self.manager.reset_reviewed_legacy_execution(self.reviewed_exit_143)
+            return self.stopped()
+
     def capture(self):
         path=self.root/pub.MANIFEST
         if os.path.lexists(path):
@@ -174,7 +217,7 @@ class Host:
         if len(state["completed"])<1 and not os.path.lexists(self.root/"rollback-journal.json"):
             return
         self.ensure_guards(recovery=True)
-        self.manager.stop_both(self.stopped)
+        self.stop_both()
 
     def verify_policy(self,expected):
         self.manager.command("daemon-reload")
@@ -203,7 +246,7 @@ class Host:
         if step=="fence_legacy":
             return self.ensure_guards()
         if step=="stop_legacy":
-            return self.manager.stop_both(self.stopped)
+            return self.stop_both()
         if step=="verify_quiescent":
             return self.stopped()
         if step=="backup_writable":
@@ -334,7 +377,7 @@ class Host:
         if step=="fence_and_stop":
             self.capture()
             self.ensure_guards(recovery=True)
-            return self.manager.stop_both(self.stopped)
+            return self.stop_both()
         if step=="verify_recovery_data":
             self.identities()
             return self.prior_data(review)
