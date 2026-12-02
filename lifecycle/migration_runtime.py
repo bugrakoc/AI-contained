@@ -112,7 +112,8 @@ def port_policy(component, bindings):
 
 
 def validate(config, root, role, images, volumes, query, podman, preparation,
-             *, run=migration_commands.invoke, sleep=time.sleep, clock=time.monotonic):
+             *, run=migration_commands.invoke, sleep=time.sleep, clock=time.monotonic,
+             protected_volumes=None, mode="nvidia"):
     names = names_for(role)
     if set(images) != set(names) or set(volumes) != set(adoption.VOLUMES):
         raise Error("Incomplete runtime identity mapping")
@@ -129,12 +130,25 @@ def validate(config, root, role, images, volumes, query, podman, preparation,
         if name not in names.values() or code not in (CAPS, INTERFACES, WEB):
             raise Error("Unreviewed runtime probe")
         return run(("podman", "--remote=false", "exec", name, "python", "-I", "-B", "-c", code), root, 120)
-    reserve_intent, _ = migration_reserve.read_reserve(root, preparation)
-    rollback_names = set(reserve_intent["fresh_volumes"].values())
-    disposable_names = {item["volume"] for item in reserve_intent["verified_disposable_restores"]["restored"].values()}
-    allowed_reserve = {} if role == "new" else {
-        volumes[key]: names[component] for component, mounts in adoption.MOUNTS.items()
-        for key in mounts if key != "models"}
+    if mode not in ("cpu","nvidia"):
+        raise Error("Unsupported runtime inference mode")
+    if protected_volumes is None:
+        # Historical controlled adapter retains its exact receipt checks.
+        reserve_intent, _ = migration_reserve.read_reserve(root, preparation)
+        rollback_names = set(reserve_intent["fresh_volumes"].values())
+        disposable_names = {item["volume"] for item in reserve_intent["verified_disposable_restores"]["restored"].values()}
+        protected = rollback_names | disposable_names
+        allowed_reserve = {} if role == "new" else {
+            volumes[key]: names[component] for component, mounts in adoption.MOUNTS.items()
+            for key in mounts if key != "models"}
+    else:
+        from lifecycle import migration_mapping as mapped
+        mapped.checked(volumes)
+        protected = set(protected_volumes)
+        if not set(volumes.values()) <= protected:
+            raise Error("Incomplete protected live volume inventory")
+        allowed_reserve = {volumes[key]: names[component]
+                           for component,mounts in adoption.MOUNTS.items() for key in mounts}
     def state_check():
         if guard.verify(config) != role:
             raise Error("Deployment authorization changed")
@@ -154,7 +168,7 @@ def validate(config, root, role, images, volumes, query, podman, preparation,
         for volume, found in consumers.items():
             if volume not in volumes.values() and found:
                 raise Error("Unexpected original or inactive volume consumer")
-        migration_rollback.no_target_consumers(podman, rollback_names | disposable_names,
+        migration_rollback.no_target_consumers(podman, protected,
             preparation["approved_stopped_external_ids"], expected_named=allowed_reserve)
         if set(podman("ps", "--all", "--filter", "network=ai-contained-m1-net", "--format", "{{.Names}}").splitlines()) != {
                 names["inference"], names["webui"]}:
@@ -206,6 +220,6 @@ def validate(config, root, role, images, volumes, query, podman, preparation,
         raise Error("Runtime health changed during validation")
     return {"passed": True, "role": role, "healthy_components": sorted(names),
             "images": images, "mounts_verified": True, "security_and_network_verified": True,
-            "nvidia_health_probe_passed": True, "model_inventory_access_verified": True,
+            "nvidia_health_probe_passed": mode == "nvidia", "model_inventory_access_verified": True,
             "authenticated_webui_execution_verified": True, "model_generation_tested": False,
             "host_policy_changed": False}
