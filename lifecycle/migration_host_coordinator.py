@@ -136,7 +136,7 @@ class Host:
             if not recovery:
                 if storage_policy.guard_preview(self.config)!=reviewed:
                     raise Error("Initial guard review changed")
-                return self.manager.bootstrap(reviewed,lambda:pub.inspect(self.config)==self.manifest["before"])
+                self.manager.bootstrap(reviewed,lambda:pub.inspect(self.config)==self.manifest["before"])
             # An interrupted first guard installation can be completed
             # only with exact expected partial bytes and no new sources.
             if pub.inspect(self.config)!=self.manifest["before"]:
@@ -150,9 +150,21 @@ class Host:
                     if any(self.query("show",u,"-p","LoadState","--value")!="not-found" for u in tx.NEW):
                         raise Error("Unexpected new unit during partial guard recovery")
                     historical_recovery.complete_guards(self.config,partial)
-                    self.manager.command("daemon-reload")
-                    guard.verify_loaded(self.config,self.query,tx.OLD)
-        return self.manager.fence_existing()
+        self.manager.fence_existing()
+        # A fully published guard tree is not proof that daemon-reload
+        # completed before an interruption. Load and check actual assertions
+        # before stopping anything, even when no guard file needed recovery.
+        self.manager.command("daemon-reload")
+        expected=pub.inspect(self.config)
+        for unit in tx.OLD+tx.NEW:
+            if expected[policy.source_path(unit)] is None:
+                if (self.query("show",unit,"-p","LoadState","--value")!="not-found"
+                        or self.query("show",unit,"-p","ActiveState","--value")!="inactive"):
+                    raise Error("Unexpected absent unit during fencing")
+                continue
+            guard.verify_loaded(self.config,self.query,(unit,))
+            policy.stage.assert_loaded(self.config,unit,"legacy" if unit in tx.OLD else "new")
+        return guard.verify(self.config) is None
 
     def containment(self):
         # No automatic restoration or old-role startup. Before any host
@@ -394,6 +406,26 @@ def rollback_plan(registry):
     marker=None
     if os.path.lexists(root/WRITE_INTENT):
         marker=reg.read(root/WRITE_INTENT)
+        receipt=reg.read(root/DATA_RECEIPT)
+        if (not isinstance(receipt,dict) or tx.digest_record(receipt)!=receipt.get("plan_sha256")
+                or marker!={"schema":1,"transaction":review["transaction"],
+                            "recovery_sha256":receipt["plan_sha256"]}
+                or receipt.get("transaction")!=review["transaction"]
+                or receipt.get("volumes")!=review["recovery_volumes"]
+                or receipt.get("recovery_data")!=review["recovery_data"]):
+            raise Error("Invalid prior legacy write authorization")
+    # A completed permission step without the durable risk marker is
+    # inconsistent even if a later retry archived that step.
+    progress=review["rollback_progress"]
+    checkpoints=[reg.read(p) for p in root.glob("rollback-checkpoint-*.json")]
+    if progress is not None:
+        checkpoints.append(progress)
+    for checkpoint in checkpoints:
+        if (checkpoint.get("transaction")!=review["transaction"]
+                or checkpoint.get("forward")!=review["forward"]):
+            raise Error("Rollback checkpoint lineage mismatch")
+        if "permit_prior" in checkpoint["completed"] and marker is None:
+            raise Error("Completed legacy permission lacks write-intent evidence")
     # Bind actual persisted rollback data risk to the displayed approval.
     return reg.seal(dict(review,legacy_write_intent=marker))
 

@@ -81,6 +81,20 @@ class CoordinatorTests(unittest.TestCase):
         self.assertEqual(len(checkpoints),1)
         self.assertEqual(r.read(checkpoints[0]),pending)
 
+    def test_missing_write_marker_after_permission_blocks_retry(self):
+        plan=self.plan()
+        self.migrate(plan)
+        def factory(*args):
+            a=self.factory(*args)
+            a.fail="start_prior"
+            return a
+        with self.assertRaises(RuntimeError):
+            self.rollback(factory)
+        root=self.registry.directory(r.reference(plan))
+        (root/c.WRITE_INTENT).unlink()
+        with self.assertRaises(c.Error):
+            c.rollback_plan(self.registry)
+
     def test_context_tamper_blocks_registry(self):
         plan=self.plan()
         self.migrate(plan)
@@ -120,6 +134,13 @@ class Fixture:
         self.contained=True
 
     def rollback_step(self,step,review):
+        if step=="permit_prior":
+            receipt=r.seal({"schema":1,"transaction":r.reference(self.plan),
+                            "volumes":review["recovery_volumes"],"recovery_data":review["recovery_data"]})
+            if not (self.root/c.WRITE_INTENT).exists():
+                r.write(self.root/c.DATA_RECEIPT,receipt)
+                r.write(self.root/c.WRITE_INTENT,{"schema":1,"transaction":r.reference(self.plan),
+                                                   "recovery_sha256":receipt["plan_sha256"]})
         return self.forward(step)
 
     def rollback_verified(self,step,review):
