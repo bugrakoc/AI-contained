@@ -8,9 +8,6 @@ import subprocess
 import sys
 import zipfile
 
-from packaging.requirements import Requirement
-from packaging.version import Version
-
 TARGET = Path("/opt/ai-contained/packages-v1")
 LOCK = Path("/bundle/requirements.lock")
 LINE = re.compile(r"([a-z0-9]+(?:-[a-z0-9]+)*)==([0-9][A-Za-z0-9.!+_-]*) --hash=sha256:[0-9a-f]{64}")
@@ -61,6 +58,8 @@ def inspect_wheels(paths):
 def verify_dependencies(distributions, versions):
     # Inspect metadata only, using the trusted base interpreter. Never import
     # newly installed modules, evaluate Python code or invoke their scripts.
+    from packaging.requirements import Requirement
+    from packaging.version import Version
     for dist in distributions:
         if any(ep.group in ("console_scripts", "gui_scripts") for ep in dist.entry_points):
             raise RuntimeError("Executable entry points are outside v1 wheel scope")
