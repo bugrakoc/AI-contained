@@ -33,6 +33,7 @@ def inventory(distributions=None):
 def inspect_wheels(paths):
     """Conservative v1 format: no startup hooks, .data relocation or special files."""
     total = count = 0
+    files, directories = set(), set()
     for path in paths:
         with zipfile.ZipFile(path) as wheel:
             seen = set()
@@ -43,7 +44,7 @@ def inspect_wheels(paths):
                 parts = PurePosixPath(name).parts
                 mode = stat.S_IFMT(item.external_attr >> 16)
                 if (count > MAX_MEMBERS or total > MAX_EXPANDED or not parts
-                        or name.startswith("/") or "\\" in name or ":" in name
+                        or item.orig_filename != name or name.startswith("/") or "\\" in name or ":" in name
                         or any(p in ("", ".", "..") for p in name.rstrip("/").split("/"))
                         or name in seen or item.flag_bits & 1
                         or mode not in (0, stat.S_IFREG, stat.S_IFDIR)
@@ -52,6 +53,15 @@ def inspect_wheels(paths):
                                              "sitecustomize", "usercustomize") for p in parts)):
                     raise RuntimeError("Unsupported or unsafe wheel layout")
                 seen.add(name)
+                key = tuple(parts)
+                parents = {key[:i] for i in range(1, len(key))}
+                if parents & files or key in files or (not item.is_dir() and key in directories):
+                    raise RuntimeError("Conflicting wheel installation paths")
+                directories.update(parents)
+                if item.is_dir():
+                    directories.add(key)
+                else:
+                    files.add(key)
     if not count:
         raise RuntimeError("No wheel members")
 
