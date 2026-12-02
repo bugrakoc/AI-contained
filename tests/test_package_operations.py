@@ -126,6 +126,7 @@ class RequestTests(unittest.TestCase):
     def test_apt_review_only(self):
         value = locked()
         value["request"]["ecosystem"] = "apt"
+        value["request"]["packages"][0]["name"] = "example-addon"
         self.assertFalse(review.plan_report(value, evidence())["acquisition_authorized"])
         with self.assertRaises(ops.Error):
             ops.acquisition_plan(value, evidence(), observed())
