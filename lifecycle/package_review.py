@@ -45,8 +45,18 @@ def decode(stream):
     if not raw or len(raw) > MAX_INPUT:
         fail("Missing or oversized package JSON")
     try:
-        return json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object,
-                          parse_constant=lambda _: fail("Invalid JSON constant"))
+        value = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object,
+                           parse_constant=lambda _: fail("Invalid JSON constant"))
+        pending = [(value, 0)]
+        while pending:
+            node, depth = pending.pop()
+            if depth > 16:
+                fail("Package JSON nesting exceeds limit")
+            if type(node) is dict:
+                pending.extend((child, depth + 1) for child in node.values())
+            elif type(node) is list:
+                pending.extend((child, depth + 1) for child in node)
+        return value
     except (UnicodeError, json.JSONDecodeError, RecursionError, ValueError) as error:
         if isinstance(error, Error):
             raise
