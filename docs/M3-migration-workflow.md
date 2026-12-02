@@ -4,11 +4,13 @@
 
 The historical controlled M2 → M3 → M2 test and the subsequent consolidated migration → rollback → migration retry have passed on the reviewed existing Fedora NVIDIA deployment (2026-12-02; a8757a5, 293/293 CI tests). See [M3 acceptance evidence](M3.md#m33-scoped-acceptance--closed-2026-12-02). Retain the security mechanisms and exact data-preserving rollback semantics demonstrated on the operator's Fedora host. Development commands and historical approval constants remain regression fixtures; the consolidated interface is still restricted to reviewed local lineage. This contract is not a claim of portable or production-ready migration.
 
+M3.3-H implementation and regression gate passed at f0f5fbf (310/310 tests); see [M3 evidence](M3.md). Hardened host lifecycle code has not been exercised on the live deployment. Use consolidated commands; superseded shell mutation entry points are retired on this branch. The lock is cooperative, not a barrier against an older checkout or direct host commands.
+
 ## Operator interface
 
 - `ai-contained migrate`: discover the active installation, present a compact exact plan with image provenance, writable volumes, backup location/capacity, expected downtime, GPU requirements and rollback effects. Obtain explicit approval before mutation. Recheck under lifecycle lock. Execute preparation, backup/restore verification, fenced staging, activation and validation as one coordinated operation, with durable intent before each mutating stage.
 - `ai-contained rollback`: identify the current transaction and its recorded recovery class; show exact data and service effects, obtain approval, stop/fence and recover the previous deployment with verified configuration and data. Do not restart old services automatically after an activation failure.
-- `ai-contained status`: distinguish live role, actual health, active transaction, pending step, recovery availability, retained data, and next supported action. Never expose secret values. An interrupted transaction should normally direct the operator to rollback, not a succession of developer reconciliation commands.
+- `ai-contained status`: independently distinguish observed live health, on-disk guard integrity, transaction integrity, active transaction, pending step, recovery availability, retained data, and next supported review. Never expose secret values. Corruption, guard drift or failed observations require inspection; a supported rollback review is not authority to mutate. A completed rollback may retain a pending step in its historical forward journal.
 
 No auto-updates, host provisioning, persistent SELinux changes, service enablement, broad device access, destructive restoration or global cleanup.
 

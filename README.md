@@ -4,7 +4,7 @@ A reproducible, security-first local and hybrid AI agent deployment for Linux.
 
 One installation and lifecycle interface, five standalone rootless Podman containers organized into four logical components. Fedora with SELinux enforcing is the initial target.
 
-**Status: M2 R2 Execution development candidate; functional and revision-lifecycle validation passed on the existing Fedora NVIDIA deployment (2026-11-30). Merged into main; M3 lifecycle development underway on the milestone branch. Generalized installer, CPU/fresh-install, remaining security and release validation are open. Not production-ready.**
+**Status on m3-lifecycle: M3.3 scoped NVIDIA migration/rollback/retry accepted (2026-12-02, a8757a5); M3.3-H hardening implementation and regression gate complete (f0f5fbf, 310/310 CI tests). M3.4 awaits maintainer direction. Hardening revision not yet exercised on the live host. Portable installer, CPU/fresh-install, remaining security and release validation are open. Not production-ready.**
 
 | Component | Responsibility |
 | --- | --- |
@@ -21,6 +21,6 @@ No custom resident host daemon; use a trusted on-demand management CLI and stand
 
 See [architecture](docs/architecture.md), [security policy](docs/security.md), [roadmap](ROADMAP.md), [cloud integration design](docs/cloud.md) and [acceptance tests](docs/acceptance.md).
 
-Currently validated: three standalone containers (inference, WebUI and network-isolated Execution). The remaining two optional containers are planned for M4/M5. See [M2 evidence and operating limitations](docs/M2.md) and [M3 development status](docs/M3.md). The milestone-specific scripts are development tools tied to reviewed local image IDs and are not a general-purpose installer; M3 will replace that workflow.
+Currently validated: three standalone containers (inference, WebUI and network-isolated Execution). The remaining two optional containers are planned for M4/M5. See [M2 evidence and operating limitations](docs/M2.md) and [M3 development status](docs/M3.md). Use the consolidated `./ai-contained status`, `./ai-contained migrate` and `./ai-contained rollback` interfaces for the reviewed M3 lineage. The latter two default to read-only review; mutation requires explicit plan-bound approval. Historical M1/M2 configuration, build, import, memory-trial and management mutation scripts are retired on this branch, including before adoption, to avoid competing lifecycle interfaces. Historical verification and disposable smoke fixtures remain. Do not run older mutating checkouts against a managed deployment. This is not yet a general-purpose installer.
 
 Project code is GPLv3. Upstream software retains its respective license; review distribution and branding requirements before publishing bundled artifacts.
