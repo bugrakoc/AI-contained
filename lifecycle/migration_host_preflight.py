@@ -180,7 +180,7 @@ def live_policy(config,expected,query,*,runtime_dir=None,assert_check=live_asser
         elif fragment!=config/rel or data!=pub.unpack(expected[rel])[0]:
             raise Error("Native unit differs from baseline")
         policy.dependency_policy(unit,query,present)
-    if not old_switchback.match_generated(config,fragments,generate=generate,attempts=attempts):
+    if not policy.match_generated(config,fragments,generate=generate,attempts=attempts):
         raise Error("Loaded fragments differ from independent generation")
     if pub.inspect(config)!=expected or guard.verify(config)!="legacy":
         raise Error("Live configuration changed during observation")
@@ -413,7 +413,7 @@ def rollback_observation(config,registry,review,query,podman,system_query):
                 raise Error("Rollback native fragment differs from reviewed source")
             policy.dependency_policy(unit,query,{u for u in policy.UNITS if current[policy.source_path(u)] is not None})
     if role is not None:
-        old_switchback.match_generated(config,normalized)
+        policy.match_generated(config,normalized)
     expected_named={}
     container_evidence={}
     for candidate in ("legacy","new"):

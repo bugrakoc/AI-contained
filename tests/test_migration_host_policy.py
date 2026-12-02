@@ -140,6 +140,46 @@ class PolicyTests(unittest.TestCase):
             self.assertFalse(calls)
 
 
+    def test_legacy_webui_observed_permutations_match(self):
+        from itertools import permutations
+        unit="ai-contained-m1-webui.service"
+        prefix="ExecStart=/usr/bin/podman run --name ai-contained-m1-webui --replace --rm --cgroups=split "
+        flags=("--pull never","--pids-limit 128","--ip 10.203.71.3")
+        tail=" --init --network ai-contained-m1-net --read-only -v ui:/app/backend/data:rw "+("a"*64)
+        loaded=prefix+" ".join(flags)+tail
+        for variant in permutations(flags):
+            generated=prefix+" ".join(variant)+tail
+            self.assertTrue(p.match_generated(None,{unit:loaded},
+                generate=lambda c,w:{unit:generated},attempts=1))
+
+    def test_legacy_webui_changed_values_and_other_order_refused(self):
+        unit="ai-contained-m1-webui.service"
+        base=("ExecStart=/usr/bin/podman run --name ai-contained-m1-webui --replace --rm --cgroups=split "
+              "--pull never --pids-limit 128 --ip 10.203.71.3 --init --network ai-contained-m1-net "
+              "--read-only -v ui:/app/backend/data:rw --env A=1 --env B=2 "+("a"*64))
+        for old,new in (("--pull never","--pull always"),("--pids-limit 128","--pids-limit 256"),
+                        ("10.203.71.3","10.203.71.4"),("--network ai-contained-m1-net","--network host"),
+                        (":rw",":ro"),("--env A=1 --env B=2","--env B=2 --env A=1"),
+                        ("a"*64,"b"*64)):
+            with self.subTest(old=old):
+                with self.assertRaises(p.Error):
+                    p.match_generated(None,{unit:base},generate=lambda c,w:{unit:base.replace(old,new)},attempts=1)
+
+    def test_legacy_webui_normalization_is_narrow(self):
+        unit="ai-contained-m1-webui.service"
+        prefix="ExecStart=/usr/bin/podman run --name ai-contained-m1-webui --replace --rm --cgroups=split "
+        for group in ("--pull never --pids-limit 128 --pull never ",
+                      "--pull never --ip 10.203.71.3 ",
+                      "--pull never --unknown x --pids-limit 128 --ip 10.203.71.3 ",
+                      "--pull never --pids-limit 128 --ip 10.203.71.3 --ip 10.203.71.4 "):
+            line=prefix+group+"--init "+("a"*64)
+            self.assertEqual(p.normalize_legacy_webui(unit,line),line)
+        line=prefix+"--pull never --pids-limit 128 --ip 10.203.71.3 --init "+("a"*64)
+        self.assertEqual(p.normalize_legacy_webui("ai-contained-m2-webui.service",line),line)
+        self.assertEqual(p.normalize_legacy_webui(unit,line.replace("--cgroups=split","--cgroups=enabled")),
+                         line.replace("--cgroups=split","--cgroups=enabled"))
+
+
 class RuntimeIdentityTests(unittest.TestCase):
     def plan(self):
         volumes=dict(r.mapping.adoption.VOLUMES)

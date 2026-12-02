@@ -6,6 +6,7 @@ exact approved configuration and host observations to durable intent, and
 prove quiescence. No global services, enablement, sudo or policy mutation.
 """
 import os
+import re
 from pathlib import Path
 import subprocess
 from lifecycle import migration_config as cfg, migration_guard as guard
@@ -136,6 +137,44 @@ def observe(config,expected,query,*,runtime=None,assert_check=stage.assert_loade
     return records,fragments
 
 
+def normalize_legacy_webui(unit,text):
+    """Only the observed initial option permutations of the inactive M1 UI.
+
+    Keep the existing historical normalizer and receipts unchanged. This
+    supplemental comparison is scoped to this unit and exact run prefix.
+    Do not tokenize/requote systemd command lines or sort the full argv.
+    """
+    if unit!="ai-contained-m1-webui.service":
+        return text
+    def line_normalized(line):
+        match=re.fullmatch(
+            r'(ExecStart=/usr/bin/podman run --name ai-contained-m1-webui'
+            r' --replace --rm --cgroups=split) '
+            r'((?:(?:--pids-limit [0-9]+|--pull never|--ip [0-9.]+) ){3})(.+)',line)
+        if not match:
+            return line
+        prefix,group,tail=match.groups()
+        pairs=re.findall(r'(--pids-limit [0-9]+|--pull never|--ip [0-9.]+) ',group)
+        if len(pairs)!=3 or {pair.split(" ",1)[0] for pair in pairs}!={"--pids-limit","--pull","--ip"}:
+            return line
+        # A repeated option or ambiguous extra occurrence in the tail is
+        # not an observed three-option permutation. Refuse normalization.
+        if re.search(r'(?:^|\s)--(?:pids-limit|pull|ip)(?:[=\s]|$)',tail):
+            return line
+        return prefix+" "+" ".join(sorted(pairs))+" "+tail
+    return "\n".join(line_normalized(line) for line in text.split("\n"))
+
+
+def match_generated(config,loaded,generate=switchback.generated_legacy,attempts=48):
+    # Both sides use the same narrow comparison. Keep raw fragment digests
+    # for approval and drift checks; this does not modify loaded unit bytes.
+    canonical={unit:normalize_legacy_webui(unit,text) for unit,text in loaded.items()}
+    def normalized_generation(config,wanted):
+        return {unit:normalize_legacy_webui(unit,text)
+                for unit,text in generate(config,wanted).items()}
+    return switchback.match_generated(config,canonical,generate=normalized_generation,attempts=attempts)
+
+
 def verify(config,expected,query,*,check,runtime=None,assert_check=stage.assert_loaded,
            generate=switchback.generated_legacy,native=native_verify,attempts=48):
     if check() is not True:
@@ -144,7 +183,7 @@ def verify(config,expected,query,*,check,runtime=None,assert_check=stage.assert_
     records,fragments=first
     if not fragments:
         raise Error("No generated services to verify")
-    if switchback.match_generated(config,fragments,generate=generate,attempts=attempts) is not True:
+    if match_generated(config,fragments,generate=generate,attempts=attempts) is not True:
         raise Error("Independent generated comparison failed")
     if native([records[u]["fragment"] for u in sorted(records)]) is not True:
         raise Error("Native verification failed")
