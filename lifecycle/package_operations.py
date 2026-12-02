@@ -68,7 +68,8 @@ def private_root(root, create=False):
 
 def inputs():
     result = package_review.source_hashes()
-    for path in ("lifecycle/package_operations.py", INSTALL):
+    for path in ("lifecycle/package_operations.py", "lifecycle/package_cli.py",
+                 "lifecycle/migration_status.py", INSTALL):
         result[path] = preview.digest((ROOT / path).read_bytes())
     result["recipe"] = preview.digest(RECIPE)
     return result
@@ -91,7 +92,8 @@ def acquisition_plan(value, evidence, observed, source=inputs):
     return seal({"schema": 1, "operation": "python-wheel-acquisition-v1",
                  "review": review, "transaction": observed["transaction"],
                  "acquisition": {"index": "https://pypi.org/simple", "binary_only": True,
-                                 "dependencies": "operator-supplied complete exact lock",
+                                 "dependencies": "operator-supplied complete exact lock; no online resolution",
+                                 "wheel_policy": "No startup hooks, .data relocation or executable entry points",
                                  "network": "pasta", "pull": "never",
                                  "archive_limit_bytes": MAX_BYTES},
                  "activation_authorized": False})
@@ -152,7 +154,7 @@ def build_plan(root, plan):
     body = {"schema": 1, "operation": "offline-python-derivative-v1",
             "acquisition": plan, "bundle": evidence,
             "network": "none", "pull": "never", "activation_authorized": False,
-            "runtime_python": "unchanged; additional packages in /opt/ai-contained/packages-v1"}
+            "runtime_python": "unchanged; explicitly invoke /opt/ai-contained/packages-v1/bin/python"}
     body["candidate"] = "localhost/ai-contained-execution:pkg-v1-" + core_build.canonical(body)[:24]
     return seal(body)
 
