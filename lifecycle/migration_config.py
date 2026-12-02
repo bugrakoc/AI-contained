@@ -30,8 +30,10 @@ NEW = frozenset(prefix + name for name, prefix in preview.TARGETS.items()
 
 def safe_dir(path, private=False):
     path = Path(path)
-    if not path.is_absolute() or path.resolve() != path:
-        raise Error("Unsafe configuration directory")
+    if not path.is_absolute():
+        raise Error("Unsafe configuration directory: absolute path required")
+    if path.resolve() != path:
+        raise Error("Unsafe configuration directory: symbolic-link or noncanonical ancestors unsupported; review canonical path without modifying deployed configuration")
     for parent in (path, *path.parents):
         info = parent.lstat()
         # The sticky root-owned temporary directory is allowed only as an

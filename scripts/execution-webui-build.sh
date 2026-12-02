@@ -2,6 +2,9 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Build only the M2 WebUI candidate from the existing local M1 image.
 set -euo pipefail
+# Historical mutation path retired; never use an old checkout on a managed host.
+echo 'Legacy mutation retired on this branch. Use ./ai-contained status and the reviewed lifecycle interface.' >&2
+exit 1
 cd -- "$(dirname -- "$0")/.."
 [[ $EUID != 0 && "$(podman info --format '{{.Host.Security.Rootless}}')" == true ]] || { echo 'Rootless Podman required.' >&2; exit 1; }
 [[ "$(getenforce)" == Enforcing ]] || { echo 'SELinux must be enforcing.' >&2; exit 1; }

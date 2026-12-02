@@ -1,3 +1,4 @@
+#!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-only
 # Source only from the disposable smoke scripts. No deployment authority.
 # Operator-specific reviewed candidate, not a portable image lock.

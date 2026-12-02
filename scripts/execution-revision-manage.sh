@@ -2,6 +2,9 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Host-specific transition between the two reviewed M2 revisions. No builds or data deletion.
 set -euo pipefail
+# Historical mutation path retired; never use an old checkout on a managed host.
+echo 'Legacy mutation retired on this branch. Use ./ai-contained status and the reviewed lifecycle interface.' >&2
+exit 1
 umask 077
 cd -- "$(dirname -- "$0")/.."
 [[ $# == 1 && $EUID != 0 && "$(podman info --format '{{.Host.Security.Rootless}}')" == true ]] || exit 2

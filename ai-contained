@@ -319,7 +319,16 @@ def main(argv=None):
     try:
         if not config.is_absolute():
             raise PreflightError("XDG_CONFIG_HOME must be absolute")
-        report = {"schema": 1, "read_only": True, "host": host(run)}
+        if args.command != "status":
+            report = {"schema": 1, "read_only": True, "host": host(run)}
+        else:
+            # Status must still observe services and journals if a local host
+            # query fails. Never inspect as root or against a remote engine.
+            if os.geteuid() == 0 or os.environ.get("CONTAINER_HOST") or os.environ.get("CONTAINER_CONNECTION"):
+                raise PreflightError("Status requires the unprivileged local deployment owner")
+        if args.command == "preflight":
+            from lifecycle import migration_diagnostics as diagnostic
+            report["memory_advisory"]=diagnostic.memory_profile(args.mode)
         if args.command in ("migrate", "rollback", "status"):
             from lifecycle import migration_registry as registry, migration_status
             base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "ai-contained/backups"
@@ -331,6 +340,14 @@ def main(argv=None):
             system = lambda *a: checked(run, *a)
             if args.command == "status":
                 result = migration_status.report(config, registered, query, local)
+                try:
+                    result["host"] = host(run)
+                except Exception as error:
+                    from lifecycle import migration_diagnostics as diagnostic
+                    result["host"] = None
+                    result["observation_errors"].append({"area":"host prerequisites","error":diagnostic.detail(error)})
+                    result["single_healthy_deployment"] = False
+                    result["next_action"] = "inspect"
                 print(json.dumps(result, indent=2, sort_keys=True))
                 return 0 if result["single_healthy_deployment"] else 1
             from lifecycle import migration_cli
@@ -834,19 +851,23 @@ def main(argv=None):
                 lambda *a: podman(run, *a), show_details=args.show_overlap_details,
                 allow_stopped=args.allow_stopped_bind_container)
             code = 0 if report["quiescence_check"]["legacy_baseline_matches"] else 1
-        elif args.command == "status":
-            report["services"] = status(run, inv)
-            code = 0 if all(v["unit_state"] == "active" and v["container_health"] == "running healthy"
-                            for v in report["services"].values()) else 1
         else:
             report["classification"] = "legacy-footprint" if legacy_present(inv) else "no-legacy-footprint"
             code = 1 if inv["reserved_name_collisions"] else 0
         print(json.dumps(report, indent=2, sort_keys=True))
         return code
-    except (PreflightError, configuration.RenderError, core_build.BuildError, OSError, subprocess.TimeoutExpired, EOFError, KeyboardInterrupt) as error:
-        print("Preflight failed: " + (str(error) if isinstance(error, (PreflightError, configuration.RenderError, core_build.BuildError))
-                                     else "local operation failed or interrupted"), file=sys.stderr)
-        return 1
+    except (Exception, KeyboardInterrupt) as error:
+        from lifecycle import migration_diagnostics as diagnostic
+        applying=args.command in ("migrate","rollback") and args.apply
+        label=(args.command.capitalize()+" apply failed" if applying else args.command+" failed")
+        message=(str(error) if isinstance(error,(PreflightError,configuration.RenderError,core_build.BuildError))
+                 else diagnostic.detail(error))
+        print(label+": "+"".join(c if c.isprintable() else "?" for c in message)[:1000],file=sys.stderr)
+        for note in diagnostic.notes(error):
+            print(note,file=sys.stderr)
+        if applying:
+            print("Run ./ai-contained status; inspect before retrying. No automatic recovery.",file=sys.stderr)
+        return 130 if isinstance(error,KeyboardInterrupt) else 1
 
 
 if __name__ == "__main__":

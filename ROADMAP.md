@@ -18,6 +18,8 @@ Extend the basic M1 lifecycle helper into the unified on-demand CLI and standard
 
 M3.1 and M3.2 scoped validation completed; M3.3 transactional adoption accepted for the reviewed existing Fedora NVIDIA deployment (2026-12-02). Tested revision a8757a5, 293/293 CI tests, successful consolidated migration → rollback → migration retry, with manual application checks after rollback and retry. M3 remains active; portable installation and A06–A09 remain open. See [M3 acceptance evidence](docs/M3.md#m33-scoped-acceptance--closed-2026-12-02). M3.4 awaits maintainer direction.
 
+M3.3-H: targeted post-acceptance hardening before M3.4. See M3 evidence; regression confirmation pending. No architecture, image or resource-policy changes.
+
 ### M3 — Hardware-aware lifecycle
 Adopt existing M2 data safely; generate manifests from reviewed artifacts rather than host-specific image IDs. Benchmark identical cold/warm inference workloads before adjusting RAM/swap budgets; measure load/prompt/generation time, memory pressure, refaults, swap, GPU usage and desktop responsiveness. Detect explicit CPU/NVIDIA mode, require CUDA accessibility and discovery for NVIDIA, test CPU and actual reboot/recovery, and design narrow persistent SELinux GPU access with explicit approval rather than silently persisting a host-wide boolean. Preserve old deployment and tested rollback images until replacement is accepted. Review pending base security updates, provenance, SBOM and license requirements; retain remaining release gates.
 

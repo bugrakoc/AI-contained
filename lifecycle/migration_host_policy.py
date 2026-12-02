@@ -7,6 +7,7 @@ prove quiescence. No global services, enablement, sudo or policy mutation.
 """
 import os
 import re
+from lifecycle import migration_diagnostics as diagnostic
 from pathlib import Path
 import subprocess
 from lifecycle import migration_config as cfg, migration_guard as guard
@@ -267,13 +268,23 @@ class Manager:
         # Attempt each exact role stop even if the other fails. No start or
         # reset-failed workaround without an explicitly reviewed policy.
         failures=[]
+        interrupt=None
         for units in (tx.NEW,tx.OLD):
             try:
                 self.stop_role(units)
-            except BaseException:
-                failures.append(units[0])
-        if failures or check() is not True:
-            raise Error("Containment incomplete; both startup roles blocked")
+            except BaseException as error:
+                failures.append((units[0],error))
+                if not isinstance(error,Exception) and interrupt is None:
+                    interrupt=error
+        if failures:
+            error=interrupt or Error("Containment incomplete; role stops failed")
+            for unit,failure in failures:
+                diagnostic.note(error,unit+": "+diagnostic.detail(failure))
+            if interrupt is not None:
+                raise interrupt
+            raise error from failures[0][1]
+        if check() is not True:
+            raise Error("Containment incomplete; stopped state not verified")
         return True
 
     def reset_reviewed_legacy_execution(self,check):

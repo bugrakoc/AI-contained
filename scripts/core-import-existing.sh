@@ -3,6 +3,9 @@
 # Copy an existing Ollama named volume's models into an empty M1 volume.
 # Source is mounted read-only. Does not stop or modify the existing deployment.
 set -euo pipefail
+# Historical mutation path retired; never use an old checkout on a managed host.
+echo 'Legacy mutation retired on this branch. Use ./ai-contained status and the reviewed lifecycle interface.' >&2
+exit 1
 [[ $EUID != 0 && $# == 1 ]] || { echo 'Usage: core-import-existing.sh EXISTING_OLLAMA_VOLUME' >&2; exit 2; }
 source_volume="$1"
 target=ai-contained-m1-models

@@ -58,7 +58,7 @@ def symlink_target(name):
     if (not isinstance(name, str) or not name or name.startswith("/")
             or "\\" in name or any(ord(c) < 32 or ord(c) == 127 for c in name)
             or any(not p for p in name.removesuffix("/").split("/"))):
-        raise Error("Unsupported symbolic link target syntax")
+        raise Error("Unsupported symbolic link target syntax (absolute or unsafe target); review affected volume privately, never skip links during backup")
     return name
 
 
@@ -94,7 +94,7 @@ def validate_symlinks(nodes):
             path = "/".join(resolved + [part])
             node = nodes.get(path)
             if node is None:
-                raise Error("Symbolic link target missing from volume inventory")
+                raise Error("Symbolic link target missing from volume inventory; review dangling links in the affected volume before an approved retry")
             typ, link = node
             if typ == "symlink":
                 expansions += 1

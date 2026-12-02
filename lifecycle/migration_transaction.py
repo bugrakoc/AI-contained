@@ -108,7 +108,10 @@ def _read(root):
         if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
                 or info.st_mode & 0o077 or info.st_nlink != 1 or info.st_size > 65536):
             raise core_build.BuildError("Unsafe transaction journal")
-        return json.loads(stream.read(65537))
+        try:
+            return json.loads(stream.read(65537))
+        except (ValueError, UnicodeError) as exc:
+            raise core_build.BuildError("Malformed forward transaction journal; inspect without mutation") from exc
 
 
 def _write(root, state, initial=False):

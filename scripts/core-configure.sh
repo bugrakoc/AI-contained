@@ -2,6 +2,9 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # First-time M1 test deployment only. Does not start or enable services.
 set -euo pipefail
+# Historical mutation path retired; never use an old checkout on a managed host.
+echo 'Legacy mutation retired on this branch. Use ./ai-contained status and the reviewed lifecycle interface.' >&2
+exit 1
 umask 077
 [[ $EUID != 0 ]] || { echo 'Run as an unprivileged user.' >&2; exit 1; }
 [[ "$(podman info --format '{{.Host.Security.Rootless}}')" == true ]] || exit 1

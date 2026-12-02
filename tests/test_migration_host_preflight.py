@@ -88,8 +88,8 @@ class StatusTests(unittest.TestCase):
                 return "active" if args[1].removesuffix(".service") in names else "inactive"
             def podman(*args):
                 return "\n".join(sorted(names)) if args[0]=="ps" else "running healthy"
-            with patch.object(status.os.path,"lexists",side_effect=[True,False]), \
-                 patch.object(status.guard,"verify",return_value="new"):
+            status.guard.selector_path(root).mkdir(parents=True)
+            with patch.object(status.guard,"verify",return_value="new"):
                 data=status.report(root,r.Registry(root/"registry"),query,podman)
             self.assertEqual(data["detected_healthy_role"],"new")
             self.assertTrue(data["single_healthy_deployment"])
@@ -111,7 +111,7 @@ class StatusTests(unittest.TestCase):
                 return "active" if args[1].removesuffix(".service") in names else "inactive"
             def podman(*args):
                 return "\n".join(sorted(names)) if args[0]=="ps" else "running healthy"
-            with patch.object(status.os.path,"lexists",side_effect=[True,False]), \
-                 patch.object(status.guard,"verify",return_value="new"):
+            status.guard.selector_path(root).mkdir(parents=True)
+            with patch.object(status.guard,"verify",return_value="new"):
                 data=status.report(root,r.Registry(root/"registry"),query,podman)
             self.assertFalse(data["single_healthy_deployment"])

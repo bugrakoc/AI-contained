@@ -14,56 +14,77 @@ Error = cfg.Error
 CAPS = """from pathlib import Path
 for path in ('/proc/1/status','/proc/self/status'):
     fields=dict(line.split(':',1) for line in Path(path).read_text().splitlines() if ':' in line)
-    assert all(int(fields[k].strip(),16)==0 for k in ('CapInh','CapPrm','CapEff','CapBnd','CapAmb'))
-    assert fields['NoNewPrivs'].strip()=='1'
+    if not (all(int(fields[k].strip(),16)==0 for k in ('CapInh','CapPrm','CapEff','CapBnd','CapAmb'))):
+        raise SystemExit('Runtime security probe failed')
+    if not (fields['NoNewPrivs'].strip()=='1'):
+        raise SystemExit('Runtime security probe failed')
 print('ok')
 """
 INTERFACES = """import json,socket
 from pathlib import Path
-assert len(Path('/proc/net/route').read_text().splitlines())==1
+if not (len(Path('/proc/net/route').read_text().splitlines())==1):
+    raise SystemExit('Runtime security probe failed')
 p=Path('/proc/net/ipv6_route')
-assert not p.exists() or all(line.split()[-1]=='lo' for line in p.read_text().splitlines())
+if not (not p.exists() or all(line.split()[-1]=='lo' for line in p.read_text().splitlines())):
+    raise SystemExit('Runtime security probe failed')
 print(json.dumps(sorted(n for _,n in socket.if_nameindex())))
 """
 WEB = """import asyncio,os,aiohttp,stat
 async def main():
     base='http://127.0.0.1:8080'
     machine=base+'/api/v1/machines/ai-contained-execution'
-    assert os.statvfs('/ipc').f_flag & os.ST_RDONLY
-    assert stat.S_ISSOCK(os.lstat('/ipc/terminal.sock').st_mode)
+    if not (os.statvfs('/ipc').f_flag & os.ST_RDONLY):
+        raise SystemExit('Runtime security probe failed')
+    if not (stat.S_ISSOCK(os.lstat('/ipc/terminal.sock').st_mode)):
+        raise SystemExit('Runtime security probe failed')
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10),trust_env=False) as c:
         async with c.get('http://10.203.71.2:11435/api/tags') as r:
-            assert r.status==200
+            if not (r.status==200):
+                raise SystemExit('Runtime security probe failed')
             models=(await r.json())['models']
-            assert isinstance(models,list) and len(models)>0
+            if not (isinstance(models,list) and len(models)>0):
+                raise SystemExit('Runtime security probe failed')
         async with c.get('http://10.203.71.2:11435/api/version') as r:
-            assert r.status==200 and (await r.json())['version']
+            if not (r.status==200 and (await r.json())['version']):
+                raise SystemExit('Runtime security probe failed')
         async with c.get(base+'/api/v1/machines/') as r:
-            assert r.status in (401,403)
+            if not (r.status in (401,403)):
+                raise SystemExit('Runtime security probe failed')
         async with c.post(base+'/api/v1/auths/signin',json={
             'email':os.environ['WEBUI_ADMIN_EMAIL'],'password':os.environ['WEBUI_ADMIN_PASSWORD']}) as r:
-            assert r.status==200
+            if not (r.status==200):
+                raise SystemExit('Runtime security probe failed')
             headers={'Authorization':'Bearer '+(await r.json())['token']}
         async with c.get(base+'/api/v1/machines/',headers=headers) as r:
-            assert r.status==200
+            if not (r.status==200):
+                raise SystemExit('Runtime security probe failed')
             machines=await r.json()
-            assert [m['id'] for m in machines]==['ai-contained-execution']
-            assert 'key' not in machines[0]
+            if not ([m['id'] for m in machines]==['ai-contained-execution']):
+                raise SystemExit('Runtime security probe failed')
+            if not ('key' not in machines[0]):
+                raise SystemExit('Runtime security probe failed')
         async with c.get(base+'/api/config',headers=headers) as r:
-            assert r.status==200
+            if not (r.status==200):
+                raise SystemExit('Runtime security probe failed')
             f=(await r.json())['features']
-            assert f['enable_machines'] and f['enable_tool_servers']
-            assert not f['enable_tools'] and not f['enable_functions']
+            if not (f['enable_machines'] and f['enable_tool_servers']):
+                raise SystemExit('Runtime security probe failed')
+            if not (not f['enable_tools'] and not f['enable_functions']):
+                raise SystemExit('Runtime security probe failed')
         async with c.post(machine+'/execute?wait=5',headers=headers,json={'command':'printf AI_CONTAINED_MIGRATION_OK'}) as r:
-            assert r.status==200
+            if not (r.status==200):
+                raise SystemExit('Runtime security probe failed')
             result=await r.json()
-            assert result['exit_code']==0 and 'AI_CONTAINED_MIGRATION_OK' in str(result['output'])
+            if not (result['exit_code']==0 and 'AI_CONTAINED_MIGRATION_OK' in str(result['output'])):
+                raise SystemExit('Runtime security probe failed')
         async with aiohttp.ClientSession(connector=aiohttp.UnixConnector(path='/ipc/terminal.sock'),
                                       timeout=aiohttp.ClientTimeout(total=10),trust_env=False) as u:
             async with u.get('http://localhost/health') as r:
-                assert r.status==200
+                if not (r.status==200):
+                    raise SystemExit('Runtime security probe failed')
             async with u.post('http://localhost/execute',json={'command':'true'}) as r:
-                assert r.status==401
+                if not (r.status==401):
+                    raise SystemExit('Runtime security probe failed')
     print('ok')
 asyncio.run(main())
 """

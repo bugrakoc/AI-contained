@@ -64,6 +64,21 @@ class CoordinatorTests(unittest.TestCase):
         self.assertEqual(self.registry.inspect()["journal"]["pending"],"backup_writable")
         self.assertEqual(self.rollback()["live_volumes"],self.volumes)
 
+    def test_failed_containment_preserves_original_failure_and_pending_intent(self):
+        plan=self.plan()
+        def factory(*args):
+            a=self.factory(*args)
+            a.fail="backup_writable"
+            def fail_containment():
+                raise OSError("private details")
+            a.containment=fail_containment
+            return a
+        with self.assertRaisesRegex(RuntimeError,"injected fault") as error:
+            self.migrate(plan,factory)
+        self.assertIn("Failed stage: backup_writable",c.diagnostic.notes(error.exception))
+        self.assertTrue(any("Containment incomplete" in n for n in c.diagnostic.notes(error.exception)))
+        self.assertEqual(self.registry.inspect()["journal"]["pending"],"backup_writable")
+
     def test_rollback_restarts_after_pending_step_and_retains_evidence(self):
         plan=self.plan()
         self.migrate(plan)

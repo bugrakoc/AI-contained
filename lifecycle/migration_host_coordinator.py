@@ -7,6 +7,7 @@ operations go through the scoped storage, publication, policy and runtime
 adapters; test fixtures can replace those adapters, not host commands.
 """
 import os
+from lifecycle import migration_diagnostics as diagnostic
 from pathlib import Path
 import uuid
 from lifecycle import migration_registry as reg, migration_workflow as flow
@@ -148,18 +149,20 @@ class Host:
     def stop_both(self):
         try:
             return self.manager.stop_both(self.stopped)
-        except Error:
-            # The approved migration/rollback already contains a pending
-            # stop operation. Preserve the exact diagnostic before clearing
-            # only the failed status, never restarting or deleting anything.
-            if self.reviewed_exit_143() is not True:
-                raise
-            reg.write(self.root/("legacy-exit143-"+uuid.uuid4().hex+".json"),
-                      {"schema":1,"transaction":reg.reference(self.plan),
-                       "unit":migration_continue.UNIT,"status":migration_continue.failure_state(self.query),
-                       "forward":tx.Journal(self.root,self.plan["plan_sha256"]).read()})
-            self.manager.reset_reviewed_legacy_execution(self.reviewed_exit_143)
-            return self.stopped()
+        except Error as original:
+            # Preserve the first stop failure if exact exit-143 reconciliation fails.
+            try:
+                if self.reviewed_exit_143() is not True:
+                    raise Error("Reviewed legacy Execution exit not established")
+                reg.write(self.root/("legacy-exit143-"+uuid.uuid4().hex+".json"),
+                          {"schema":1,"transaction":reg.reference(self.plan),
+                           "unit":migration_continue.UNIT,"status":migration_continue.failure_state(self.query),
+                           "forward":tx.Journal(self.root,self.plan["plan_sha256"]).read()})
+                self.manager.reset_reviewed_legacy_execution(self.reviewed_exit_143)
+                return self.stopped()
+            except Exception as reconciliation:
+                diagnostic.note(original,"Stop reconciliation failed: "+diagnostic.detail(reconciliation))
+                raise original from reconciliation
 
     def capture(self):
         path=self.root/pub.MANIFEST
@@ -224,7 +227,7 @@ class Host:
         if len(state["completed"])<1 and not os.path.lexists(self.root/"rollback-journal.json"):
             return
         self.ensure_guards(recovery=True)
-        self.stop_both()
+        return self.stop_both()
 
     def verify_policy(self,expected):
         self.manager.command("daemon-reload")
@@ -445,9 +448,11 @@ def migrate(registry,plan,context,answer,recheck,host_factory,*,lock=cfg.core_bu
                     if host.forward(s) is not True:
                         raise Error("Forward operation failed: "+s)
                 journal.advance(step,operation,lambda s=step:host.verified(s))
+            step="publish_activated_receipt"
             return registry.finish(ref,"activated",plan["source_volumes"],host.report)
-        except BaseException:
-            host.containment()
+        except BaseException as error:
+            diagnostic.note(error,"Transaction: "+ref["id"])
+            diagnostic.contain(host,error,step)
             raise
 
 
@@ -531,7 +536,9 @@ def rollback(registry,review,answer,recheck,host_factory,*,lock=cfg.core_build.l
                         return "before"
                     return "after" if host.rollback_verified(s,review) is True else "unknown"
                 journal.advance(step,observe,operation)
+            step="publish_rolled_back_receipt"
             return registry.finish(ref,"rolled-back",review["recovery_volumes"],host.report)
-        except BaseException:
-            host.containment()
+        except BaseException as error:
+            diagnostic.note(error,"Transaction: "+ref["id"])
+            diagnostic.contain(host,error,step)
             raise
