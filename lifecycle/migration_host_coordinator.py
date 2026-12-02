@@ -194,6 +194,13 @@ class Host:
                         raise Error("Unexpected new unit during partial guard recovery")
                     historical_recovery.complete_guards(self.config,partial)
         self.manager.fence_existing()
+        # Never reload foreign configuration, including during containment.
+        # Recognize only the approved before/after bytes or the exact
+        # recovery mapping selected by the durable forward journal.
+        forward=tx.Journal(self.root,self.plan["plan_sha256"]).read()
+        target=pub.rollback_files(self.manifest,self.plan,forward)
+        allowed=(self.manifest["before"],self.manifest["after"],target)
+        pub.classification(self.config,allowed,target)
         # A fully published guard tree is not proof that daemon-reload
         # completed before an interruption. Load and check actual assertions
         # before stopping anything, even when no guard file needed recovery.
