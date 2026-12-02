@@ -311,5 +311,126 @@ def proposal(config,registry,historical,identity,query,podman,system_query,*,art
             "mode":mode,"approved_stopped_external_ids":context["approved_ids"],
             "capacity":space,"local_artifact_evidence_verified":True,
             "portable_release_provenance":False,"blockers":[],
-            "remaining_gate":"Controlled end-to-end integration validation before mutation is exposed"}
+            "remaining_gate":"Experimental controlled apply; live end-to-end validation outstanding"}
     return plan,context,report
+
+
+def rollback_observation(config,registry,review,query,podman,system_query):
+    """Read-only rollback eligibility; repeated under lock after approval.
+
+    A stopped, fenced partial publication can be reconciled only when every
+    source is an exact known before/after/recovery record. Never assume a
+    running prior role still uses pristine backup data.
+    """
+    ref=review["transaction"]
+    plan,forward=registry.load(ref)
+    root=registry.directory(ref)
+    context=coord.validate_context(plan,reg.read(root/coord.CONTEXT))
+    if forward!=review["forward"]:
+        raise Error("Rollback forward journal changed")
+    if (system_query("getenforce")!="Enforcing"
+            or podman("info","--format","{{.Host.Security.Rootless}}")!="true"
+            or vol.namespace_digest(podman)!=context["namespace"]
+            or install_checks.hardware(system_query,context["mode"])[1]):
+        raise Error("Rollback host prerequisites not satisfied")
+    if not set(context["secret_names"])<=quiet.names(podman("secret","ls","--format","{{.Name}}")):
+        raise Error("Rollback requires retained secret identities")
+    for image in context["legacy_images"].values():
+        if cfg.preview.normalize_id(podman("image","inspect","--format","{{.Id}}",image))!=image:
+            raise Error("Rollback requires retained immutable legacy images")
+    manifest=context["manifest"]
+    target=pub.rollback_files(manifest,plan,forward)
+    current=pub.inspect(config)
+    pub.classification(config,(manifest["before"],manifest["after"],target),target)
+    if os.path.lexists(root/pub.MANIFEST):
+        if reg.read(root/pub.MANIFEST)!=manifest:
+            raise Error("Captured configuration differs from reviewed manifest")
+    elif current!=manifest["before"]:
+        raise Error("Configuration changed before durable capture")
+    role=guard.verify(config)
+    marker=review["legacy_write_intent"]
+    risk=review["recovery_data"]=="verified-reserve"
+    if role=="new" and (not risk or marker is not None or current!=manifest["after"]):
+        raise Error("Unexpected new-role permission or configuration")
+    if role=="legacy" and ((risk and marker is None) or
+                           current!=(target if marker is not None else manifest["before"])):
+        raise Error("Unexpected legacy-role permission or configuration")
+    states,jobs,known,consumers,binds,network=quiet.observe(query,podman,allow_stopped=context["approved_ids"])
+    if (jobs or not network or binds["blocking_bind_mounts"] or binds["unmatched_stopped_approval_count"]
+            or binds["unreviewed_mount_types"]):
+        raise Error("Rollback has queued jobs, unexpected consumers or network state")
+    if known-(quiet.OLD_CONTAINERS|quiet.NEW_CONTAINERS) or (known&quiet.OLD_CONTAINERS and known&quiet.NEW_CONTAINERS):
+        raise Error("Unexpected or simultaneous deployment containers")
+    if (role=="legacy" and known&quiet.NEW_CONTAINERS or role=="new" and known&quiet.OLD_CONTAINERS):
+        raise Error("Container inventory conflicts with permitted role")
+    # Check exact loaded source and guard inventory even if an interrupted
+    # publication left the manager awaiting reload. No foreign loaded unit
+    # may be stopped or reloaded by this workflow.
+    loaded={}
+    for unit in policy.UNITS:
+        st=states[unit]
+        if st["load"]=="not-found" and st["active"]=="inactive":
+            if unit==tx.KEEP or current[policy.source_path(unit)] is not None and role is not None:
+                raise Error("Expected loaded rollback unit missing")
+            continue
+        if st["load"]!="loaded" or st["active"] not in ("active","inactive","failed"):
+            raise Error("Unrecognized rollback unit state")
+        fragment=Path(query("show",unit,"-p","FragmentPath","--value"))
+        source=query("show",unit,"-p","SourcePath","--value") or str(fragment)
+        rel=policy.source_path(unit)
+        if source!=str(config/rel):
+            raise Error("Unexpected rollback loaded source")
+        if unit in policy.GENERATED:
+            rd=Path(os.environ["XDG_RUNTIME_DIR"])/"systemd"
+            if fragment not in {rd/d/unit for d in ("generator","generator.early","generator.late")}:
+                raise Error("Unexpected rollback generated fragment path")
+        elif fragment!=config/rel:
+            raise Error("Unexpected rollback native fragment path")
+        dropins=query("show",unit,"-p","DropInPaths","--value").split()
+        if unit!=tx.KEEP:
+            own=str(guard.guard_path(config,unit))
+            if dropins.count(own)!=1:
+                raise Error("Rollback loaded guard missing or duplicated")
+            dropins.remove(own)
+        if any(not d["reviewed_policy_matches"] for d in adoption_checks.dropin_summary(" ".join(dropins))):
+            raise Error("Unexpected rollback loaded drop-in")
+        if query("show",unit,"-p","UnitFileState","--value") not in ("static","generated"):
+            raise Error("Unexpected rollback enablement")
+        # Actual bytes are bound to approval. They need not match the on-disk
+        # source if both roles are fenced and a publication was interrupted.
+        raw,_=cfg.read_file(fragment)
+        loaded[unit]=cfg.preview.digest(raw)
+    expected_named={}
+    container_evidence={}
+    for candidate in ("legacy","new"):
+        volumes=(review["recovery_volumes"] if marker is not None else plan["source_volumes"]) if candidate=="legacy" else plan["source_volumes"]
+        images=context["legacy_images"] if candidate=="legacy" else plan["candidate_images"]
+        ipc=Path(os.environ["XDG_RUNTIME_DIR"])/("ai-contained-m2-ipc" if candidate=="legacy" else "ai-contained-ipc")
+        for component,name in runtime.names_for(candidate).items():
+            if name not in known:
+                continue
+            image=cfg.preview.normalize_id(podman("container","inspect","--format","{{.Image}}",name))
+            rows=json.loads(podman("container","inspect","--format","{{json .Mounts}}",name))
+            if image!=images[component] or not runtime.mount_policy(component,rows,volumes,ipc):
+                raise Error("Rollback container image or mount identity differs")
+            container_evidence[name]={"image":image,"mounts_sha256":canonical(rows)}
+            for key in mapping.adoption.MOUNTS[component]:
+                expected_named[volumes[key]]=name
+    old_rollback.no_target_consumers(podman,storage.protected_names(podman,plan),
+                                    context["approved_ids"],expected_named=expected_named)
+    # Reserve ownership and durable archive evidence must exist before a
+    # post-write rollback is approved. Exact inventory verification follows
+    # fencing and stop. A prior legacy write intent prohibits pristine checks.
+    if risk:
+        for key,name in storage.reserve_names(plan).items():
+            if (podman("volume","inspect","--format",'{{index .Labels "'+vol.LABEL+'"}}',name)!=plan["plan_sha256"]
+                    or name!=review["recovery_volumes"][key]):
+                raise Error("Rollback reserve ownership differs")
+            reg.read(root/"archives"/(key+".json"))
+        reg.read(root/"restore-receipt.json")
+    if pub.inspect(config)!=current or guard.verify(config)!=role:
+        raise Error("Rollback state changed during observation")
+    return {"role":role,"configuration_sha256":canonical(current),"unit_states":states,
+            "loaded_fragment_sha256":loaded,"containers":container_evidence,
+            "recovery_volumes":review["recovery_volumes"],"legacy_write_possible":marker is not None,
+            "model_volume_retained":True,"local_host_prerequisites_verified":True}

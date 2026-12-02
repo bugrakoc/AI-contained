@@ -42,12 +42,12 @@ def report(config,registry,query,podman):
         if os.path.lexists(rbpath):
             rb=reg.RollbackJournal(registry.directory(ref),ref,journal).read()
             transaction["rollback"]={"completed":rb["completed"],"pending":rb["pending"]}
-        next_action=("migrate-preview" if healthy_single and detected=="legacy" else "inspect") if view["terminal"] is not None else "rollback-preview"
+        next_action=("migrate" if healthy_single and detected=="legacy" else "inspect") if view["terminal"] is not None else "rollback"
         receipt=view["terminal"] or view["activation"]
         if receipt is not None:
             transaction["recorded_live_volumes"]=receipt["live_volumes"]
     elif healthy_single and detected=="legacy":
-        next_action="migrate-preview"
+        next_action="migrate"
     return {"schema":1,"read_only":True,"startup_fences_present":guarded,
             "permitted_role":role,"detected_healthy_role":detected,
             "single_healthy_deployment":healthy_single,"services_by_role":roles,

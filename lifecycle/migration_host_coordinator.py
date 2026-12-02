@@ -424,6 +424,10 @@ def migrate(registry,plan,context,answer,recheck,host_factory,*,lock=cfg.core_bu
     with lock():
         if recheck()!=(plan,context):
             raise Error("Host preflight changed after approval")
+        # Registry initialization is an approved local metadata mutation,
+        # after recheck under the same lifecycle lock. Preview never creates it.
+        if not os.path.lexists(registry.root):
+            registry.initialize()
         root=registry.begin(plan,answer,plan["source_volumes"],host_context=context)
         ref=reg.reference(plan)
         host=host_factory(root,plan,context)
