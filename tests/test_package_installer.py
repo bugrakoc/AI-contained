@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Test static wheel safety without installing or executing a third-party package."""
+import base64
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
@@ -63,6 +65,60 @@ class WheelTests(unittest.TestCase):
         self.make(["module.py", "other.py"])
         with patch.object(installer, "MAX_MEMBERS", 1), self.assertRaises(RuntimeError):
             installer.inspect_wheels([self.wheel])
+
+
+@unittest.skipUnless(importlib.util.find_spec("pip") and importlib.util.find_spec("packaging"),
+                     "Offline installer fixture requires existing pip and packaging")
+class OfflineInstallerTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.wheels = self.root / "wheels"
+        self.wheels.mkdir()
+        self.target = self.root / "venv"
+        self.lock = self.root / "requirements.lock"
+        self.project = "ai_contained_synthetic_fixture_m34"
+        self.version = "1.0"
+
+    def wheel(self, requires=""):
+        dist = self.project + "-" + self.version + ".dist-info/"
+        members = {
+            self.project + "/__init__.py": b"VALUE = 42\n",
+            dist + "METADATA": (
+                "Metadata-Version: 2.1\nName: " + self.project.replace("_", "-")
+                + "\nVersion: " + self.version + "\n" + requires + "\n").encode(),
+            dist + "WHEEL": b"Wheel-Version: 1.0\nGenerator: synthetic-fixture\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+        }
+        record = ""
+        for name, data in members.items():
+            digest = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).decode().rstrip("=")
+            record += name + ",sha256=" + digest + "," + str(len(data)) + "\n"
+        members[dist + "RECORD"] = (record + dist + "RECORD,,\n").encode()
+        path = self.wheels / (self.project + "-" + self.version + "-py3-none-any.whl")
+        with zipfile.ZipFile(path, "w") as archive:
+            for name, data in members.items():
+                archive.writestr(name, data)
+        self.lock.write_text(self.project.replace("_", "-") + "==" + self.version
+                             + " --hash=sha256:" + hashlib.sha256(path.read_bytes()).hexdigest() + "\n")
+
+    def install(self):
+        with patch.multiple(installer, TARGET=self.target, LOCK=self.lock, WHEELS=self.wheels):
+            installer.main()
+
+    def test_real_offline_install_and_explicit_import(self):
+        self.wheel()
+        self.install()
+        output = subprocess.check_output([str(self.target / "bin/python"), "-I", "-c",
+                                           "import " + self.project + " as m; print(m.VALUE)"],
+                                          text=True, timeout=30)
+        self.assertEqual(output.strip(), "42")
+        self.assertEqual((self.target / "requirements.lock").read_bytes(), self.lock.read_bytes())
+
+    def test_missing_dependency_rejected(self):
+        self.wheel("Requires-Dist: ai-contained-nonexistent-fixture-m34>=1\n")
+        with self.assertRaisesRegex(RuntimeError, "Unresolved or unsupported Python dependency"):
+            self.install()
 
 
 class CLITests(unittest.TestCase):
