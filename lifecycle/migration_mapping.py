@@ -61,7 +61,7 @@ def source_mapping(files, role):
         directives = {}
         section = None
         for line in text.splitlines():
-            if line.endswith("\\"):
+            if line.rstrip().endswith("\\"):
                 raise Error("Unsupported source continuation")
             stripped = line.strip()
             if not stripped or stripped.startswith(("#",";")):

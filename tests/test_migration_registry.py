@@ -137,3 +137,74 @@ class RegistryTests(unittest.TestCase):
         (root/"plan.json").write_text(r.json.dumps(changed))
         with self.assertRaises(r.Error):
             self.registry.inspect()
+
+
+    def test_activation_receipt_does_not_preclude_rollback(self):
+        p=self.plan()
+        root=self.begin(p)
+        journal=r.tx.Journal(root,p["plan_sha256"])
+        for step in r.tx.STEPS:
+            journal.advance(step,lambda:None,lambda:True)
+        self.registry.finish(r.reference(p),"activated",self.volumes,{"passed":True})
+        self.assertIsNotNone(self.registry.inspect()["activation"])
+        self.assertIsNone(self.registry.inspect()["terminal"])
+        rb=r.RollbackJournal(root,r.reference(p),journal.read())
+        rb.initialize()
+        for step in r.ROLLBACK_STEPS:
+            state=["before"]
+            rb.advance(step,lambda:state[0],lambda:state.__setitem__(0,"after"))
+        result=self.registry.finish(r.reference(p),"rolled-back",r.rollback_mapping(p,journal.read()),{"passed":True})
+        self.assertEqual(result["outcome"],"rolled-back")
+        self.assertTrue((root/"activation.json").is_file())
+
+
+class WorkflowTests(unittest.TestCase):
+    def test_forward_fault_at_every_boundary_and_recovery(self):
+        from contextlib import nullcontext
+        from lifecycle import migration_workflow as flow
+        for fail in r.tx.STEPS:
+            with self.subTest(step=fail), tempfile.TemporaryDirectory() as tmp:
+                registry=r.Registry(Path(tmp)/"registry")
+                registry.initialize()
+                p=r.plan("a"*32,None,m.adoption.VOLUMES,{k:"b"*64 for k in m.adoption.NAMES},{"source":"c"*64})
+                class Adapter:
+                    def __init__(self):
+                        self.mapping=dict(m.adoption.VOLUMES)
+                        self.done=set()
+                        self.rb=set()
+                        self.contained=False
+                    def live_mapping(self):
+                        return self.mapping
+                    def perform(self,step):
+                        self.done.add(step)
+                        if step==fail:
+                            raise RuntimeError("fault after step mutation")
+                    def verified(self,step):
+                        return step in self.done
+                    def contain(self):
+                        self.contained=True
+                    def observe_rollback(self,step,review):
+                        return "after" if step in self.rb else "before"
+                    def perform_rollback(self,step,review):
+                        self.rb.add(step)
+                        if step=="start_prior":
+                            self.mapping=review["recovery_volumes"]
+                    def runtime(self):
+                        return {"passed":True}
+                a=Adapter()
+                with self.assertRaises(RuntimeError):
+                    flow.migrate(registry,p,"MIGRATE "+p["plan_sha256"],lambda:p,a,lock=nullcontext)
+                self.assertTrue(a.contained)
+                self.assertEqual(registry.inspect()["journal"]["pending"],fail)
+                review=flow.rollback_plan(registry)
+                expected="verified-reserve" if r.tx.STEPS.index(fail)>=r.tx.DATA_RISK else "verified-originals"
+                self.assertEqual(review["recovery_data"],expected)
+                result=flow.rollback(registry,review,"ROLLBACK "+review["plan_sha256"],a,lock=nullcontext)
+                self.assertEqual(result["outcome"],"rolled-back")
+                self.assertEqual(result["live_volumes"],review["recovery_volumes"])
+
+    def test_unapproved_workflow_cannot_take_lock(self):
+        from lifecycle import migration_workflow as flow
+        p=r.plan("a"*32,None,m.adoption.VOLUMES,{k:"b"*64 for k in m.adoption.NAMES},{"source":"c"*64})
+        with self.assertRaises(r.Error):
+            flow.migrate(None,p,"wrong",self.fail,None,lock=self.fail)

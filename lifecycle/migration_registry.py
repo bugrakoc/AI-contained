@@ -114,6 +114,14 @@ def recovery_data(state):
     return "verified-originals"
 
 
+def rollback_mapping(value,state):
+    if recovery_data(state)=="verified-originals":
+        return dict(value["source_volumes"])
+    return dict(value["source_volumes"], **{
+        k:"ai-contained-m3-restore-"+value["plan_sha256"][:24]+"-"+k
+        for k in mapping.WRITABLE})
+
+
 class Registry:
     def __init__(self,root):
         self.root=Path(root)
@@ -136,27 +144,33 @@ class Registry:
         journal=tx.Journal(directory,ref["plan_sha256"])
         return value,journal.read()
 
-    def terminal(self,ref):
+    def receipt(self,ref,outcome):
         directory=self.directory(ref)
-        path=directory/"terminal.json"
+        path=directory/("activation.json" if outcome=="activated" else "terminal.json")
         if not os.path.lexists(path):
             return None
         value=read(path)
         p,state=self.load(ref)
         if (not isinstance(value,dict) or set(value)!={"schema","transaction","outcome","journal","live_volumes","runtime_sha256","plan_sha256"}
                 or value["schema"]!=1 or value["transaction"]!=ref
-                or value["outcome"] not in ("activated","rolled-back")
+                or value["outcome"]!=outcome
                 or value["journal"]!=state or not valid_digest(value["runtime_sha256"])
                 or tx.digest_record(value)!=value["plan_sha256"]):
-            raise Error("Terminal transaction receipt mismatch")
-        mapping.checked(value["live_volumes"])
-        if value["outcome"]=="activated" and (state["pending"] is not None or state["completed"]!=list(tx.STEPS)):
-            raise Error("Activation terminal receipt without completed journal")
-        if value["outcome"]=="rolled-back":
-            rb=RollbackJournal(directory,ref,state)
-            if rb.read()["completed"]!=list(ROLLBACK_STEPS) or rb.read()["pending"] is not None:
-                raise Error("Rollback terminal receipt without completed journal")
+            raise Error("Transaction outcome receipt mismatch")
+        live=mapping.checked(value["live_volumes"])
+        if outcome=="activated":
+            if (state["pending"] is not None or state["completed"]!=list(tx.STEPS)
+                    or live!=p["source_volumes"]):
+                raise Error("Activation receipt without completed journal and mapping")
+        else:
+            rb=RollbackJournal(directory,ref,state).read()
+            if (rb["completed"]!=list(ROLLBACK_STEPS) or rb["pending"] is not None
+                    or live!=rollback_mapping(p,state)):
+                raise Error("Rollback receipt without completed journal and mapping")
         return value
+
+    def terminal(self,ref):
+        return self.receipt(ref,"rolled-back")
 
     def inspect(self):
         cfg.safe_dir(self.root,private=True)
@@ -167,7 +181,7 @@ class Registry:
         ids={p.name for p in attempts.iterdir()}
         if any(not ID.fullmatch(i) for i in ids):
             raise Error("Unexpected attempt directory")
-        if not (self.root/"HEAD.json").exists():
+        if not os.path.lexists(self.root/"HEAD.json"):
             if ids:
                 raise Error("Unpublished attempt exists; do not create another")
             return None
@@ -179,6 +193,7 @@ class Registry:
                 raise Error("Cyclic attempt lineage")
             seen.add(current["id"])
             p,_=self.load(current)
+            self.receipt(current,"activated")
             term=self.terminal(current)
             if current!=ref and (term is None or term["outcome"]!="rolled-back"):
                 raise Error("Previous attempt not safely rolled back")
@@ -187,7 +202,7 @@ class Registry:
             raise Error("Unpublished or foreign attempt exists; do not replay")
         p,state=self.load(ref)
         return {"reference":ref,"plan":p,"journal":state,"terminal":self.terminal(ref),
-                "recovery_data":recovery_data(state)}
+                "activation":self.receipt(ref,"activated"),"recovery_data":recovery_data(state)}
 
     def begin(self,reviewed,answer,live_volumes):
         reviewed=validate_plan(reviewed)
@@ -229,25 +244,22 @@ class Registry:
             raise Error("Runtime validation required before terminal publication")
         if outcome=="activated":
             if (state["pending"] is not None or state["completed"]!=list(tx.STEPS)
-                    or live!=p["source_volumes"]):
-                raise Error("Activation not completed")
+                    or live!=p["source_volumes"] or view["activation"] is not None
+                    or os.path.lexists(self.directory(ref)/"rollback-journal.json")):
+                raise Error("Activation not completed or rollback already begun")
         elif outcome=="rolled-back":
             rb=RollbackJournal(self.directory(ref),ref,state).read()
             if rb["completed"]!=list(ROLLBACK_STEPS) or rb["pending"] is not None:
                 raise Error("Rollback not completed")
-            expected=p["source_volumes"] if recovery_data(state)=="verified-originals" else {
-                **p["source_volumes"],**{"cache":"ai-contained-m3-restore-"+ref["plan_sha256"][:24]+"-cache",
-                "ollama-state":"ai-contained-m3-restore-"+ref["plan_sha256"][:24]+"-ollama-state",
-                "ui":"ai-contained-m3-restore-"+ref["plan_sha256"][:24]+"-ui",
-                "workspace":"ai-contained-m3-restore-"+ref["plan_sha256"][:24]+"-workspace"}}
+            expected=rollback_mapping(p,state)
             if live!=expected:
                 raise Error("Rollback terminal mapping differs from selected recovery data")
         else:
             raise Error("Unknown terminal outcome")
         value=seal({"schema":1,"transaction":ref,"outcome":outcome,"journal":state,
                     "live_volumes":live,"runtime_sha256":cfg.core_build.canonical(runtime)})
-        write(self.directory(ref)/"terminal.json",value)
-        return self.terminal(ref)
+        write(self.directory(ref)/("activation.json" if outcome=="activated" else "terminal.json"),value)
+        return self.receipt(ref,outcome)
 
 
 class RollbackJournal:
