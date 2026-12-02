@@ -2,9 +2,11 @@
 """Test static wheel safety without installing or executing a third-party package."""
 import base64
 import hashlib
+import importlib.metadata
 import importlib.util
 import json
 from pathlib import Path
+import shutil
 import stat
 import subprocess
 import sys
@@ -118,12 +120,40 @@ class OfflineInstallerTests(unittest.TestCase):
                              + " --hash=sha256:" + hashlib.sha256(path.read_bytes()).hexdigest() + "\n")
 
     def install(self):
-        with patch.multiple(installer, TARGET=self.target, LOCK=self.lock, WHEELS=self.wheels):
-            installer.main()
+        # The CI host may have duplicate system/user distribution metadata.
+        # Use an isolated test baseline with copies of its existing trusted
+        # pip and packaging modules, never resolve or acquire dependencies.
+        base = self.root / "base"
+        subprocess.run([sys.executable, "-I", "-m", "venv", "--without-pip", str(base)],
+                       check=True, capture_output=True, timeout=30)
+        python = str(base / "bin/python")
+        site = Path(subprocess.check_output(
+            [python, "-I", "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"],
+            text=True, timeout=30).strip())
+        for name in ("pip", "packaging"):
+            module = importlib.util.find_spec(name)
+            shutil.copytree(Path(module.origin).parent, site / name)
+            dist = importlib.metadata.distribution(name)
+            metadata = dist.read_text("METADATA") or dist.read_text("PKG-INFO")
+            self.assertIsNotNone(metadata)
+            info = site / (name + "-" + dist.version + ".dist-info")
+            info.mkdir()
+            (info / "METADATA").write_text(metadata)
+        script = (
+            "import importlib.util, pathlib, sys\n"
+            "spec=importlib.util.spec_from_file_location('fixture',sys.argv[1])\n"
+            "m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m)\n"
+            "m.TARGET,m.LOCK,m.WHEELS=map(pathlib.Path,sys.argv[2:]); m.main()\n"
+        )
+        return subprocess.run([python, "-I", "-c", script,
+                               str(ROOT / "execution/package-install-v1.py"),
+                               str(self.target), str(self.lock), str(self.wheels)],
+                              text=True, capture_output=True, timeout=120)
 
     def test_real_offline_install_and_explicit_import(self):
         self.wheel()
-        self.install()
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
         output = subprocess.check_output([str(self.target / "bin/python"), "-I", "-c",
                                            "import " + self.project + " as m; print(m.VALUE)"],
                                           text=True, timeout=30)
@@ -132,8 +162,9 @@ class OfflineInstallerTests(unittest.TestCase):
 
     def test_missing_dependency_rejected(self):
         self.wheel("Requires-Dist: ai-contained-nonexistent-fixture-m34>=1\n")
-        with self.assertRaisesRegex(RuntimeError, "Unresolved or unsupported Python dependency"):
-            self.install()
+        result = self.install()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Unresolved or unsupported Python dependency", result.stderr)
 
 
 class CLITests(unittest.TestCase):
