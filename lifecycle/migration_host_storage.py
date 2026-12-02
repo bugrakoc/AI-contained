@@ -7,6 +7,7 @@ transaction and exact mapped volume names, never caller-supplied host paths.
 """
 import json
 from pathlib import Path
+from lifecycle import migration_diagnostics as diagnostic
 from lifecycle import migration_config as cfg, migration_mapping as mapping
 from lifecycle import migration_registry as registry, migration_volume_backup as vol
 from lifecycle import migration_quiescence as quiet, migration_rollback as old_rollback
@@ -116,7 +117,11 @@ class Commands:
                     elif Path(path)!=vol.path_for(self.query,self.plan["source_volumes"][key])[0]:
                         raise Error("Verification target differs from reviewed mapping")
             self.stable()
-            return self.run(("podman","--remote=false",*args),self.root,1800)
+            try:
+                return self.run(("podman","--remote=false",*args),self.root,1800)
+            except Exception as error:
+                diagnostic.note(error,"Archive operation: "+action+"; volume role: "+key)
+                raise
         if (args[:2] in (("container","inspect"),("volume","inspect"),("volume","ls"),
                          ("network","inspect"),("unshare","cat"),("unshare","/usr/bin/du"))
                 or args[:1] in (("info",),("ps",))

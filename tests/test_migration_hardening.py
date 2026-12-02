@@ -183,6 +183,16 @@ os.statvfs=lambda path: SimpleNamespace(f_flag=0)
             result=subprocess.run(["bash","-n",str(script)],capture_output=True,text=True)
             self.assertEqual(result.returncode,0,result.stderr)
 
+    def test_archive_link_diagnostic_stays_private(self):
+        from lifecycle import migration_archive as archive
+        for target in ("missing","/private/target","../../outside"):
+            nodes={".":("dir",None),"private-link":("symlink",target)}
+            with self.assertRaises(reg.Error) as error:
+                archive.validate_symlinks(nodes)
+            self.assertNotIn("private-link",str(error.exception))
+            self.assertTrue(any("private-link" in note for note in error.exception.__notes__))
+            self.assertNotIn(target,str(error.exception.__notes__))
+
     def test_advisory_memory_is_not_a_minimum_requirement(self):
         with patch.object(Path,"read_text",return_value="MemTotal: 1024 kB\nSwapTotal: 0 kB\n"):
             result=d.memory_profile("nvidia")

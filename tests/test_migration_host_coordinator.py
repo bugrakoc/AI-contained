@@ -64,6 +64,28 @@ class CoordinatorTests(unittest.TestCase):
         self.assertEqual(self.registry.inspect()["journal"]["pending"],"backup_writable")
         self.assertEqual(self.rollback()["live_volumes"],self.volumes)
 
+    def test_rollback_of_pending_forward_is_healthy_and_can_retry(self):
+        from lifecycle import migration_status as status, migration_guard as guard
+        plan=self.plan()
+        def factory(*args):
+            a=self.factory(*args)
+            a.fail="backup_writable"
+            return a
+        with self.assertRaises(RuntimeError):
+            self.migrate(plan,factory)
+        self.rollback()
+        config=Path(self.temp.name)/"config"
+        guard.selector_path(config).mkdir(parents=True)
+        names=set(status.runtime.names_for("legacy").values())
+        query=lambda *a:"active" if a[1].removesuffix(".service") in names else "inactive"
+        podman=lambda *a:"\n".join(names) if a[0]=="ps" else "running healthy"
+        with patch.object(guard,"verify",return_value="legacy"):
+            result=status.report(config,self.registry,query,podman)
+        self.assertEqual(result["transaction"]["pending"],"backup_writable")
+        self.assertTrue(result["transaction"]["rolled_back"])
+        self.assertTrue(result["single_healthy_deployment"])
+        self.assertEqual(result["next_action"],"migrate")
+
     def test_failed_containment_preserves_original_failure_and_pending_intent(self):
         plan=self.plan()
         def factory(*args):

@@ -84,8 +84,12 @@ def report(config,registry,query,podman):
         if len(errors)!=marker:
             transaction_integrity="failed"
     other=set(runtime.names_for("new" if detected=="legacy" else "legacy").values())
-    transaction_ready=(transaction is None or (transaction["pending"] is None and
-                       (transaction["rolled_back"] or transaction["activated"] and "rollback" not in transaction)))
+    # A completed rollback may intentionally retain the failed forward
+    # journal's pending intent. The verified terminal receipt is decisive.
+    transaction_ready=(transaction is None or
+                       (transaction["rolled_back"] and detected=="legacy") or
+                       (transaction["pending"] is None and transaction["activated"] and
+                        not transaction["rolled_back"] and "rollback" not in transaction and detected=="new"))
     other_inactive=(detected is not None and all(v["unit_state"]=="inactive" for v in
                     roles["new" if detected=="legacy" else "legacy"].values()))
     healthy_single=(not errors and transaction_ready and other_inactive and names is not None and detected is not None and not (names & other)

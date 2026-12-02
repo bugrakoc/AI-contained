@@ -52,13 +52,22 @@ def member_path(name):
     return name
 
 
-def symlink_target(name):
+def link_error(message,member):
+    error=Error(message)
+    if member is not None:
+        # The worker traceback goes to its bounded private diagnostic, not
+        # the CLI's public message. Never report target contents or escapes.
+        error.add_note("Archive member (relative): "+repr(member[:512]))
+    return error
+
+
+def symlink_target(name,member=None):
     # Link text is not a member name. Preserve it verbatim; validate its
     # resolution against the complete inventory below, never the host FS.
     if (not isinstance(name, str) or not name or name.startswith("/")
             or "\\" in name or any(ord(c) < 32 or ord(c) == 127 for c in name)
             or any(not p for p in name.removesuffix("/").split("/"))):
-        raise Error("Unsupported symbolic link target syntax (absolute or unsafe target); review affected volume privately, never skip links during backup")
+        raise link_error("Unsupported symbolic link target syntax (absolute or unsafe target); review affected volume privately, never skip links during backup",member)
     return name
 
 
@@ -76,34 +85,34 @@ def validate_symlinks(nodes):
         if kind != "symlink":
             continue
         resolved = name.split("/")[:-1]
-        pending = symlink_target(nodes[name][1]).split("/")
+        pending = symlink_target(nodes[name][1],name).split("/")
         expansions = 0
         steps = 0
         while pending:
             steps += 1
             if steps > 8192:
-                raise Error("Excessive symbolic link resolution")
+                raise link_error("Excessive symbolic link resolution",name)
             part, pending = pending[0], pending[1:]
             if part in (".", ""):
                 continue
             if part == "..":
                 if not resolved:
-                    raise Error("Symbolic link escapes volume root")
+                    raise link_error("Symbolic link escapes volume root",name)
                 resolved.pop()
                 continue
             path = "/".join(resolved + [part])
             node = nodes.get(path)
             if node is None:
-                raise Error("Symbolic link target missing from volume inventory; review dangling links in the affected volume before an approved retry")
+                raise link_error("Symbolic link target missing from volume inventory; review dangling links in the affected volume before an approved retry",name)
             typ, link = node
             if typ == "symlink":
                 expansions += 1
                 if expansions > 40:
-                    raise Error("Cyclic or excessive symbolic link chain")
-                pending = symlink_target(link).split("/") + pending
+                    raise link_error("Cyclic or excessive symbolic link chain",name)
+                pending = symlink_target(link,name).split("/") + pending
             else:
                 if pending and typ != "dir":
-                    raise Error("Symbolic link traverses non-directory")
+                    raise link_error("Symbolic link traverses non-directory",name)
                 resolved.append(part)
         # A directory link may resolve to the volume root. No extraction
         # can traverse it because member-parent validation above is strict.
@@ -157,7 +166,7 @@ def inventory(root):
             item["size"] = info.st_size
             links.setdefault((info.st_dev, info.st_ino), []).append((rel, info.st_nlink))
         elif stat.S_ISLNK(kind):
-            item["target"] = symlink_target(os.readlink(p))
+            item["target"] = symlink_target(os.readlink(p),rel)
         elif stat.S_ISDIR(kind):
             pending.extend(p.iterdir())
         else:
@@ -204,7 +213,7 @@ def archive_members(stream, limit):
                         and not key.startswith("SCHILY.xattr.user.")):
                     raise Error("Unreviewed PAX metadata")
             if item.issym():
-                symlink_target(item.linkname)
+                symlink_target(item.linkname,name)
             elif item.islnk():
                 target = member_path(item.linkname)
                 if target not in members or members[target][0] != "file":
