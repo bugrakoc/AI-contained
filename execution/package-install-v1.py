@@ -10,6 +10,7 @@ import zipfile
 
 TARGET = Path("/opt/ai-contained/packages-v1")
 LOCK = Path("/bundle/requirements.lock")
+WHEELS = Path("/bundle/wheels")
 LINE = re.compile(r"([a-z0-9]+(?:-[a-z0-9]+)*)==([0-9][A-Za-z0-9.!+_-]*) --hash=sha256:[0-9a-f]{64}")
 MAX_EXPANDED = 4 * 1024**3
 MAX_MEMBERS = 100000
@@ -89,7 +90,7 @@ def main():
     before = inventory()
     if before.keys() & expected.keys():
         raise RuntimeError("Package lock attempts to replace an existing distribution")
-    inspect_wheels(sorted(Path("/bundle/wheels").glob("*.whl")))
+    inspect_wheels(sorted(WHEELS.glob("*.whl")))
     invoke(sys.executable, "-I", "-m", "venv", "--without-pip",
            "--system-site-packages", str(TARGET))
     python = str(TARGET / "bin/python")
@@ -100,7 +101,7 @@ def main():
     if not site.is_dir() or not site.resolve().is_relative_to(TARGET):
         raise RuntimeError("Derivative Python prefix mismatch")
     invoke(sys.executable, "-I", "-m", "pip", "--isolated", "--disable-pip-version-check",
-           "--no-cache-dir", "install", "--no-index", "--find-links=/bundle/wheels",
+           "--no-cache-dir", "install", "--no-index", "--find-links=" + str(WHEELS),
            "--require-hashes", "--only-binary=:all:", "--no-deps", "--no-input",
            "--ignore-installed", "--target", str(site), "-r", str(LOCK))
     added = list(importlib.metadata.distributions(path=[str(site)]))
