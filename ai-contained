@@ -239,7 +239,9 @@ def status(runner, inv):
 def parser():
     p = argparse.ArgumentParser(description=__doc__)
     sub = p.add_subparsers(dest="command", required=True)
-    sub.add_parser("status", help="Inspect the known legacy services")
+    sub.add_parser("status", help="Inspect both deployment roles and migration state")
+    sub.add_parser("migrate", help="Review consolidated migration plan without applying")
+    sub.add_parser("rollback", help="Review consolidated rollback plan without applying")
     quiescence = sub.add_parser("adopt-quiescence-preview", help="Inspect live shutdown prerequisites; no stop")
     quiescence.add_argument("--show-overlap-details", action="store_true",
                             help="Include private container names and paths for overlapping binds only")
@@ -316,6 +318,30 @@ def main(argv=None):
         if not config.is_absolute():
             raise PreflightError("XDG_CONFIG_HOME must be absolute")
         report = {"schema": 1, "read_only": True, "host": host(run)}
+        if args.command in ("migrate", "rollback", "status"):
+            from lifecycle import migration_registry as registry, migration_host_preflight as integrated
+            from lifecycle import migration_host_coordinator as coordinator, migration_status
+            import uuid
+            base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "ai-contained/backups"
+            if not base.is_absolute():
+                raise PreflightError("XDG_DATA_HOME must be absolute")
+            registered = registry.Registry(base / "migration-transactions")
+            query = lambda *a: checked(run, "systemctl", "--user", *a)
+            local = lambda *a: podman(run, *a)
+            system = lambda *a: checked(run, *a)
+            if args.command == "status":
+                result = migration_status.report(config, registered, query, local)
+                print(json.dumps(result, indent=2, sort_keys=True))
+                return 0 if result["single_healthy_deployment"] else 1
+            if args.command == "migrate":
+                _, _, result = integrated.proposal(config, registered, base / "m3-adoption",
+                                                    uuid.uuid4().hex, query, local, system)
+            else:
+                result = {"schema": 1, "read_only": True, "apply_allowed": False,
+                          "rollback": coordinator.rollback_plan(registered),
+                          "remaining_gate": "Controlled end-to-end validation before mutation is exposed"}
+            print(json.dumps(result, indent=2, sort_keys=True))
+            return 0
         if args.command == "build-execution":
             inspect_base = lambda ref: core_build.image_info(lambda *a: podman(run, *a), ref)
             show = lambda data: print(json.dumps(data, indent=2, sort_keys=True), flush=True)
