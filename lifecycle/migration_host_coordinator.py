@@ -171,7 +171,7 @@ class Host:
         # mutation, an interrupted capture can leave old services running;
         # once fencing intent exists, complete only exact reviewed guards.
         state=tx.Journal(self.root,self.plan["plan_sha256"]).read()
-        if len(state["completed"])<1:
+        if len(state["completed"])<1 and not os.path.lexists(self.root/"rollback-journal.json"):
             return
         self.ensure_guards(recovery=True)
         self.manager.stop_both(self.stopped)

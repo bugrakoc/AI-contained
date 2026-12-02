@@ -148,6 +148,28 @@ class Fixture:
 
 
 class RecoveryRiskTests(unittest.TestCase):
+    def test_rollback_containment_even_if_capture_never_completed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            host=object.__new__(c.Host)
+            host.root=root
+            host.plan=r.plan("a"*32,None,m.adoption.VOLUMES,
+                             {k:"b"*64 for k in m.adoption.NAMES},{"source":"c"*64})
+            j=r.tx.Journal(root,host.plan["plan_sha256"])
+            j.initialize()
+            calls=[]
+            host.ensure_guards=lambda **kw:calls.append("fence")
+            host.stopped=lambda:True
+            class Manager:
+                def stop_both(_,check):
+                    calls.append("stop")
+            host.manager=Manager()
+            host.containment()
+            self.assertEqual(calls,[])
+            r.RollbackJournal(root,r.reference(host.plan),j.read()).initialize()
+            host.containment()
+            self.assertEqual(calls,["fence","stop"])
+
     def test_existing_write_intent_never_reverifies_pristine_data(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
