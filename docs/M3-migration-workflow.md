@@ -2,7 +2,7 @@
 
 ## Scope and evidence
 
-The controlled M2 → M3 → M2 test is complete. Retain the security mechanisms and exact data-preserving rollback semantics demonstrated on the operator's Fedora host. The development commands and historical approval constants remain regression fixtures; they are not a portable product interface. This document is the next implementation contract, not a claim that general migration has already shipped.
+The historical controlled M2 → M3 → M2 test and the subsequent consolidated migration → rollback → migration retry have passed on the reviewed existing Fedora NVIDIA deployment (2026-12-02; a8757a5, 293/293 CI tests). See [M3 acceptance evidence](M3.md#m33-scoped-acceptance--closed-2026-12-02). Retain the security mechanisms and exact data-preserving rollback semantics demonstrated on the operator's Fedora host. Development commands and historical approval constants remain regression fixtures; the consolidated interface is still restricted to reviewed local lineage. This contract is not a claim of portable or production-ready migration.
 
 ## Operator interface
 
