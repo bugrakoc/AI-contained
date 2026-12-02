@@ -118,7 +118,7 @@ def baseline(registry,historical):
                 lineage_sha256=term["plan_sha256"]),prior["reference"]
 
 
-def live_assert(config,unit,role,bus=policy.stage.bus_query):
+def live_assert(config,unit,role,bus=policy.stage.bus_query,*,permitted="legacy"):
     service="org.freedesktop.systemd1"
     obj=shlex.split(bus("call",service,"/org/freedesktop/systemd1",
                        service+".Manager","LoadUnit","s",unit))
@@ -128,7 +128,7 @@ def live_assert(config,unit,role,bus=policy.stage.bus_query):
     path=guard.selector_path(config)/"active"/(role+".permit")
     if len(fields)!=7 or fields[:6]!=["a(sbbsi)","1","AssertPathExists","false","false",str(path)] or fields[6] not in ("-1","0","1"):
         raise Error("Live startup assertion differs from reviewed policy: "+unit)
-    if os.path.lexists(path)!=(role=="legacy"):
+    if os.path.lexists(path)!=(role==permitted):
         raise Error("Live startup permit differs from expected role")
     return True
 
@@ -367,6 +367,7 @@ def rollback_observation(config,registry,review,query,podman,system_query):
     # publication left the manager awaiting reload. No foreign loaded unit
     # may be stopped or reloaded by this workflow.
     loaded={}
+    normalized={}
     for unit in policy.UNITS:
         st=states[unit]
         if st["load"]=="not-found" and st["active"]=="inactive":
@@ -392,14 +393,27 @@ def rollback_observation(config,registry,review,query,podman,system_query):
             if dropins.count(own)!=1:
                 raise Error("Rollback loaded guard missing or duplicated")
             dropins.remove(own)
+            live_assert(config,unit,"legacy" if unit in tx.OLD else "new",permitted=role)
+            policy.stop_scope(unit,query)
         if any(not d["reviewed_policy_matches"] for d in adoption_checks.dropin_summary(" ".join(dropins))):
             raise Error("Unexpected rollback loaded drop-in")
         if query("show",unit,"-p","UnitFileState","--value") not in ("static","generated"):
             raise Error("Unexpected rollback enablement")
-        # Actual bytes are bound to approval. They need not match the on-disk
-        # source if both roles are fenced and a publication was interrupted.
+        # A permitted role must have coherent independently reviewed
+        # effective policy. Fenced partial publication may still need
+        # reload; exact known disk sources and stop scope are mandatory.
         raw,_=cfg.read_file(fragment)
         loaded[unit]=cfg.preview.digest(raw)
+        if role is not None:
+            if query("show",unit,"-p","NeedDaemonReload","--value")!="no":
+                raise Error("Rollback requires coherent loaded policy while a role is permitted")
+            if unit in policy.GENERATED:
+                normalized[unit]=policy.stage.normalized(raw.decode("utf-8"))
+            elif current[rel] is None or raw!=pub.unpack(current[rel])[0]:
+                raise Error("Rollback native fragment differs from reviewed source")
+            policy.dependency_policy(unit,query,{u for u in policy.UNITS if current[policy.source_path(u)] is not None})
+    if role is not None:
+        old_switchback.match_generated(config,normalized)
     expected_named={}
     container_evidence={}
     for candidate in ("legacy","new"):

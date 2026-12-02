@@ -30,6 +30,22 @@ def source_path(unit):
     return "systemd/user/"+unit
 
 
+# Reverse Requires/BindsTo/PartOf and explicit stop propagation can
+# transitively stop units outside the named systemctl stop arguments.
+STOP_RELATIONS=("RequiredBy","BoundBy","ConsistsOf","PropagatesStopTo")
+
+
+def stop_scope(unit,query):
+    if unit not in tx.OLD+tx.NEW:
+        raise Error("Unreviewed stop dependency query")
+    allowed=set(tx.OLD if unit in tx.OLD else tx.NEW)
+    result={prop:sorted(set(query("show",unit,"-p",prop,"--value").split()))
+            for prop in STOP_RELATIONS}
+    if any(set(names)-allowed for names in result.values()):
+        raise Error("Stop propagation outside approved deployment role: "+unit)
+    return result
+
+
 def dependency_policy(unit,query,present):
     props={p:set(query("show",unit,"-p",p,"--value").split()) for p in PROPERTIES}
     if props["Triggers"] or props["TriggeredBy"]:
@@ -45,7 +61,10 @@ def dependency_policy(unit,query,present):
         raise Error("Legacy target dependency missing")
     if unit in tx.NEW:
         stage.verify_dependencies(unit,query)
-    return {p:sorted(v) for p,v in props.items()}
+    result={p:sorted(v) for p,v in props.items()}
+    if unit!=tx.KEEP:
+        result.update(stop_scope(unit,query))
+    return result
 
 
 def native_verify(paths):
@@ -198,6 +217,9 @@ class Manager:
                 raise Error("Unrecognized unit state during containment: "+unit)
             loaded.append(unit)
         if loaded:
+            # Check every loaded unit before submitting a single stop job.
+            for unit in loaded:
+                stop_scope(unit,self.query)
             self.command("stop",*loaded)
         return True
 

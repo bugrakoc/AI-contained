@@ -100,6 +100,8 @@ class HostBoundary:
             return str(guard.guard_path(self.config,unit))
         if prop=="NeedDaemonReload":
             return "no"
+        if prop in policy.STOP_RELATIONS:
+            return ""
         raise AssertionError("Unexpected fixture systemd query: "+repr(args))
 
     def system(self,*args):

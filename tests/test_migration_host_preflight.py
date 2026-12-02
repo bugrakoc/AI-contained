@@ -52,6 +52,23 @@ class PreflightTests(unittest.TestCase):
             with self.assertRaises(p.Error):
                 p.live_assert(config,"x","new",bus)
 
+    def test_live_assertion_supports_new_permission_and_both_fenced(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config=Path(tmp)
+            root=p.guard.selector_path(config)
+            (root/"new").mkdir(parents=True)
+            (root/"new/new.permit").touch()
+            (root/"active").symlink_to("new")
+            def bus(*args):
+                if args[0]=="call":
+                    return 'o "/org/freedesktop/systemd1/unit/x"'
+                return 'a(sbbsi) 1 "AssertPathExists" false false "'+str(root/"active/new.permit")+'" 1'
+            self.assertTrue(p.live_assert(config,"x","new",bus,permitted="new"))
+            with self.assertRaises(p.Error):
+                p.live_assert(config,"x","new",bus,permitted=None)
+            (root/"active").unlink()
+            self.assertTrue(p.live_assert(config,"x","new",bus,permitted=None))
+
     def test_live_network_rejects_foreign_consumer(self):
         def podman(*args):
             if args[:2]==("ps","--all"):

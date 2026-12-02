@@ -84,7 +84,7 @@ class PolicyTests(unittest.TestCase):
                 unit,prop=args[1],args[3]
                 if prop=="LoadState":
                     return "not-found" if unit in p.tx.NEW else "loaded"
-                return "inactive"
+                return "inactive" if prop=="ActiveState" else ""
             manager=p.Manager(Path(tmp),None,query,run=lambda args,*rest:calls.append(args))
             with patch.object(manager,"fence_existing",return_value=True), \
                  patch.object(p.guard,"verify",return_value=None):
@@ -111,6 +111,33 @@ class PolicyTests(unittest.TestCase):
                         manager.command("stop",*units)
                 manager.command("stop",p.tx.NEW[0])
             self.assertEqual(calls,[("systemctl","--user","stop",p.tx.NEW[0])])
+
+    def test_stop_scope_refuses_external_and_cross_role_propagation(self):
+        unit="ai-contained-m2.target"
+        for prop in p.STOP_RELATIONS:
+            for other in ("unrelated.service","ai-contained.target",p.tx.KEEP):
+                with self.subTest(prop=prop,other=other):
+                    with self.assertRaises(p.Error):
+                        p.stop_scope(unit,lambda *a: other if a[3]==prop else "")
+        self.assertEqual(p.stop_scope(unit,lambda *a:"ai-contained-m2-webui.service"
+                         if a[3]=="ConsistsOf" else "")["ConsistsOf"],["ai-contained-m2-webui.service"])
+
+    def test_stop_role_checks_all_units_before_dispatch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            calls=[]
+            def query(*args):
+                if args[3]=="LoadState":
+                    return "loaded"
+                if args[3]=="ActiveState":
+                    return "active"
+                if args[1]==p.tx.OLD[-1] and args[3]=="BoundBy":
+                    return "unrelated.service"
+                return ""
+            manager=p.Manager(Path(tmp),None,query,run=lambda args,*rest:calls.append(args))
+            with patch.object(p.guard,"verify",return_value=None):
+                with self.assertRaises(p.Error):
+                    manager.stop_role(p.tx.OLD)
+            self.assertFalse(calls)
 
 
 class RuntimeIdentityTests(unittest.TestCase):
