@@ -277,6 +277,7 @@ def parser():
     sub.add_parser("adopt-rollback-preview", help="Review fresh rollback volume mapping; no writes")
     sub.add_parser("adopt-rollback-rehearse", help="Approve restoration into fresh rollback volumes only")
     sub.add_parser("adopt-activation-ready", help="Verify retained rollback reserve and staged activation readiness")
+    sub.add_parser("adopt-revalidate-stage", help="Approve one-time development checkpoint verification after reboot")
     sub.add_parser("adopt-activate", help="Approve startup of exact staged M3 deployment")
     sub.add_parser("adopt-rollback", help="Approve rollback to verified reserve after activation")
     sub.add_parser("adopt-stage-verify-preview", help="Verify pending staged units without changing state")
@@ -380,7 +381,7 @@ def main(argv=None):
         if args.command in ("adopt-stage-preview", "adopt-stage", "adopt-stage-status",
                             "adopt-reverse-stage", "adopt-stage-verify-preview", "adopt-stage-verify",
                             "adopt-staged-activation-preview", "adopt-rollback-preview", "adopt-rollback-rehearse",
-                            "adopt-activation-ready", "adopt-activate", "adopt-rollback"):
+                            "adopt-activation-ready", "adopt-activate", "adopt-rollback", "adopt-revalidate-stage"):
             root = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "ai-contained/backups/m3-adoption"
             squery = lambda *a: checked(run, "systemctl", "--user", *a)
             pquery = lambda *a: podman(run, *a)
@@ -410,6 +411,20 @@ def main(argv=None):
                     raise PreflightError("Unreviewed staging command")
                 return migration_commands.invoke(("systemctl", "--user", *a), root, 600)
             show = lambda data: print(json.dumps(data, indent=2, sort_keys=True), flush=True)
+            if args.command == "adopt-revalidate-stage":
+                reviewed = migration_staged_activation.refresh_proposal(config, root, squery, pquery, legacy_inventory)
+                phrase = "REVALIDATE-STAGE " + reviewed["plan_sha256"]
+                original = migration_recovery.read_json(root / migration_stage.COMPLETE)["effective"]
+                show({"approval_phrase": phrase, "changed_generated_hashes": {
+                    unit: item["fragment_sha256"] for unit, item in reviewed["effective"]["units"].items()
+                    if item["fragment_sha256"] != original["units"][unit]["fragment_sha256"]},
+                    "all_other_effective_policy_matches": True, "journal": reviewed["journal"],
+                    "both_roles_blocked": True, "activation_authorized": False})
+                if not sys.stdin.isatty() or not sys.stdout.isatty():
+                    raise PreflightError("Interactive checkpoint revalidation approval required")
+                show(migration_staged_activation.finish_refresh(config, root, reviewed,
+                    input("Type the exact REVALIDATE-STAGE phrase: "), squery, pquery, legacy_inventory))
+                return 0
             if args.command in ("adopt-activate", "adopt-rollback"):
                 host(run)
                 sysquery = lambda *a: checked(run, *a)

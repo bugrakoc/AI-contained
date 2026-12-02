@@ -90,3 +90,40 @@ class StagedActivationTests(unittest.TestCase):
             return dict(expected, changed=True)
         with self.assertRaises(m.Error):
             m.reverify_effective(None, None, None, expected, verify=verify)
+
+    def test_independent_matches_may_be_in_different_regenerations(self):
+        units = m.stage.GENERATED | {m.tx.KEEP}
+        loaded = {unit: "approved " + unit for unit in units}
+        passes = iter([{unit: loaded[unit] if unit == target else "different"
+                        for unit in units} for target in sorted(units)])
+        self.assertEqual(m.independent_match(None, loaded, lambda _: next(passes), attempts=len(units)), loaded)
+
+    def test_independent_match_refuses_unmatched_or_missing_unit(self):
+        units = m.stage.GENERATED | {m.tx.KEEP}
+        loaded = {unit: unit for unit in units}
+        for generated in ({unit: "different" for unit in units}, {}):
+            with self.assertRaises(m.Error):
+                m.independent_match(None, loaded, lambda _: generated, attempts=2)
+
+    def test_only_generated_hash_changes_permitted(self):
+        import copy
+        original = {"native_systemd_verify_passed": True, "units": {
+            unit: {"fragment_sha256": "a"*64, "regeneration_matches": unit in m.stage.GENERATED | {m.tx.KEEP},
+                   "source_matches": True} for unit in (*m.tx.NEW, m.tx.KEEP)}}
+        current = copy.deepcopy(original)
+        for unit in m.stage.GENERATED:
+            current["units"][unit]["fragment_sha256"] = "b"*64
+        self.assertTrue(m.same_policy(original,current))
+        for unit, field, value in (("ai-contained.target","fragment_sha256","b"*64),
+                                    ("ai-contained-execution.service","source_matches",False),
+                                    ("ai-contained-execution.service","regeneration_matches",False)):
+            bad = copy.deepcopy(current)
+            bad["units"][unit][field] = value
+            with self.assertRaises(m.Error):
+                m.same_policy(original,bad)
+
+    def test_refresh_requires_exact_approval_before_lock(self):
+        reviewed = {"operation":"revalidate-fenced-checkpoint","activation_authorized":False}
+        reviewed["plan_sha256"] = m.tx.digest_record(reviewed)
+        with self.assertRaises(m.Error):
+            m.finish_refresh(None,None,reviewed,"wrong",self.fail,self.fail,self.fail,lock=self.fail)

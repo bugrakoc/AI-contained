@@ -151,6 +151,142 @@ def reverify_effective(config, staged, query, expected, verify=stage.effective):
     return observed
 
 
+REFRESH = "post-reboot-verification.json"
+
+
+def boot_id():
+    import re
+    value = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    if not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", value):
+        raise Error("Invalid kernel boot identity")
+    return value
+
+
+def same_policy(previous, current):
+    """Only generated-fragment byte hashes may differ across reboot.
+
+    All live dependency summaries, native hashes, assertions, enablement and
+    source verification must match the original independently approved record.
+    """
+    import copy
+    if (set(previous.get("units", {})) != set(tx.NEW) | {tx.KEEP}
+            or set(current.get("units", {})) != set(previous["units"])):
+        raise Error("Unexpected effective unit inventory after reboot")
+    projected = copy.deepcopy(current)
+    for unit in stage.GENERATED | {tx.KEEP}:
+        record = projected["units"][unit]
+        if (record.get("regeneration_matches") is not True
+                or not preview.ID.fullmatch(record.get("fragment_sha256", ""))):
+            raise Error("Incomplete regenerated service evidence: " + unit)
+        record["fragment_sha256"] = previous["units"][unit]["fragment_sha256"]
+    if projected != previous:
+        raise Error("Effective policy changed beyond regenerated fragment hashes")
+    return True
+
+
+def independent_match(config, loaded, generate=stage.generated_fragments, attempts=48):
+    """Find an independently regenerated exact normalized match per unit.
+
+    Repeated Quadlet dry-runs are bounded. No new argv normalization, no
+    arbitrary argument sorting, no acceptance of a mismatch after timeout.
+    """
+    if set(loaded) != stage.GENERATED | {tx.KEEP}:
+        raise Error("Incomplete loaded generated inventory")
+    pending = set(loaded)
+    for _ in range(attempts):
+        regenerated = generate(config)
+        if set(regenerated) != set(loaded):
+            raise Error("Unexpected regenerated inventory")
+        pending = {unit for unit in pending if regenerated[unit] != loaded[unit]}
+        if not pending:
+            return loaded
+    raise Error("Independent regenerated comparison failed: " + ", ".join(sorted(pending)))
+
+
+def fresh_effective(config, staged, query, original):
+    runtime = Path(os.environ["XDG_RUNTIME_DIR"])
+    if not runtime.is_absolute():
+        raise Error("Invalid user runtime directory")
+    hashes, loaded = {}, {}
+    for unit in sorted(stage.GENERATED | {tx.KEEP}):
+        path = Path(query("show", unit, "-p", "FragmentPath", "--value"))
+        if path not in {runtime / "systemd" / folder / unit
+                        for folder in ("generator", "generator.early", "generator.late")}:
+            raise Error("Unexpected generated fragment location: " + unit)
+        data, _ = cfg.read_file(path)
+        hashes[unit] = preview.digest(data)
+        loaded[unit] = stage.normalized(data.decode("utf-8"))
+    # Existing stage verifier independently re-reads each fragment and
+    # checks exact sources, guard policy, dependencies and native verification.
+    observed = stage.effective(config, staged, query,
+                              generate=lambda _: independent_match(config, loaded))
+    if any(observed["units"][u]["fragment_sha256"] != h for u, h in hashes.items()):
+        raise Error("Generated fragment changed during independent verification")
+    same_policy(original, observed)
+    return reverify_effective(config, staged, query, observed)
+
+
+def refresh_proposal(config, root, query, podman, legacy_inventory):
+    if os.path.lexists(root / REFRESH):
+        raise Error("Post-reboot verification already recorded; do not replay")
+    plan, staged, state = stage.read_stage(root)
+    intent, sources = completion(root, plan, staged, state)
+    boot = boot_id()
+    report = stage.stopped(config, root, plan, staged, query, podman, legacy_inventory)
+    hashes = captured_files(root, plan, staged)
+    effective = fresh_effective(config, staged, query, intent["effective"])
+    if effective == intent["effective"]:
+        raise Error("Original verified fragments already match; refresh unnecessary")
+    stage.stopped(config, root, plan, staged, query, podman, legacy_inventory)
+    if (boot_id() != boot or tx.Journal(root, plan["plan_sha256"]).read() != state
+            or completion(root, plan, staged, state) != (intent, sources)):
+        raise Error("Staging checkpoint changed during revalidation")
+    result = {"schema": 1, "operation": "revalidate-fenced-checkpoint",
+              "preparation_sha256": plan["plan_sha256"], "stage_sha256": staged["plan_sha256"],
+              "original_verification_sha256": REVIEWED_VERIFICATION, "journal": state,
+              "boot_id": boot, "effective": effective, "staged_file_hashes": hashes,
+              "source_hashes": sources, "refresh_verifier_sha256": preview.digest(Path(__file__).read_bytes()),
+              "quiescence": report, "activation_authorized": False}
+    result["plan_sha256"] = tx.digest_record(result)
+    return result
+
+
+def finish_refresh(config, root, reviewed, answer, query, podman, legacy_inventory,
+                   lock=cfg.core_build.lock_runtime):
+    if (reviewed.get("operation") != "revalidate-fenced-checkpoint"
+            or reviewed.get("activation_authorized") is not False
+            or tx.digest_record(reviewed) != reviewed.get("plan_sha256")
+            or answer != "REVALIDATE-STAGE " + reviewed["plan_sha256"]):
+        raise Error("Post-reboot verification not authorized")
+    with lock():
+        if refresh_proposal(config, root, query, podman, legacy_inventory) != reviewed:
+            raise Error("Post-reboot verification changed after approval")
+        cfg.write_exclusive(root / REFRESH, json.dumps(reviewed, sort_keys=True).encode())
+    return {"schema": 1, "revalidation_sha256": reviewed["plan_sha256"],
+            "journal_unchanged": True, "activation_authorized": False,
+            "both_roles_blocked": True}
+
+
+def effective_reference(root, plan, staged, state, intent, sources):
+    if not os.path.lexists(root / REFRESH):
+        return intent["effective"], REVIEWED_VERIFICATION
+    refresh = rec.read_json(root / REFRESH)
+    if (refresh.get("schema") != 1 or refresh.get("operation") != "revalidate-fenced-checkpoint"
+            or tx.digest_record(refresh) != refresh.get("plan_sha256")
+            or refresh.get("original_verification_sha256") != REVIEWED_VERIFICATION
+            or refresh.get("preparation_sha256") != plan["plan_sha256"]
+            or refresh.get("stage_sha256") != staged["plan_sha256"]
+            or refresh.get("journal") != state or refresh.get("boot_id") != boot_id()
+            or refresh.get("activation_authorized") is not False
+            or refresh.get("source_hashes") != sources
+            or refresh.get("refresh_verifier_sha256") != preview.digest(Path(__file__).read_bytes())
+            or refresh.get("quiescence", {}).get("quiescent") is not True
+            or refresh.get("staged_file_hashes") != {k: v["sha256"] for k, v in staged["configuration"].items()}):
+        raise Error("Post-reboot verification receipt mismatch; do not replay")
+    same_policy(intent["effective"], refresh["effective"])
+    return refresh["effective"], refresh["plan_sha256"]
+
+
 def proposal(config, root, query, podman, system_query, legacy_inventory):
     plan, staged, state = stage.read_stage(root)
     intent, sources = completion(root, plan, staged, state)
@@ -159,7 +295,8 @@ def proposal(config, root, query, podman, system_query, legacy_inventory):
         return True
     check()
     hashes = captured_files(root, plan, staged)
-    effective = reverify_effective(config, staged, query, intent["effective"])
+    reference, verification_digest = effective_reference(root, plan, staged, state, intent, sources)
+    effective = reverify_effective(config, staged, query, reference)
     backup = backups(root, plan, check, podman)
     build = build_evidence.check(podman)
     hardware, blockers = install_checks.hardware(system_query, staged["mode"])
@@ -181,11 +318,12 @@ def proposal(config, root, query, podman, system_query, legacy_inventory):
     reverify_effective(config, staged, query, effective)
     if completion(root, plan, staged, state) != (intent, sources):
         raise Error("Completed staging evidence changed")
-    if tx.Journal(root, plan["plan_sha256"]).read() != state:
-        raise Error("Journal changed during review")
+    if (tx.Journal(root, plan["plan_sha256"]).read() != state
+            or effective_reference(root, plan, staged, state, intent, sources) != (reference, verification_digest)):
+        raise Error("Journal or effective reference changed during review")
     result = {"schema": 1, "operation": "review-staged-activation",
               "preparation_sha256": plan["plan_sha256"], "stage_sha256": staged["plan_sha256"],
-              "verification_sha256": REVIEWED_VERIFICATION, "journal": state,
+              "verification_sha256": verification_digest, "journal": state,
               "staged_file_hashes": hashes, "effective": effective, "backups": backup,
               "generated_fragment_verification": "exact previously independently verified bytes; no fresh Quadlet regeneration",
               "build_evidence": build, "hardware": hardware, "blockers": blockers,
