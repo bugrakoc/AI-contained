@@ -56,6 +56,21 @@ class WheelTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             installer.inspect_wheels([self.wheel])
 
+    def test_conflicting_wheel_installation_paths(self):
+        other = self.wheel.with_name("other.whl")
+        self.make(["shared/module.py"])
+        with zipfile.ZipFile(other, "w") as archive:
+            archive.writestr("shared/module.py", b"conflict")
+        with self.assertRaises(RuntimeError):
+            installer.inspect_wheels([self.wheel, other])
+        with zipfile.ZipFile(other, "w") as archive:
+            archive.writestr("shared/other.py", b"separate")
+        installer.inspect_wheels([self.wheel, other])
+        with zipfile.ZipFile(other, "w") as archive:
+            archive.writestr("shared", b"not a directory")
+        with self.assertRaises(RuntimeError):
+            installer.inspect_wheels([self.wheel, other])
+
     def test_expansion_bound(self):
         self.make(["module.py"])
         with patch.object(installer, "MAX_EXPANDED", 1), self.assertRaises(RuntimeError):
