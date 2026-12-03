@@ -1,0 +1,185 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""M3.4 APT v1 host operations; no activation authority."""
+import json
+import os
+from pathlib import Path
+import tempfile
+
+from lifecycle import core_build, execution_build as old, migration_diagnostics
+from lifecycle import package_apt as apt, package_operations as common, package_review, preview
+
+Error=core_build.BuildError
+ROOT=preview.ROOT
+HELPER="execution/package-apt-v1.py"
+RECIPE=b"""ARG BASE_IMAGE
+FROM \x24{BASE_IMAGE}
+USER 0:0
+COPY install.py /opt/ai-contained/package-apt-v1.py
+RUN python -I /opt/ai-contained/package-apt-v1.py install
+USER 1001:0
+"""
+
+
+def inputs():
+    result=common.inputs()
+    for path in ("lifecycle/package_apt.py","lifecycle/package_apt_operations.py",HELPER):
+        result[path]=preview.digest((ROOT/path).read_bytes())
+    result["apt_recipe"]=preview.digest(RECIPE)
+    return result
+
+
+def acquisition_plan(value,evidence,observed,source=inputs):
+    if (observed.get("single_healthy_deployment") is not True
+            or observed.get("permitted_role")!="new"
+            or observed.get("transaction_integrity")!="verified"
+            or observed.get("guard_integrity")!="verified"
+            or not isinstance(observed.get("transaction"),dict)):
+        raise Error("A healthy verified M3 transaction is required")
+    apt.exact_rows(value)
+    review=package_review.plan_report(value,evidence,inputs=source)
+    return common.seal({"schema":1,"operation":"apt-acquisition-v1",
+        "review":review,"transaction":observed["transaction"],
+        "acquisition":{"network":"pasta","pull":"never","archive_limit_bytes":apt.MAX_BYTES,
+            "sources":["https://deb.debian.org/debian trixie main",
+                       "https://deb.debian.org/debian trixie-updates main",
+                       "https://deb.debian.org/debian-security trixie-security main"],
+            "signed_index_required":True,"additions_only":True,
+            "dependencies":"operator-supplied exact lock; verify simulation before download"},
+        "activation_authorized":False})
+
+
+def lock_bytes(plan):
+    return (json.dumps(plan["review"]["lock"],sort_keys=True,separators=(",",":"))+"\n").encode("ascii")
+
+
+def verify_bundle(bundle,plan):
+    old.directory(bundle)
+    if {p.name for p in bundle.iterdir()}!={"lock.json","debs"}:
+        raise Error("Unexpected APT bundle layout")
+    if old.regular(bundle/"lock.json",package_review.MAX_INPUT)!=lock_bytes(plan):
+        raise Error("APT lock changed")
+    return apt.verify_archives(bundle/"debs",plan["review"]["lock"])
+
+
+def cached(root,plan):
+    common.private_root(root)
+    slot=common.slot_path(root,plan)
+    old.private(slot)
+    if {p.name for p in slot.iterdir()}-{"bundle","acquisition.json","build.json"}:
+        raise Error("Unexpected APT slot contents")
+    evidence=verify_bundle(slot/"bundle",plan)
+    if old.read_json(slot/"acquisition.json")!={"schema":1,"plan":plan,"bundle":evidence}:
+        raise Error("APT acquisition receipt differs from verified bundle")
+    return slot,evidence
+
+
+def build_plan(root,plan):
+    _,evidence=cached(root,plan)
+    body={"schema":1,"operation":"offline-apt-derivative-v1","acquisition":plan,
+          "bundle":evidence,"network":"none","pull":"never",
+          "activation_authorized":False,"maintainer_scripts":"May execute as container root during offline build"}
+    body["candidate"]="localhost/ai-contained-execution:apt-v1-"+core_build.canonical(body)[:24]
+    return common.seal(body)
+
+
+def helper(plan):
+    data=(ROOT/HELPER).read_bytes()
+    if preview.digest(data)!=plan["review"]["inputs"][HELPER]:
+        raise Error("APT helper source changed")
+    return data
+
+
+def acquire(root,review,ask,show,*,interactive,runner=common.execute,lock=migration_diagnostics.lock_runtime):
+    if not interactive:
+        raise Error("Interactive operator approval required")
+    plan=review()
+    common.approve(plan,"ACQUIRE-APT",ask,show,interactive=interactive)
+    with lock():
+        if review()!=plan:
+            raise Error("APT plan changed after approval")
+        common.private_root(root,create=True)
+        slot=common.slot_path(root,plan)
+        if os.path.lexists(slot):
+            raise Error("APT bundle exists; no overwrite")
+        stage=Path(tempfile.mkdtemp(prefix="apt-stage-",dir=root))
+        bundle=stage/"bundle"
+        bundle.mkdir(mode=0o700)
+        (bundle/"debs").mkdir(mode=0o700)
+        (bundle/"lock.json").write_bytes(lock_bytes(plan))
+        # Helper is in a separate read-only mount. APT runs as mapped
+        # container root only, with no host state or persistent volumes.
+        source=stage/"acquire.py"
+        source.write_bytes(helper(plan))
+        runner("run","--rm","--name","ai-contained-"+stage.name,
+               "--pull=never","--network=pasta","--user=0:0",
+               "--cap-drop=all","--cap-add=CHOWN","--cap-add=DAC_OVERRIDE",
+               "--cap-add=FOWNER","--cap-add=SETUID","--cap-add=SETGID",
+               "--security-opt=no-new-privileges","--http-proxy=false",
+               "--memory=2g","--memory-swap=2g","--pids-limit=128",
+               "--volume",str(bundle)+":/bundle:rw,Z",
+               "--volume",str(source)+":/opt/ai-contained/apt-acquire-v1.py:ro,Z",
+               "--entrypoint","python",plan["review"]["base"]["image_id"],
+               "-I","/opt/ai-contained/apt-acquire-v1.py","acquire")
+        evidence=verify_bundle(bundle,plan)
+        if review()!=plan or os.path.lexists(slot):
+            raise Error("APT acquisition inputs changed; staging retained")
+        source.unlink()
+        old.write_json(stage/"acquisition.json",{"schema":1,"plan":plan,"bundle":evidence})
+        for path in (bundle/"lock.json",*(bundle/"debs").iterdir()):
+            with path.open("rb") as stream:
+                os.fsync(stream.fileno())
+        for path in (bundle/"debs",bundle,stage):
+            common.fsync_dir(path)
+        stage.rename(slot)
+        common.fsync_dir(root)
+        show({"acquisition_complete":True,"bundle":evidence,
+              "acquisition_plan_sha256":plan["plan_sha256"],"activation_authorized":False})
+
+
+def build(root,review,ask,show,query,exists,*,interactive,runner=common.execute,
+          lock=migration_diagnostics.lock_runtime):
+    if not interactive:
+        raise Error("Interactive operator approval required")
+    acquisition=review()
+    plan=build_plan(root,acquisition)
+    common.approve(plan,"BUILD-APT",ask,show,interactive=interactive)
+    with lock():
+        if review()!=acquisition or build_plan(root,acquisition)!=plan:
+            raise Error("APT build inputs changed after approval")
+        slot,_=cached(root,acquisition)
+        if exists(plan["candidate"]) or os.path.lexists(slot/"build.json"):
+            raise Error("APT candidate or receipt exists")
+        base=acquisition["review"]["base"]["image_id"]
+        config,_=common.image_config(query,base)
+        with tempfile.TemporaryDirectory(prefix="ai-contained-apt-build-") as tmp:
+            stage=Path(tmp)/"context"
+            stage.mkdir(mode=0o700)
+            (stage/"install.py").write_bytes(helper(acquisition))
+            (stage/"Containerfile").write_bytes(RECIPE)
+            iid=Path(tmp)/"image-id"
+            runner("build","--pull=never","--network=none","--http-proxy=false",
+                   "--no-cache","--layers=false","--rm=true","--force-rm=true",
+                   "--platform","linux/amd64","--memory=2g","--memory-swap=2g",
+                   "--iidfile",str(iid),"--build-arg","BASE_IMAGE="+base,
+                   "--volume",str(slot/"bundle")+":/bundle:ro,Z",
+                   "--label","io.ai-contained.component=execution",
+                   "--label","io.ai-contained.package-plan="+plan["plan_sha256"],
+                   "--tag",plan["candidate"],"--file",str(stage/"Containerfile"),str(stage))
+            image=preview.normalize_id(old.regular(iid,256).decode("ascii").strip())
+            info=core_build.image_info(query,plan["candidate"])
+            if (preview.normalize_id(info["id"]),info["os"],info["arch"])!=(image,"linux","amd64"):
+                raise Error("APT candidate identity mismatch")
+            if core_build.image_info(query,image)!=info:
+                raise Error("APT immutable candidate identity mismatch")
+            candidate,labels=common.image_config(query,image)
+            if (candidate!=config or labels.get("io.ai-contained.component")!="execution"
+                    or labels.get("io.ai-contained.package-plan")!=plan["plan_sha256"]):
+                raise Error("APT candidate configuration changed")
+            if (review()!=acquisition or build_plan(root,acquisition)!=plan
+                    or common.image_config(query,base)[0]!=config):
+                raise Error("APT build inputs changed during build")
+        record={"schema":1,"kind":"local-package-build-record","plan":plan,"output_image_id":image,
+                "runtime_validated":False,"independent_attestation":False,"activation_authorized":False}
+        old.write_json(slot/"build.json",record)
+        common.fsync_dir(slot)
+        show(record)
