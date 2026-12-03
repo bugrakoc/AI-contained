@@ -155,7 +155,9 @@ def inventory(root, legacy_root):
         path = root / name
         if name == ownership.DIRECTORY:
             continue
-        if name in owned_stages and not name.startswith("apt-resolve-"):
+        if name in owned_stages and (not name.startswith("apt-resolve-")
+                                      or owned_stages[name]["phase"] != "published"
+                                      and not os.path.lexists(path / "resolution.json")):
             # Only journal-verified names are classified as owned. No deletion.
             continue
         if HASH.fullmatch(name):

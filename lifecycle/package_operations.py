@@ -188,7 +188,7 @@ def execute(*args):
     except (OSError, subprocess.TimeoutExpired):
         raise Error("Package Podman operation interrupted or unavailable") from None
     if result.returncode:
-        raise Error("Package Podman operation failed; inspect owned staging resources")
+        raise ownership.RunnerFailed("Package Podman operation failed; use cache clean --dry-run")
 
 
 def acquire(root, review, ask, show, *, interactive, runner=execute,

@@ -1,0 +1,298 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Abort, clean, retry. No operation resumption or publication reconciliation.
+
+Only private, identity-bound disposable stages and exact stopped run
+containers are eligible. Complete receipts, archive slots, images and
+persistent data are not deleted by this checkpoint. All callers hold
+the canonical lifecycle lock during observation/mutation.
+"""
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+
+from lifecycle import cache_inventory as inventory, cache_ownership as own
+from lifecycle import core_build, migration_diagnostics, migration_quiescence as quiet
+from lifecycle import package_operations as ops, package_review
+
+Error = core_build.BuildError
+MAX_TREE = 4096
+MAX_DEPTH = 12
+MAX_CONTAINERS = 1024
+
+def stopped_container(root, row, query, exists):
+    cid = row["container_id"]
+    if not cid:
+        return None, "No immutable container ID retained; preserve resources"
+    if not exists("container", cid):
+        return None, "Recorded container absent; process quiescence not established"
+    fmt = ('{"Id":{{json .ID}},"Name":{{json .Name}},'
+           '"Config":{"Labels":{{json .Config.Labels}}},'
+           '"State":{{json .State}},"Mounts":{{json .Mounts}},'
+           '"RestartPolicy":{{json .HostConfig.RestartPolicy.Name}}}')
+    raw = query("container", "inspect", "--format", fmt, cid)
+    if len(raw) > 1024 * 1024:
+        raise Error("Unexpected container inspection size")
+    try:
+        data = json.loads(raw, object_pairs_hook=package_review.unique_object,
+                          parse_constant=lambda _: package_review.fail("Invalid inspect JSON constant"))
+        if (data["Id"] != cid or data["Name"].removeprefix("/") != row["container"]
+                or data["Config"]["Labels"].get(own.LABEL) != row["id"]):
+            return None, "Container ID, name or ownership label differs"
+        state = data["State"]
+        if data["RestartPolicy"] not in ("", "no"):
+            return None, "Container restart policy is not disabled"
+        if (state["Status"] not in ("exited", "stopped")
+                or any(state.get(key) is not False for key in ("Running", "Paused", "Restarting"))
+                or type(state.get("Pid")) is not int or state["Pid"] != 0):
+            return None, "Container is not verified stopped"
+        stage = root / row["stage"]
+        expected = {(str(stage / "bundle"), "/bundle")}
+        if row["kind"] == "apt-acquire":
+            expected.add((str(stage / "acquire.py"), "/opt/ai-contained/apt-acquire-v1.py"))
+        elif row["kind"] == "apt-resolve":
+            expected.add((str(stage / "resolve.py"), "/opt/ai-contained/apt-resolve-v1.py"))
+        mounts = data["Mounts"]
+        if (not isinstance(mounts, list) or len(mounts) != len(expected)
+                or any(m.get("Type") != "bind" for m in mounts)
+                or {(m["Source"], m["Destination"]) for m in mounts} != expected):
+            return None, "Container mount layout differs; preserve resources"
+    except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
+        return None, "Unexpected container inspection; preserve resources"
+    return {"container_id": cid, "container_name": row["container"],
+            "state": state["Status"], "bind_mounts": [list(x) for x in sorted(expected)]}, None
+
+
+def mount_id(fd):
+    # Linux mount IDs distinguish same-device bind mounts too.
+    with open("/proc/self/fdinfo/" + str(fd), encoding="ascii") as stream:
+        for line in stream:
+            if line.startswith("mnt_id:"):
+                return int(line.split()[1])
+    raise Error("Filesystem mount identity unavailable")
+
+
+def tree(stage, expected):
+    """Bounded metadata snapshot; no symlinks, hardlinks or mount crossing."""
+    if not shutil.rmtree.avoids_symlink_attacks:
+        raise Error("Safe directory removal unavailable")
+    parent = os.open(stage.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    rows = []
+    def visit(fd, relative, mount, depth):
+        if depth > MAX_DEPTH or len(rows) >= MAX_TREE:
+            raise Error("Disposable stage tree exceeds cleanup limit")
+        info = os.fstat(fd)
+        if (info.st_uid != os.getuid() or info.st_mode & 0o022
+                or mount_id(fd) != mount):
+            raise Error("Unsafe stage owner, permissions or mount")
+        directory = stat.S_ISDIR(info.st_mode)
+        if not directory and (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1):
+            raise Error("Unsafe disposable stage entry")
+        rows.append([relative, info.st_dev, info.st_ino, info.st_mode,
+                     info.st_size, info.st_mtime_ns, info.st_ctime_ns])
+        if directory:
+            with os.scandir(fd) as entries:
+                names = []
+                for entry in entries:
+                    if len(names) >= MAX_TREE:
+                        raise Error("Disposable stage tree exceeds cleanup limit")
+                    names.append(entry.name)
+            for name in sorted(names):
+                # O_PATH avoids opening devices/FIFOs and permits fstat.
+                child = os.open(name, os.O_PATH | os.O_NOFOLLOW, dir_fd=fd)
+                try:
+                    kind = os.fstat(child).st_mode
+                    if stat.S_ISDIR(kind):
+                        real = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+                        try:
+                            if os.fstat(real) != os.fstat(child):
+                                raise Error("Disposable stage directory changed")
+                            visit(real, relative + "/" + name, mount, depth + 1)
+                        finally:
+                            os.close(real)
+                    else:
+                        visit(child, relative + "/" + name, mount, depth + 1)
+                finally:
+                    os.close(child)
+    try:
+        fd = os.open(stage.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+        try:
+            info = os.fstat(fd)
+            if [info.st_dev, info.st_ino] != expected:
+                raise Error("Disposable stage identity changed")
+            visit(fd, ".", mount_id(parent), 0)
+        finally:
+            os.close(fd)
+    finally:
+        os.close(parent)
+    return {"entries": len(rows), "tree_sha256": core_build.canonical(rows)}
+
+
+def consumers(stage, query, allowed=()):
+    # Inspect every local container, including external storage/build
+    # containers. An uninspectable external container blocks deletion.
+    def ids():
+        rows = query("ps", "--all", "--external", "--no-trunc", "--format", "{{.ID}}").splitlines()
+        if (len(rows) > MAX_CONTAINERS or len(set(rows)) != len(rows)
+                or any(not own.HASH.fullmatch(row) for row in rows)):
+            raise Error("Invalid local container inventory")
+        return set(rows)
+    before = ids()
+    matches = set()
+    for cid in sorted(before):
+        if cid in allowed:
+            continue
+        mounts = json.loads(query("container", "inspect", "--format", "{{json .Mounts}}", cid))
+        if mounts is None:
+            mounts = []
+        if not isinstance(mounts, list):
+            raise Error("Unknown container mount inventory")
+        for mount in mounts:
+            if not isinstance(mount, dict):
+                raise Error("Unknown container mount")
+            if mount.get("Type") == "bind":
+                source = mount.get("Source")
+                if not isinstance(source, str) or not Path(source).is_absolute():
+                    raise Error("Unknown bind mount source")
+                resolved = Path(source).resolve()
+                if quiet.overlaps(source, stage) or quiet.overlaps(resolved, stage):
+                    matches.add(cid)
+            elif mount.get("Type") not in ("volume", "tmpfs"):
+                raise Error("Unknown container mount type")
+    if ids() != before:
+        raise Error("Container inventory changed during cleanup preview")
+    return len(matches)
+
+
+def stage_action(root, row, query, exists, removable):
+    stage = root / row["stage"]
+    phase = row["phase"]
+    cleanup = row.get("stage_cleanup", "none")
+    if row["schema"] != 2:
+        return None, "Earlier ownership schema retained"
+    if cleanup == "done":
+        return None, None
+    if phase == "intent":
+        return None, "Unbound intent retained"
+    if phase == "published" and not row["kind"].endswith("-build"):
+        return None, None
+    if row["observation"] == "publication-pending":
+        return None, "Already published archive slot retained; no reconciliation"
+    if phase == "running" and row["boot_id"] == own.boot_id():
+        return None, "Interrupted runner may still be active; stage retained until reboot"
+    if phase != "published" and os.path.lexists(stage / "resolution.json"):
+        return None, "Resolution receipt retained; no reconciliation"
+    if os.path.lexists(stage / "acquisition.json"):
+        return None, "Acquisition receipt retained; no reconciliation"
+    # A completed receipt is durable evidence even when the operation did
+    # not advance its journal. Candidate/image cleanup is separate.
+    if row["kind"].endswith("-build") and phase != "published":
+        slot = root / row["slot"]
+        if os.path.lexists(slot / "build.json") or exists("image", row["candidate"]):
+            return None, "Build receipt or candidate exists; preserve evidence and context"
+    if row["container"]:
+        cid = row["container_id"]
+        if exists("container", row["container"]) and not removable:
+            return None, "Named container still exists or identity unverified"
+        if cid and exists("container", cid) and not removable:
+            return None, "Recorded container still exists or identity unverified"
+    if cleanup == "started" and row["observation"] == "cleanup-pending":
+        return {"action": "finish-stage-cleanup", "stage": row["stage"]}, None
+    if row["observation"] != "identity-matches":
+        return None, "Disposable stage identity unavailable"
+    if consumers(stage, query, allowed=(() if not removable else (removable["container_id"],))):
+        return None, "Container bind consumer overlaps disposable stage"
+    return dict(tree(stage, row["stage_identity"]), action="remove-stage",
+                stage=row["stage"], stage_identity=row["stage_identity"]), None
+
+
+def plan(root, query, exists):
+    body = {"schema": 1, "operation": "scoped-cache-clean-v1",
+            "actions": [], "retained": [], "blockers": [],
+            "persistent_data_deletion_authorized": False,
+            "archive_deletion_authorized": False, "activation_authorized": False}
+    if not os.path.lexists(root):
+        return ops.seal(body)
+    ops.private_root(root)
+    rows, blockers = own.records(root)
+    body["blockers"] = blockers
+    for row in rows:
+        action = {"operation_id": row["id"], "record_sha256": row["record_sha256"]}
+        removable = None
+        if (row["phase"] != "published" and row["container_id"]
+                and exists("container", row["container_id"])):
+            removable, reason = stopped_container(root, row, query, exists)
+            if removable:
+                body["actions"].append(dict(action, action="remove-stopped-container", resource=removable))
+            else:
+                body["retained"].append(dict(action, reason=reason))
+        try:
+            stage, reason = stage_action(root, row, query, exists, removable)
+            if stage:
+                body["actions"].append(dict(action, **stage))
+            elif reason:
+                body["retained"].append(dict(action, reason=reason))
+        except (OSError, Error, ValueError, TypeError, KeyError, RuntimeError):
+            body["retained"].append(dict(action, reason="Stage safety or consumer verification failed"))
+    return ops.seal(body)
+
+
+def apply_stage(root, row, action, query, exists):
+    current, _ = stage_action(root, row, query, exists, None)
+    expected = {k: v for k, v in action.items() if k not in ("operation_id", "record_sha256")}
+    if current != expected:
+        raise Error("Disposable stage or consumers changed before cleanup")
+    stage = root / row["stage"]
+    if row["stage_cleanup"] == "none":
+        row = own.mark_stage_cleanup(root, row, "started")
+    if action["action"] == "remove-stage":
+        # Recheck immediately before removal; rmtree uses fd-relative
+        # traversal on Linux. No arbitrary concurrent same-UID writers
+        # are within this cooperative lock's security boundary.
+        if consumers(stage, query) or tree(stage, row["stage_identity"]) != {
+                k: action[k] for k in ("entries", "tree_sha256")}:
+            raise Error("Disposable stage changed after cleanup intent")
+        shutil.rmtree(stage)
+        own.fsync_dir(root)
+    if os.path.lexists(stage):
+        raise Error("Disposable stage removal not verified")
+    own.mark_stage_cleanup(root, row, "done")
+
+
+def run(root, query, exists, host_check, ask, show, *, interactive, dry_run=False,
+        lock=migration_diagnostics.lock_runtime):
+    if not dry_run and not interactive:
+        raise Error("Interactive operator approval required")
+    with lock():
+        host_check()
+        reviewed = plan(root, query, exists)
+    if dry_run or not reviewed["actions"]:
+        show(dict(reviewed, read_only=True))
+        return 0
+    ops.approve(reviewed, "CLEAN-CACHE", ask, show, interactive=interactive)
+    with lock():
+        host_check()
+        if plan(root, query, exists) != reviewed:
+            raise Error("Cache cleanup plan changed after approval")
+        completed = []
+        for action in reviewed["actions"]:
+            rows, _ = own.records(root)
+            row = next((r for r in rows if r["id"] == action["operation_id"]), None)
+            if row is None or row["record_sha256"] != action["record_sha256"]:
+                raise Error("Cleanup operation identity changed")
+            if action["action"] == "remove-stopped-container":
+                resource, _ = stopped_container(root, row, query, exists)
+                if resource != action["resource"]:
+                    raise Error("Stopped container changed before cleanup")
+                cid = resource["container_id"]
+                query("container", "rm", cid)
+                if exists("container", cid):
+                    raise Error("Container removal not verified")
+            else:
+                apply_stage(root, row, action, query, exists)
+            completed.append({"operation_id": row["id"], "action": action["action"]})
+        show({"schema": 1, "plan_sha256": reviewed["plan_sha256"],
+              "completed": completed, "remaining": plan(root, query, exists),
+              "activation_authorized": False})
+    return 0

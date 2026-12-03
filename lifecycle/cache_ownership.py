@@ -23,7 +23,19 @@ HASH = re.compile(r"[0-9a-f]{64}")
 PREFIX = {"python-acquire": "stage-", "apt-acquire": "apt-stage-",
           "apt-resolve": "apt-resolve-", "python-build": "build-stage-",
           "apt-build": "build-stage-"}
-PHASES = ("intent", "staged", "running", "returned", "published")
+PHASES = ("intent", "staged", "running", "returned", "published", "failed")
+BOOT = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+
+
+class RunnerFailed(Error):
+    """A synchronous Podman subprocess returned a nonzero exit status."""
+
+
+def boot_id():
+    value = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    if not BOOT.fullmatch(value):
+        raise Error("Unable to establish current boot identity")
+    return value
 MAX_OPERATIONS = 1024
 
 
@@ -74,10 +86,18 @@ def validate(record, operation_id):
     fields = {"schema", "id", "kind", "phase", "plan_sha256", "stage",
               "stage_identity", "slot", "container", "candidate", "image_id",
               "record_sha256"}
-    if not isinstance(record, dict) or set(record) != fields:
+    if not isinstance(record, dict) or type(record.get("schema")) is not int:
         raise Error("Invalid operation record fields")
+    schema = record["schema"]
+    if schema == 2:
+        fields |= {"boot_id", "stage_cleanup"}
+    if schema not in (1, 2) or set(record) != fields:
+        raise Error("Invalid operation record fields")
+    if schema == 2 and (not isinstance(record["boot_id"], str) or not BOOT.fullmatch(record["boot_id"])
+                        or record["stage_cleanup"] not in ("none", "started", "done")):
+        raise Error("Invalid operation cleanup metadata")
     body = {k: v for k, v in record.items() if k != "record_sha256"}
-    if record != seal(body) or type(record["schema"]) is not int or record["schema"] != 1:
+    if record != seal(body):
         raise Error("Invalid operation record digest or schema")
     if not isinstance(operation_id, str) or not IDENTITY.fullmatch(operation_id) or record["id"] != operation_id:
         raise Error("Invalid operation identity")
@@ -112,6 +132,9 @@ def validate(record, operation_id):
         if (record["slot"] != slot or record["container"] != "ai-contained-op-" + operation_id
                 or record["candidate"] is not None or record["image_id"] is not None):
             raise Error("Invalid acquisition or resolution resource identity")
+    if schema == 2 and record["stage_cleanup"] != "none":
+        if phase == "intent" or (phase == "published" and not kind.endswith("-build")):
+            raise Error("Invalid disposable-stage cleanup phase")
     return record
 
 
@@ -155,7 +178,8 @@ class Operation:
         operation_id = secrets.token_hex(16)
         build = kind.endswith("-build")
         digest = plan["plan_sha256"]
-        self.record = seal({"schema": 1, "id": operation_id, "kind": kind,
+        self.record = seal({"schema": 2, "boot_id": boot_id(), "stage_cleanup": "none",
+                            "id": operation_id, "kind": kind,
                             "phase": "intent", "plan_sha256": digest,
                             "stage": PREFIX[kind] + operation_id, "stage_identity": None,
                             "slot": plan["acquisition"]["plan_sha256"] if build else
@@ -176,7 +200,9 @@ class Operation:
         self.advance("staged", stage_identity=identity(self.stage))
 
     def advance(self, phase, **changes):
-        if PHASES.index(phase) != PHASES.index(self.record["phase"]) + 1:
+        if (self.record["phase"], phase) not in {
+                ("intent", "staged"), ("staged", "running"), ("running", "returned"),
+                ("running", "failed"), ("returned", "published")}:
             raise Error("Invalid operation transition")
         body = {k: v for k, v in self.record.items() if k != "record_sha256"}
         body.update(changes, phase=phase)
@@ -199,7 +225,11 @@ class Operation:
         else:
             raise Error("Operation runner mismatch")
         self.advance("running")
-        runner(*args)
+        try:
+            runner(*args)
+        except RunnerFailed:
+            self.advance("failed")
+            raise
         self.advance("returned")
 
     def published(self, image=None):
@@ -248,7 +278,14 @@ def records(root):
                 if row["container"] is None or not HASH.fullmatch(container_id):
                     raise Error("Invalid operation container identity")
             state = "intent-only"
-            if row["stage_identity"] is not None:
+            cleanup = row.get("stage_cleanup", "none")
+            if cleanup == "done":
+                if os.path.lexists(stage):
+                    raise Error("Cleaned stage path reappeared")
+                state = "stage-cleaned"
+            elif cleanup == "started" and not os.path.lexists(stage):
+                state = "cleanup-pending"
+            elif row["stage_identity"] is not None:
                 if os.path.lexists(stage):
                     if identity(stage) != row["stage_identity"]:
                         raise Error("Operation stage identity changed")
@@ -261,48 +298,29 @@ def records(root):
                     raise Error("Operation stage missing")
             elif os.path.lexists(stage):
                 state = "unbound-stage"
-            if row["phase"] == "published" and row["kind"].endswith("-build"):
+            if (row["phase"] == "published" and row["kind"].endswith("-build")
+                    and cleanup == "none"):
                 image_identity(stage, row["image_id"])
             result = dict(row, observation=state, container_id=container_id,
                           cleanup_eligible=False)
             rows.append(result)
-            if row["phase"] != "published":
+            if row["phase"] != "published" and cleanup != "done":
                 blockers.append("Unresolved owned operation: " + operation_id)
         except (OSError, Error, ValueError, TypeError, UnicodeError, RecursionError):
             blockers.append("Invalid operation record or resource: " + operation_id)
     return rows, blockers
 
 
-def reconcile(root, row, target, image_id):
-    """Finalize a returned operation after external publication verification.
-
-    Caller must hold the canonical lifecycle lock and verify the receipt
-    (and build image, if applicable) immediately before this call.
-    """
-    operation_id = row["id"]
-    path = journal(root) / (operation_id + ".json")
-    previous = read(path, operation_id)
-    if previous["record_sha256"] != row["record_sha256"] or previous["phase"] != "returned":
-        raise Error("Operation publication state changed")
-    kind = previous["kind"]
-    expected = previous["slot"] if kind.endswith(("-acquire", "-build")) else previous["stage"]
-    if target != expected:
-        raise Error("Publication recovery target differs")
-    stage = root / previous["stage"]
-    if kind.endswith("-acquire"):
-        if os.path.lexists(stage):
-            raise Error("Unpublished stage still exists")
-        stage = root / target
-    if identity(stage) != previous["stage_identity"]:
-        raise Error("Publication recovery stage identity differs")
-    # Receipts are never rewritten. Re-establish directory durability before
-    # advancing a record that may have been interrupted after publication.
-    old.private(root / target)
-    fsync_dir(root / target)
-    if kind.endswith("-build"):
-        image_identity(stage, image_id, sync=True)
-    fsync_dir(stage)
-    fsync_dir(root)
+def mark_stage_cleanup(root, row, state):
+    """Persist cleanup intent/result, never advance a failed operation."""
+    path = journal(root) / (row["id"] + ".json")
+    previous = read(path, row["id"])
+    if previous["record_sha256"] != row["record_sha256"]:
+        raise Error("Operation changed before cleanup")
+    if previous["schema"] != 2 or (previous["stage_cleanup"], state) not in {
+            ("none", "started"), ("started", "done")}:
+        raise Error("Invalid cleanup transition")
     body = {k: v for k, v in previous.items() if k != "record_sha256"}
-    updated = validate(seal(dict(body, phase="published", image_id=image_id)), operation_id)
+    updated = validate(seal(dict(body, stage_cleanup=state)), row["id"])
     write(path, updated, previous)
+    return updated

@@ -155,3 +155,47 @@ validation. It never starts application services or modifies SELinux.
 Native execution remains an operator gate.
 
 Exact checkpoint 2c implementation CI: [396/396 tests](https://github.com/bugrakoc/AI-contained/actions/runs/47201429395), 21.682s, revision 048732200093b674c0687bb29723004a6c24cb96. All 377 pre-checkpoint-2 tests retained, 19 new tests total. Native Fedora operator gate remains open. The branch diff from 918a347fcf886344508c9ff2eeac3b3385249c18 is limited to package/cache lifecycle code, CLI, tests, documentation and the isolated probe; historical core_build.py, execution_build.py, preview.py, migration evidence and old Execution inputs are unchanged. No claim of a complete M3.5 readiness review: verified reuse policy and overrides, bounded retention, disposable archive/stage cleanup, builder-resource recovery, diagnostics, real new package operations and full native regression remain outstanding. No deletion authority for existing M3.4 or unknown resources. No M3.6 changes.
+
+## Revised checkpoint 2 / checkpoint 3a — abort, clean, retry
+
+Operator accepted the simplified design after Fedora ran 396/396 tests in
+10.042s at 15bf9562d735b6f164557a74cb388c407c25356a. Historical cache status
+matched all expected fields (193107 archive bytes, no blockers, both slots
+and APT resolution protected). The earlier probe was cancelled before
+approval and did not create resources; no native recovery claim.
+
+The preceding publication-reconciliation workflow is superseded. Do not
+resume failed installations, migrations, acquisitions or builds. Clean
+owned disposable resources and start a fresh approved attempt. Complete
+verified archive reuse is a separate policy checkpoint. The only cache
+commands are now status, clean --dry-run and clean. The clean command
+requires fresh plan-bound approval; it shares the lifecycle lock.
+
+Schema 2 ownership records add a boot identity and independent disposable
+stage cleanup state. Record synchronous nonzero runner exits as failed;
+uncertain interruptions remain running. Never change a failed operation
+into a published operation. A cleanup intent is durable before removal;
+an interrupted cleanup can finish cleanup only, never the original
+operation. Schema 1 journals are retained conservatively. Stopped
+containers require exact CID, name, ownership label, stopped state, no
+restart policy and expected bind mounts; removal is unforced and uses
+only the immutable ID. For stages, refuse same-boot uncertain runner
+interruptions, links, special files, hardlinks, mount crossings, changed
+filesystem identities, and overlapping local Podman bind consumers.
+After reboot, an old runner cannot remain alive; still check consumers.
+A returned or known failed synchronous runner is not assumed to own
+unrelated resources. Scope is cooperative host-user operations and the
+local Podman store, not arbitrary concurrent host-user filesystem writes.
+An uninspectable external builder blocks stage cleanup.
+
+Successful acquisition slots, completed resolution proposals, candidate
+images, and original receipts remain protected. A completed build's
+temporary context can be cleaned independently of its receipt. A stage
+with a receipt or interrupted publication is retained, not reconciled.
+Archive disposal, retry/reuse, failed-image/builder cleanup and retention
+limits remain future M3.5 work, not M3.6. No global pruning or deletion
+of historical evidence. Native opt-in probe:
+python3 -B scripts/m3-cache-cleanup-probe.py
+The probe uses a separate cache and existing reviewed image, no network
+or pull, and prints exact isolated cleanup commands. No native execution
+claimed until the operator runs it.

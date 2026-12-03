@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-"""Opt-in native M3.5 stopped-container recovery probe, not a unit test.
+"""Opt-in native M3.5 stopped-container cleanup probe, not a unit test.
 
 Creates only a uniquely named throwaway container and a separate private
 temporary cache. No pull, network, build, production mount, activation,
-host policy change, or automatic deletion. Use the printed recovery CLI
+host policy change, or automatic deletion. Use the printed cleanup CLI
 with its own fresh approval to remove the exact stopped container.
 """
 import os
@@ -22,10 +22,6 @@ from lifecycle import adoption_preview, cache_ownership as own, migration_diagno
 from lifecycle import package_operations as ops
 
 
-class ProbeStopped(Exception):
-    pass
-
-
 def main():
     if len(sys.argv) != 1 or os.getuid() == 0 or not all(
             stream.isatty() for stream in (sys.stdin, sys.stdout, sys.stderr)):
@@ -34,9 +30,9 @@ def main():
     print("This creates one stopped, disposable, network-disabled probe container.")
     print("It uses the existing reviewed Execution image, no pull or build.")
     print("The isolated temporary cache and journal will remain for inspection.")
-    if input("Type CREATE-CACHE-RECOVERY-PROBE to proceed: ") != "CREATE-CACHE-RECOVERY-PROBE":
+    if input("Type CREATE-CACHE-CLEANUP-PROBE to proceed: ") != "CREATE-CACHE-CLEANUP-PROBE":
         return 1
-    cache = Path(tempfile.mkdtemp(prefix="ai-contained-cache-probe-")).resolve()
+    cache = Path(tempfile.mkdtemp(prefix="ai-contained-cache-cleanup-probe-")).resolve()
     env = dict(os.environ, XDG_CACHE_HOME=str(cache))
     root = cache / "ai-contained" / "packages-v1"
     # Reuse the normal CLI host gates, but only against the isolated cache.
@@ -54,15 +50,15 @@ def main():
         prefix = "XDG_CACHE_HOME=" + shlex.quote(str(cache)) + " " + shlex.quote(str(ROOT / "ai-contained"))
         print("Isolated probe commands (run after this script exits):", flush=True)
         print(prefix + " cache status", flush=True)
-        print(prefix + " cache recover-plan " + operation.record["id"], flush=True)
-        print(prefix + " cache recover " + operation.record["id"], flush=True)
+        print(prefix + " cache clean --dry-run", flush=True)
+        print(prefix + " cache clean", flush=True)
         def leave_stopped(*args):
             # Deliberately omit --rm for this synthetic interruption fixture.
             # A successful synchronous run exits, leaving the test container.
             subprocess.run(("podman", "--remote=false", *args),
                            check=True, timeout=90, stdin=subprocess.DEVNULL,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            raise ProbeStopped
+            raise own.RunnerFailed("Synthetic failed operation after stopped container")
         try:
             operation.run(leave_stopped, "run", "--name", operation.record["container"],
                           "--pull=never", "--network=none", "--userns=keep-id:uid=1001,gid=0",
@@ -71,8 +67,8 @@ def main():
                           "--memory=256m", "--memory-swap=256m", "--pids-limit=32",
                           "--volume", str(bundle) + ":/bundle:ro,Z",
                           "--entrypoint", "python", base, "-I", "-c", "pass")
-        except ProbeStopped:
-            print("Probe container exited; synthetic interrupted journal retained.", flush=True)
+        except own.RunnerFailed:
+            print("Probe container exited; synthetic failed journal retained.", flush=True)
             return 0
     return 1
 
