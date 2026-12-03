@@ -60,11 +60,18 @@ class WheelTests(unittest.TestCase):
         alias.symlink_to("lib", target_is_directory=True)
         marker = real / "marker"
         marker.write_text("untouched")
+        info = real / "fixture-1.0.dist-info"
+        info.mkdir()
+        (info / "METADATA").write_text("Name: fixture\nVersion: 1.0\n")
+        def discovered():
+            return list(importlib.metadata.distributions(path=[str(real), str(alias)]))
+        self.assertEqual(len(discovered()), 2)
         separate_fixture_library_aliases(base)
         self.assertFalse(alias.is_symlink())
         self.assertTrue(alias.is_dir())
         self.assertNotEqual(alias.resolve(), real.resolve())
         self.assertEqual(marker.read_text(), "untouched")
+        self.assertEqual(len(discovered()), 1)
         separate_fixture_library_aliases(base)
 
     def test_ordinary_module_layout(self):
@@ -176,7 +183,13 @@ class OfflineInstallerTests(unittest.TestCase):
             "import importlib.util, pathlib, sys\n"
             "spec=importlib.util.spec_from_file_location('fixture',sys.argv[1])\n"
             "m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m)\n"
-            "m.TARGET,m.LOCK,m.WHEELS=map(pathlib.Path,sys.argv[2:]); m.main()\n"
+            "m.TARGET,m.LOCK,m.WHEELS=map(pathlib.Path,sys.argv[2:])\n"
+            "try: m.main()\n"
+            "except RuntimeError as e:\n"
+            " if str(e)=='Duplicate installed Python distribution':\n"
+            "  import importlib.metadata as md\n"
+            "  print([(d.metadata['Name'],str(d.locate_file(''))) for d in md.distributions()],file=sys.stderr)\n"
+            " raise\n"
         )
         return subprocess.run([python, "-I", "-c", script,
                                str(ROOT / "execution/package-install-v1.py"),
