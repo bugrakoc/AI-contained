@@ -6,7 +6,7 @@ from pathlib import Path
 import tempfile
 
 from lifecycle import adoption_preview, core_build, execution_build as old, migration_diagnostics
-from lifecycle import package_apt as apt, package_operations as common, package_review, preview
+from lifecycle import package_apt as apt, package_operations as common, package_review, package_state, preview
 
 Error=core_build.BuildError
 ROOT=preview.ROOT
@@ -29,16 +29,11 @@ def inputs():
 
 
 def acquisition_plan(value,evidence,observed,source=inputs):
-    if (observed.get("single_healthy_deployment") is not True
-            or observed.get("permitted_role")!="new"
-            or observed.get("transaction_integrity")!="verified"
-            or observed.get("guard_integrity")!="verified"
-            or not isinstance(observed.get("transaction"),dict)):
-        raise Error("A healthy verified M3 transaction is required")
+    state=package_state.mode(observed)
     apt.exact_rows(value)
     review=package_review.plan_report(value,evidence,inputs=source)
     return common.seal({"schema":1,"operation":"apt-acquisition-v1",
-        "review":review,"transaction":observed["transaction"],
+        "review":review,"transaction":observed["transaction"],"deployment_state":state,
         "acquisition":{"network":"pasta","pull":"never","archive_limit_bytes":apt.MAX_BYTES,
             "sources":["https://deb.debian.org/debian trixie main",
                        "https://deb.debian.org/debian trixie-updates main",
@@ -49,12 +44,7 @@ def acquisition_plan(value,evidence,observed,source=inputs):
 
 
 def resolution_plan(value,evidence,observed,source=inputs):
-    if (observed.get("single_healthy_deployment") is not True
-            or observed.get("permitted_role")!="new"
-            or observed.get("transaction_integrity")!="verified"
-            or observed.get("guard_integrity")!="verified"
-            or not isinstance(observed.get("transaction"),dict)):
-        raise Error("A healthy verified M3 transaction is required")
+    state=package_state.mode(observed)
     request=package_review.request(value)
     if request["ecosystem"]!="apt":
         raise Error("Metadata resolution currently supports APT only")
@@ -73,7 +63,7 @@ def resolution_plan(value,evidence,observed,source=inputs):
     return common.seal({"schema":1,"operation":"apt-metadata-resolution-v1",
         "request":request,"base":{"image_id":image,"plan_sha256":digest,"platform":"linux/amd64"},
         "base_evidence_sha256":core_build.canonical(evidence),"inputs":source(),
-        "transaction":observed["transaction"],"network":"pasta","pull":"never",
+        "transaction":observed["transaction"],"deployment_state":state,"network":"pasta","pull":"never",
         "sources":["https://deb.debian.org/debian trixie main",
                    "https://deb.debian.org/debian trixie-updates main",
                    "https://deb.debian.org/debian-security trixie-security main"],
