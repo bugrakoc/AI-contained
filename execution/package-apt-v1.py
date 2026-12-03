@@ -93,6 +93,8 @@ def apt_options(tmp, online):
         "-o","Dir::Etc::sourcelist="+str(source),
         "-o","Dir::Etc::sourceparts=-",
         "-o","Dir::State::lists="+str(lists),
+        "-o","Dir::Cache::pkgcache=",
+        "-o","Dir::Cache::srcpkgcache=",
         "-o","APT::Get::AllowUnauthenticated=false",
         "-o","Acquire::AllowInsecureRepositories=false",
         "-o","Acquire::AllowDowngradeToInsecureRepositories=false",
@@ -154,12 +156,15 @@ def acquire(rows,tmp):
         signed_metadata(run("apt-cache",*opts,"show",spec),row)
     debs=BUNDLE/"debs"
     # Only the disposable output directory is writable by _apt.
+    BUNDLE.chmod(0o755)
     debs.chmod(0o1777)
     try:
         run("apt-get",*opts,"download",*specs,cwd=debs)
     finally:
         debs.chmod(0o755)
-    archive_check(rows)
+        BUNDLE.chmod(0o700)
+    for path in archive_check(rows):
+        os.chown(path,0,0,follow_symlinks=False)
     require(inventory()==before,"Acquisition changed installed packages")
 
 
