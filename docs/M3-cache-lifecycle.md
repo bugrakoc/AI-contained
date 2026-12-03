@@ -262,3 +262,31 @@ Scoped manual cleanup and stopped external compatibility gate passed.
 No probe repetition required. Automatic stage disposal, failed image
 and builder cleanup, verified cache reuse, retention limits, sanitized
 diagnostics and final M3.5 acceptance remain open. M3.6 not started.
+
+### Checkpoint 3b / 4a — operation-scoped disposal and exact cache hits
+
+New package CLI operations include a digest-bound approval envelope for
+cleanup of only resources created by that invocation. The original
+acquisition and build plan/receipt schema is unchanged. Synchronous
+success and failure invoke the same manual cleanup safety machinery
+inside the existing lock; uncertain interruptions remain protected.
+No previous operation, archive, image, persistent data or historical
+evidence is deleted automatically by this checkpoint. Cleanup refusal
+does not turn a successful build into a failure or mask an original
+package error; the separate cleanup result reports incomplete cleanup.
+The operator can explicitly specify stopped external full IDs on the
+mutating package command, with the same stopped-state and mount checks.
+
+An exact existing, complete, uniquely ownership-bound acquisition can
+be a read-only cache hit on `packages acquire` (no download or new
+approval token). CLI build/build-plan require exact current acquisition
+plan, strict receipt JSON, complete archive byte/hash/lock verification,
+current host review and unique published ownership. Build still needs
+fresh approval; its envelope binds the verified cache report, rechecked
+under lock. Prior unresolved build resources for that slot block retry.
+A completed build receipt, expired/future-dated acquisition (local
+receipt mtime, seven days), mismatch, interrupted publication, unknown
+ownership or corruption refuses reuse and never overwrites an existing
+slot. No cross-plan/source-hash fallback. Retention count/expiry
+deletion, archive/receipt separation, cache overrides, failed image
+and external builder removal remain open; this is not final M3.5.

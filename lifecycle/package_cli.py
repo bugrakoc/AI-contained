@@ -9,11 +9,15 @@ from lifecycle import package_apt_operations as apt_ops
 
 
 def run(operation, path, config, *, host_check, query, podman, exists,
-        interactive, ask, show):
+        interactive, ask, show, allow_stopped=(), container_exists=None):
     if operation not in ("request", "resolve-plan", "resolve", "plan", "acquire", "build-plan", "build"):
         raise ops.Error("Unsupported package operation")
     if operation in ("resolve", "acquire", "build") and not interactive:
         raise ops.Error("Interactive operator approval required")
+    from lifecycle import cache_cleanup, cache_reuse, migration_quiescence
+    approved = sorted(migration_quiescence.approved_ids(allow_stopped))
+    if approved and operation not in ("resolve", "acquire", "build"):
+        raise ops.Error("Stopped container exceptions apply only to mutating package operations")
     if operation == "request":
         show(review.request_report(ops.read_review(path)))
         return 0
@@ -47,12 +51,31 @@ def run(operation, path, config, *, host_check, query, podman, exists,
         show(inspect())
         return 0
     root = ops.cache_path()
+    cleanup_scope = {"scope": "newly-owned-disposable-resources-of-this-operation-only",
+                     "stopped_external_container_ids": approved,
+                     "archive_deletion_authorized": False, "image_deletion_authorized": False}
+    def cleanup(operation):
+        host_check()
+        if container_exists is None:
+            raise ops.Error("Container existence adapter unavailable")
+        cache_cleanup.finish_new(root, operation, podman,
+                                 lambda kind, ref: exists(ref) if kind == "image" else container_exists(ref),
+                                 show, approved)
     if operation == "resolve":
-        apt_ops.resolve(root, inspect, ask, show, interactive=interactive)
+        apt_ops.resolve(root, inspect, ask, show, interactive=interactive,
+                        cleanup=cleanup, cleanup_scope=cleanup_scope)
     elif operation == "build-plan":
-        show(backend.build_plan(root, inspect()))
+        plan = inspect()
+        from lifecycle import migration_diagnostics
+        with migration_diagnostics.lock_runtime():
+            if inspect() != plan:
+                raise ops.Error("Package plan changed before build preview")
+            cache_reuse.verified(root, plan, backend)
+            show(backend.build_plan(root, plan))
     elif operation == "acquire":
-        backend.acquire(root, inspect, ask, show, interactive=interactive)
+        backend.acquire(root, inspect, ask, show, interactive=interactive, reuse=True,
+                        cleanup=cleanup, cleanup_scope=cleanup_scope)
     elif operation == "build":
-        backend.build(root, inspect, ask, show, podman, exists, interactive=interactive)
+        backend.build(root, inspect, ask, show, podman, exists, interactive=interactive,
+                      reuse=True, cleanup=cleanup, cleanup_scope=cleanup_scope)
     return 0

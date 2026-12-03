@@ -5,6 +5,7 @@ No deployment operation is exposed. Only the trusted local CLI calls this
 module. A TTY is an operator interaction boundary, not proof of humanity
 against arbitrary code already running as the host user.
 """
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -70,7 +71,8 @@ def inputs():
     result = package_review.source_hashes()
     for path in ("lifecycle/package_operations.py", "lifecycle/package_cli.py",
                  "lifecycle/migration_status.py", "lifecycle/package_state.py",
-                 "lifecycle/cache_ownership.py", INSTALL):
+                 "lifecycle/cache_ownership.py", "lifecycle/cache_cleanup.py",
+                 "lifecycle/cache_reuse.py", INSTALL):
         result[path] = preview.digest((ROOT / path).read_bytes())
     result["recipe"] = preview.digest(RECIPE)
     return result
@@ -133,6 +135,11 @@ def slot_path(root, plan):
     return root / digest
 
 
+def read_receipt(path):
+    from lifecycle.cache_inventory import record
+    return record(path)
+
+
 def cached(root, plan):
     private_root(root)
     slot = slot_path(root, plan)
@@ -140,7 +147,7 @@ def cached(root, plan):
     if {p.name for p in slot.iterdir()} - {"bundle", "acquisition.json", "build.json"}:
         raise Error("Unexpected package cache contents")
     evidence = verify_bundle(slot / "bundle", plan)
-    if old.read_json(slot / "acquisition.json") != {
+    if read_receipt(slot / "acquisition.json") != {
             "schema": 1, "plan": plan, "bundle": evidence}:
         raise Error("Acquisition receipt differs from verified bundle")
     return slot, evidence
@@ -191,12 +198,49 @@ def execute(*args):
         raise ownership.RunnerFailed("Package Podman operation failed; use cache clean --dry-run")
 
 
+def approval_plan(plan, cleanup, reuse=None):
+    if cleanup is None and reuse is None:
+        return plan
+    return seal({"schema": 1, "operation": "package-operation-with-cache-v1",
+                 "package_plan": plan, "verified_bundle": reuse,
+                 "automatic_cleanup": cleanup, "activation_authorized": False})
+
+
+@contextmanager
+def disposable(operation, cleanup, show):
+    """Finish only this operation, under its existing approval and lock."""
+    try:
+        yield
+    finally:
+        if cleanup is not None:
+            try:
+                cleanup(operation)
+            except Exception:
+                # Never mask original package failure or misreport a completed
+                # build as failed because its optional cleanup was blocked.
+                show({"operation": "automatic-disposable-cleanup",
+                      "operation_id": operation.record["id"], "cleanup_complete": False,
+                      "reason": "Cleanup could not be verified; use cache clean --dry-run",
+                      "activation_authorized": False})
+
+
 def acquire(root, review, ask, show, *, interactive, runner=execute,
-            lock=migration_diagnostics.lock_runtime):
+            lock=migration_diagnostics.lock_runtime, reuse=False, cleanup=None,
+            cleanup_scope=None):
     if not interactive:
         raise Error("Interactive operator approval required")
     plan = review()
-    approve(plan, "ACQUIRE-PACKAGES", ask, show, interactive=interactive)
+    if reuse:
+        from lifecycle import cache_reuse
+        import sys
+        with lock():
+            if review() != plan:
+                raise Error("Package acquisition plan changed before cache lookup")
+            hit = cache_reuse.existing(root, plan, sys.modules[__name__])
+            if hit is not None:
+                show(hit)
+                return
+    approve(approval_plan(plan, cleanup_scope), "ACQUIRE-PACKAGES", ask, show, interactive=interactive)
     with lock():
         if review() != plan:
             raise Error("Package acquisition plan changed after approval")
@@ -205,41 +249,42 @@ def acquire(root, review, ask, show, *, interactive, runner=execute,
         if os.path.lexists(slot):
             raise Error("Package bundle already exists; no overwrite")
         operation = ownership.Operation(root, "python-acquire", plan)
-        stage = operation.stage
-        bundle = stage / "bundle"
-        bundle.mkdir(mode=0o700)
-        (bundle / "wheels").mkdir(mode=0o700)
-        (bundle / "requirements.lock").write_bytes(lock_bytes(plan))
-        # No host workspace, credentials, engine socket or GPU mounted.
-        # keep-id gives only the dedicated output directory write access.
-        operation.run(runner, "run", "--rm", "--name", operation.record["container"],
-               "--pull=never", "--network=pasta", "--userns=keep-id:uid=1001,gid=0",
-               "--user=1001:0", "--read-only", "--cap-drop=all",
-               "--security-opt=no-new-privileges", "--http-proxy=false",
-               "--memory=2g", "--memory-swap=2g", "--pids-limit=128",
-               "--tmpfs", "/tmp:rw,nodev,nosuid,size=512m",
-               "--env", "HOME=/tmp", "--env", "PIP_CONFIG_FILE=/dev/null",
-               "--volume", str(bundle) + ":/bundle:rw,Z", "--entrypoint", "python",
-               plan["review"]["base"]["image_id"], "-I", "-m", "pip", "--isolated",
-               "--disable-pip-version-check", "--no-cache-dir", "download",
-               "--no-input", "--no-deps", "--only-binary=:all:", "--require-hashes",
-               "--index-url", "https://pypi.org/simple", "--dest", "/bundle/wheels",
-               "-r", "/bundle/requirements.lock")
-        evidence = verify_bundle(bundle, plan)
-        if review() != plan or os.path.lexists(slot):
-            raise Error("Package acquisition inputs changed; staging retained")
-        old.write_json(stage / "acquisition.json", {"schema": 1, "plan": plan, "bundle": evidence})
-        for path in (bundle / "requirements.lock", *(bundle / "wheels").iterdir()):
-            with path.open("rb") as stream:
-                os.fsync(stream.fileno())
-        for path in (bundle / "wheels", bundle, stage):
-            fsync_dir(path)
-        stage.rename(slot)
-        fsync_dir(root)
-        operation.published()
-        show({"acquisition_complete": True, "bundle": evidence,
-              "acquisition_plan_sha256": plan["plan_sha256"],
-              "activation_authorized": False})
+        with disposable(operation, cleanup, show):
+            stage = operation.stage
+            bundle = stage / "bundle"
+            bundle.mkdir(mode=0o700)
+            (bundle / "wheels").mkdir(mode=0o700)
+            (bundle / "requirements.lock").write_bytes(lock_bytes(plan))
+            # No host workspace, credentials, engine socket or GPU mounted.
+            # keep-id gives only the dedicated output directory write access.
+            operation.run(runner, "run", "--rm", "--name", operation.record["container"],
+                   "--pull=never", "--network=pasta", "--userns=keep-id:uid=1001,gid=0",
+                   "--user=1001:0", "--read-only", "--cap-drop=all",
+                   "--security-opt=no-new-privileges", "--http-proxy=false",
+                   "--memory=2g", "--memory-swap=2g", "--pids-limit=128",
+                   "--tmpfs", "/tmp:rw,nodev,nosuid,size=512m",
+                   "--env", "HOME=/tmp", "--env", "PIP_CONFIG_FILE=/dev/null",
+                   "--volume", str(bundle) + ":/bundle:rw,Z", "--entrypoint", "python",
+                   plan["review"]["base"]["image_id"], "-I", "-m", "pip", "--isolated",
+                   "--disable-pip-version-check", "--no-cache-dir", "download",
+                   "--no-input", "--no-deps", "--only-binary=:all:", "--require-hashes",
+                   "--index-url", "https://pypi.org/simple", "--dest", "/bundle/wheels",
+                   "-r", "/bundle/requirements.lock")
+            evidence = verify_bundle(bundle, plan)
+            if review() != plan or os.path.lexists(slot):
+                raise Error("Package acquisition inputs changed; staging retained")
+            old.write_json(stage / "acquisition.json", {"schema": 1, "plan": plan, "bundle": evidence})
+            for path in (bundle / "requirements.lock", *(bundle / "wheels").iterdir()):
+                with path.open("rb") as stream:
+                    os.fsync(stream.fileno())
+            for path in (bundle / "wheels", bundle, stage):
+                fsync_dir(path)
+            stage.rename(slot)
+            fsync_dir(root)
+            operation.published()
+            show({"acquisition_complete": True, "bundle": evidence,
+                  "acquisition_plan_sha256": plan["plan_sha256"],
+                  "activation_authorized": False})
 
 
 def image_config(query, ref):
@@ -255,56 +300,68 @@ def image_config(query, ref):
 
 
 def build(root, review, ask, show, query, exists, *, interactive,
-          runner=execute, lock=migration_diagnostics.lock_runtime):
+          runner=execute, lock=migration_diagnostics.lock_runtime, reuse=False,
+          cleanup=None, cleanup_scope=None):
     if not interactive:
         raise Error("Interactive operator approval required")
     acquisition = review()
     plan = build_plan(root, acquisition)
-    approve(plan, "BUILD-PACKAGES", ask, show, interactive=interactive)
+    hit = None
+    if reuse:
+        from lifecycle import cache_reuse
+        import sys
+        with lock():
+            if review() != acquisition:
+                raise Error("Package plan changed before cache verification")
+            hit = cache_reuse.verified(root, acquisition, sys.modules[__name__])
+    approve(approval_plan(plan, cleanup_scope, hit), "BUILD-PACKAGES", ask, show, interactive=interactive)
     with lock():
         if review() != acquisition or build_plan(root, acquisition) != plan:
             raise Error("Package build inputs changed after approval")
+        if reuse and cache_reuse.verified(root, acquisition, sys.modules[__name__]) != hit:
+            raise Error("Verified cache changed after build approval")
         slot, _ = cached(root, acquisition)
         if exists(plan["candidate"]) or os.path.lexists(slot / "build.json"):
             raise Error("Candidate or receipt exists; no overwrite")
         base = acquisition["review"]["base"]["image_id"]
         config, _ = image_config(query, base)
         operation = ownership.Operation(root, "python-build", plan)
-        tmp = operation.stage
-        stage = Path(tmp) / "context"
-        stage.mkdir(mode=0o700)
-        script = (ROOT / INSTALL).read_bytes()
-        if preview.digest(script) != acquisition["review"]["inputs"][INSTALL]:
-            raise Error("Package installation source changed")
-        (stage / "install.py").write_bytes(script)
-        (stage / "Containerfile").write_bytes(RECIPE)
-        iid = Path(tmp) / "image-id"
-        operation.run(runner, "build", "--pull=never", "--network=none", "--http-proxy=false",
-               "--no-cache", "--layers=false", "--rm=true", "--force-rm=true",
-               "--platform", "linux/amd64", "--memory=2g", "--memory-swap=2g",
-               "--iidfile", str(iid), "--build-arg", "BASE_IMAGE=" + base,
-               "--volume", str(slot / "bundle") + ":/bundle:ro,Z",
-               "--label", "io.ai-contained.component=execution",
-               "--label", "io.ai-contained.package-plan=" + plan["plan_sha256"],
-               "--tag", plan["candidate"], "--file", str(stage / "Containerfile"), str(stage))
-        image = preview.normalize_id(old.regular(iid, 256).decode("ascii").strip())
-        info = core_build.image_info(query, plan["candidate"])
-        if (preview.normalize_id(info["id"]), info["os"], info["arch"]) != (image, "linux", "amd64"):
-            raise Error("Candidate output identity mismatch")
-        if core_build.image_info(query, image) != info:
-            raise Error("Candidate immutable identity mismatch")
-        candidate_config, labels = image_config(query, image)
-        if (candidate_config != config or labels.get("io.ai-contained.component") != "execution"
-                or labels.get("io.ai-contained.package-plan") != plan["plan_sha256"]
-                or labels.get(ownership.LABEL) != operation.record["id"]):
-            raise Error("Candidate runtime configuration or labels differ")
-        if (review() != acquisition or build_plan(root, acquisition) != plan
-                or image_config(query, base)[0] != config):
-            raise Error("Package build inputs changed during build")
-        record = {"schema": 1, "kind": "local-package-build-record", "plan": plan,
-                  "output_image_id": image, "runtime_validated": False,
-                  "independent_attestation": False, "activation_authorized": False}
-        old.write_json(slot / "build.json", record)
-        fsync_dir(slot)
-        operation.published(image)
-        show(record)
+        with disposable(operation, cleanup, show):
+            tmp = operation.stage
+            stage = Path(tmp) / "context"
+            stage.mkdir(mode=0o700)
+            script = (ROOT / INSTALL).read_bytes()
+            if preview.digest(script) != acquisition["review"]["inputs"][INSTALL]:
+                raise Error("Package installation source changed")
+            (stage / "install.py").write_bytes(script)
+            (stage / "Containerfile").write_bytes(RECIPE)
+            iid = Path(tmp) / "image-id"
+            operation.run(runner, "build", "--pull=never", "--network=none", "--http-proxy=false",
+                   "--no-cache", "--layers=false", "--rm=true", "--force-rm=true",
+                   "--platform", "linux/amd64", "--memory=2g", "--memory-swap=2g",
+                   "--iidfile", str(iid), "--build-arg", "BASE_IMAGE=" + base,
+                   "--volume", str(slot / "bundle") + ":/bundle:ro,Z",
+                   "--label", "io.ai-contained.component=execution",
+                   "--label", "io.ai-contained.package-plan=" + plan["plan_sha256"],
+                   "--tag", plan["candidate"], "--file", str(stage / "Containerfile"), str(stage))
+            image = preview.normalize_id(old.regular(iid, 256).decode("ascii").strip())
+            info = core_build.image_info(query, plan["candidate"])
+            if (preview.normalize_id(info["id"]), info["os"], info["arch"]) != (image, "linux", "amd64"):
+                raise Error("Candidate output identity mismatch")
+            if core_build.image_info(query, image) != info:
+                raise Error("Candidate immutable identity mismatch")
+            candidate_config, labels = image_config(query, image)
+            if (candidate_config != config or labels.get("io.ai-contained.component") != "execution"
+                    or labels.get("io.ai-contained.package-plan") != plan["plan_sha256"]
+                    or labels.get(ownership.LABEL) != operation.record["id"]):
+                raise Error("Candidate runtime configuration or labels differ")
+            if (review() != acquisition or build_plan(root, acquisition) != plan
+                    or image_config(query, base)[0] != config):
+                raise Error("Package build inputs changed during build")
+            record = {"schema": 1, "kind": "local-package-build-record", "plan": plan,
+                      "output_image_id": image, "runtime_validated": False,
+                      "independent_attestation": False, "activation_authorized": False}
+            old.write_json(slot / "build.json", record)
+            fsync_dir(slot)
+            operation.published(image)
+            show(record)

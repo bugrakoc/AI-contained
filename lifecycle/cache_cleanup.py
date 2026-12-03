@@ -298,7 +298,7 @@ def stage_action(root, row, query, exists, removable, allow_stopped=()):
                 approved_stopped_consumers=observed["approved_stopped_consumers"]), None
 
 
-def plan(root, query, exists, allow_stopped=()):
+def plan(root, query, exists, allow_stopped=(), only_operation=None):
     approved = sorted(quiet.approved_ids(allow_stopped))
     body = {"schema": 1, "operation": "scoped-cache-clean-v1",
             "actions": [], "retained": [], "blockers": [],
@@ -309,6 +309,15 @@ def plan(root, query, exists, allow_stopped=()):
         return ops.seal(body)
     ops.private_root(root)
     rows, blockers = own.records(root)
+    if only_operation is not None:
+        if not own.IDENTITY.fullmatch(only_operation):
+            raise Error("Invalid scoped cleanup operation ID")
+        rows = [row for row in rows if row["id"] == only_operation]
+        if len(rows) != 1:
+            raise Error("New operation ownership unavailable for cleanup")
+        # Do not treat unrelated unresolved operations as deletion targets.
+        blockers = [b for b in blockers if b == "Unresolved owned operation: " + only_operation
+                    or not b.startswith("Unresolved owned operation: ")]
     body["blockers"] = blockers
     for row in rows:
         action = {"operation_id": row["id"], "record_sha256": row["record_sha256"]}
@@ -377,26 +386,49 @@ def run(root, query, exists, host_check, ask, show, *, interactive, dry_run=Fals
         host_check()
         if plan(root, query, exists, approved) != reviewed:
             raise Error("Cache cleanup plan changed after approval")
-        completed = []
-        for action in reviewed["actions"]:
-            rows, _ = own.records(root)
-            row = next((r for r in rows if r["id"] == action["operation_id"]), None)
-            if row is None or row["record_sha256"] != action["record_sha256"]:
-                raise Error("Cleanup operation identity changed")
-            if action["action"] == "remove-stopped-container":
-                resource, _ = stopped_container(root, row, query, exists)
-                if resource != action["resource"]:
-                    raise Error("Stopped container changed before cleanup")
-                cid = resource["container_id"]
-                query("container", "rm", cid)
-                if exists("container", cid):
-                    raise Error("Container removal not verified")
-            else:
-                apply_stage(root, row, action, query, exists, approved)
-            completed.append({"operation_id": row["id"], "action": action["action"]})
+        completed = apply_actions(root, reviewed, query, exists, approved)
         remaining = plan(root, query, exists, approved)
         complete = not (remaining["actions"] or remaining["retained"] or remaining["blockers"])
         show({"schema": 1, "plan_sha256": reviewed["plan_sha256"],
               "completed": completed, "remaining": remaining,
               "cleanup_complete": complete, "activation_authorized": False})
     return 0 if complete else 1
+
+
+def apply_actions(root, reviewed, query, exists, approved):
+    """Execute reviewed actions under the caller's existing lifecycle lock."""
+    completed = []
+    for action in reviewed["actions"]:
+        rows, _ = own.records(root)
+        row = next((r for r in rows if r["id"] == action["operation_id"]), None)
+        if row is None or row["record_sha256"] != action["record_sha256"]:
+            raise Error("Cleanup operation identity changed")
+        if action["action"] == "remove-stopped-container":
+            resource, _ = stopped_container(root, row, query, exists)
+            if resource != action["resource"]:
+                raise Error("Stopped container changed before cleanup")
+            cid = resource["container_id"]
+            query("container", "rm", cid)
+            if exists("container", cid):
+                raise Error("Container removal not verified")
+        else:
+            apply_stage(root, row, action, query, exists, approved)
+        completed.append({"operation_id": row["id"], "action": action["action"]})
+    return completed
+
+
+def finish_new(root, operation, query, exists, show, allow_stopped=()):
+    """Only dispose resources created by this approved invocation.
+
+    Caller holds the canonical lock, and its original approval explicitly
+    includes this narrow cleanup scope. No archive/image/old-stage deletion.
+    """
+    operation_id = operation.record["id"]
+    approved = sorted(quiet.approved_ids(allow_stopped))
+    reviewed = plan(root, query, exists, approved, only_operation=operation_id)
+    completed = apply_actions(root, reviewed, query, exists, approved)
+    remaining = plan(root, query, exists, approved, only_operation=operation_id)
+    complete = not (remaining["actions"] or remaining["retained"] or remaining["blockers"])
+    show({"operation": "automatic-disposable-cleanup", "operation_id": operation_id,
+          "completed": completed, "cleanup_complete": complete,
+          "remaining": remaining, "activation_authorized": False})

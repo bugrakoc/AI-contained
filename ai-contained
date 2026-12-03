@@ -310,6 +310,8 @@ def parser():
     packages = sub.add_parser("packages", help="Review requests or explicitly approve inactive package derivatives")
     packages.add_argument("operation", choices=("request", "resolve-plan", "resolve", "plan", "acquire", "build-plan", "build"))
     packages.add_argument("file", type=Path, help="Operator-selected JSON request or reviewed lock")
+    packages.add_argument("--allow-stopped-container", action="append", default=[], metavar="FULL_ID",
+                          help="Permit this stopped external consumer for newly-owned disposable cleanup only")
     cache = sub.add_parser("cache", help="Inspect or explicitly clean installer-owned disposable resources")
     cache.add_argument("operation", choices=("status", "clean"))
     cache.add_argument("--dry-run", action="store_true", help="Preview cleanup without mutation")
@@ -350,6 +352,8 @@ def main(argv=None):
                 query=lambda *a: checked(run, "systemctl", "--user", *a),
                 podman=lambda *a: podman(run, *a),
                 exists=lambda name: exists(run, "image", name),
+                container_exists=lambda name: exists(run, "container", name),
+                allow_stopped=args.allow_stopped_container,
                 interactive=sys.stdin.isatty() and sys.stdout.isatty() and sys.stderr.isatty(),
                 ask=lambda phrase: input("Type the exact approval phrase: "),
                 show=lambda data: print(json.dumps(data, indent=2, sort_keys=True), flush=True))
