@@ -83,6 +83,73 @@ def simulation(output, expected):
     require(found==expected, "APT simulation differs from reviewed additions")
 
 
+def resolve_simulation(output,before):
+    found={}
+    for line in output.splitlines():
+        if line.startswith(("Remv ","Purg ")):
+            raise RuntimeError("APT resolution requests removal")
+        if line.startswith("Inst "):
+            match=re.fullmatch(r"Inst ([^ ]+) \(([^ ]+) .+\)",line)
+            require(match is not None,"APT resolution requests upgrade or unexpected operation")
+            name,version=match.groups()
+            require(NAME.fullmatch(name) and VERSION.fullmatch(version)
+                    and not version.endswith(("+","-")) and version.count(":")<=1
+                    and name not in before and name not in found,
+                    "Unsupported APT resolution")
+            found[name]=version
+    require(1<=len(found)<=256,"Invalid resolved APT dependency count")
+    return found
+
+
+def metadata_hash(output,name,version):
+    matches=set()
+    for stanza in output.split("\n\n"):
+        fields={}
+        for line in stanza.splitlines():
+            if line and not line[0].isspace() and ": " in line:
+                key,value=line.split(": ",1)
+                fields[key]=value
+        if ((fields.get("Package"),fields.get("Version"))==(name,version)
+                and fields.get("Architecture") in ("amd64","all")
+                and HASH.fullmatch(fields.get("SHA256",""))):
+            matches.add(fields["SHA256"])
+    require(len(matches)==1,"Missing or ambiguous signed APT archive identity")
+    return next(iter(matches))
+
+
+def resolve(tmp):
+    request=json.loads((BUNDLE/"request.json").read_text(encoding="ascii"))
+    require(type(request) is dict and set(request)=={"schema","ecosystem","packages"}
+            and type(request["schema"]) is int and request["schema"]==1
+            and request["ecosystem"]=="apt" and type(request["packages"]) is list
+            and 1<=len(request["packages"])<=32,"Invalid APT resolution request")
+    requested={}
+    for row in request["packages"]:
+        require(type(row) is dict and set(row)=={"name","version"},"Invalid APT request row")
+        n,v=row["name"],row["version"]
+        require(type(n) is str and NAME.fullmatch(n) and n not in requested
+                and (v is None or (type(v) is str and VERSION.fullmatch(v)
+                     and not v.endswith(("+","-")) and v.count(":")<=1)),
+                "Invalid APT resolution selection")
+        requested[n]=v
+    before=inventory()
+    require(not requested.keys() & before.keys(),"Requested package already installed")
+    require(Path(KEYRING).is_file(),"Debian archive keyring missing")
+    opts=apt_options(tmp,True)
+    run("apt-get",*opts,"update")
+    specs=[n if v is None else n+"="+v for n,v in requested.items()]
+    found=resolve_simulation(run("apt-get",*opts,"-s","--no-install-recommends","--no-remove",
+                                 "install",*specs),before)
+    require(all(n in found and (v is None or found[n]==v) for n,v in requested.items()),
+            "APT resolution differs from request")
+    rows=[{"name":n,"version":v,"sha256":metadata_hash(run("apt-cache",*opts,"show",n+"="+v),n,v)}
+          for n,v in sorted(found.items())]
+    require(inventory()==before,"Resolution changed installed packages")
+    with (BUNDLE/"review.json").open("x",encoding="ascii") as stream:
+        json.dump({"schema":1,"request":request,"lock":rows},stream,sort_keys=True)
+        stream.write("\n")
+
+
 def apt_options(tmp, online):
     lists = tmp / "lists"
     lists.mkdir(mode=0o755)
@@ -198,15 +265,16 @@ def install(rows,tmp):
 
 
 def main():
-    require(os.getuid()==0 and sys.argv[1:] in (["acquire"],["install"]),"Invalid APT maintenance invocation")
-    rows=read_lock()
+    require(os.getuid()==0 and sys.argv[1:] in (["resolve"],["acquire"],["install"]),"Invalid APT maintenance invocation")
     with tempfile.TemporaryDirectory(prefix="ai-contained-apt-") as directory:
         tmp=Path(directory)
         tmp.chmod(0o755)
-        if sys.argv[1]=="acquire":
-            acquire(rows,tmp)
+        if sys.argv[1]=="resolve":
+            resolve(tmp)
+        elif sys.argv[1]=="acquire":
+            acquire(read_lock(),tmp)
         else:
-            install(rows,tmp)
+            install(read_lock(),tmp)
     print("PASS exact APT maintenance operation")
 
 
