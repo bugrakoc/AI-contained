@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from lifecycle import adoption_preview, package_review as review
+from lifecycle import adoption_preview, migration_transaction as tx, package_review as review
 from lifecycle import package_operations as ops, package_cli
 
 WHEEL = b"synthetic wheel bytes; not a real package"
@@ -39,7 +39,9 @@ def evidence():
 def observed():
     return {"single_healthy_deployment": True, "permitted_role": "new",
             "transaction_integrity": "verified", "guard_integrity": "verified",
-            "transaction": {"reference": "fixture"}}
+            "detected_healthy_role": "new", "observation_errors": [],
+            "transaction": {"reference": "fixture", "completed": list(tx.STEPS),
+                            "activated": True, "rolled_back": False, "pending": None}}
 
 
 def plan():
