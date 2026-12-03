@@ -20,8 +20,12 @@ Error = core_build.BuildError
 MAX_TREE = 4096
 MAX_DEPTH = 12
 MAX_CONTAINERS = 1024
+MAX_MOUNT_SOURCES = 4096
+
 
 def stopped_container(root, row, query, exists):
+    if row["phase"] not in ("running", "failed", "returned") or row["observation"] != "identity-matches":
+        return None, "No verified disposable run stage"
     cid = row["container_id"]
     if not cid:
         return None, "No immutable container ID retained; preserve resources"
@@ -139,7 +143,8 @@ def consumers(stage, query, allowed=()):
             raise Error("Invalid local container inventory")
         return set(rows)
     before = ids()
-    matches = set()
+    sources = []
+    volumes = {}
     for cid in sorted(before):
         if cid in allowed:
             continue
@@ -151,15 +156,55 @@ def consumers(stage, query, allowed=()):
         for mount in mounts:
             if not isinstance(mount, dict):
                 raise Error("Unknown container mount")
-            if mount.get("Type") == "bind":
-                source = mount.get("Source")
-                if not isinstance(source, str) or not Path(source).is_absolute():
-                    raise Error("Unknown bind mount source")
-                resolved = Path(source).resolve()
-                if quiet.overlaps(source, stage) or quiet.overlaps(resolved, stage):
-                    matches.add(cid)
-            elif mount.get("Type") not in ("volume", "tmpfs"):
+            kind = mount.get("Type")
+            if kind == "tmpfs":
+                continue
+            if kind not in ("bind", "volume"):
                 raise Error("Unknown container mount type")
+            source = mount.get("Source")
+            if not isinstance(source, str) or not Path(source).is_absolute():
+                raise Error("Unknown mount source")
+            sources.append((cid, source))
+            if kind == "volume":
+                name = mount.get("Name")
+                if not isinstance(name, str) or not quiet.NAME.fullmatch(name):
+                    raise Error("Unknown volume identity")
+                if name not in volumes:
+                    fmt = '{"name":{{json .Name}},"driver":{{json .Driver}},"options":{{json .Options}}}'
+                    data = json.loads(query("volume", "inspect", "--format", fmt, name))
+                    if not isinstance(data, dict) or data.get("name") != name or data.get("driver") != "local":
+                        raise Error("Unknown volume driver or identity")
+                    options = data.get("options")
+                    if options is None:
+                        options = {}
+                    if not isinstance(options, dict):
+                        raise Error("Unknown volume options")
+                    # A local bind-backed named volume may alias the cache
+                    # without exposing that alias in container Mounts.Source.
+                    device = options.get("device")
+                    if options and (not isinstance(device, str) or not Path(device).is_absolute()
+                                    or not set(options) <= {"device", "type", "o"}
+                                    or options.get("type") not in ("none", "bind")
+                                    or "bind" not in str(options.get("o", "")).split(",")):
+                        raise Error("Unreviewed local volume options")
+                    volumes[name] = device
+                if volumes[name] is not None:
+                    sources.append((cid, volumes[name]))
+            if len(sources) > MAX_MOUNT_SOURCES:
+                raise Error("Mount inventory exceeds cleanup limit")
+    # Resolve aliases in the rootless storage namespace, using the same
+    # constant metadata-only adapter as migration quiescence.
+    matches = set()
+    for start in range(0, len(sources), 32):
+        batch = sources[start:start+32]
+        paths = [str(stage)] + [source for _, source in batch]
+        resolved = json.loads(query("unshare", "python3", "-B", "-c", quiet.RESOLVE, json.dumps(paths)))
+        if (not isinstance(resolved, list) or len(resolved) != len(paths)
+                or any(not isinstance(p, str) or not Path(p).is_absolute() for p in resolved)):
+            raise Error("Invalid canonical mount inventory")
+        for (cid, source), canonical in zip(batch, resolved[1:]):
+            if quiet.overlaps(source, stage) or quiet.overlaps(canonical, resolved[0]):
+                matches.add(cid)
     if ids() != before:
         raise Error("Container inventory changed during cleanup preview")
     return len(matches)
@@ -187,9 +232,16 @@ def stage_action(root, row, query, exists, removable):
         return None, "Acquisition receipt retained; no reconciliation"
     # A completed receipt is durable evidence even when the operation did
     # not advance its journal. Candidate/image cleanup is separate.
-    if row["kind"].endswith("-build") and phase != "published":
+    if row["kind"].endswith("-build"):
         slot = root / row["slot"]
-        if os.path.lexists(slot / "build.json") or exists("image", row["candidate"]):
+        if phase == "published":
+            receipt = inventory.acquisition(slot)
+            if (receipt["build_record"] != "verified"
+                    or receipt.get("build_plan_sha256") != row["plan_sha256"]
+                    or receipt.get("image_id") != row["image_id"]
+                    or receipt.get("candidate") != row["candidate"]):
+                return None, "Published build receipt differs; preserve context"
+        elif os.path.lexists(slot / "build.json") or exists("image", row["candidate"]):
             return None, "Build receipt or candidate exists; preserve evidence and context"
     if row["container"]:
         cid = row["container_id"]
@@ -268,8 +320,9 @@ def run(root, query, exists, host_check, ask, show, *, interactive, dry_run=Fals
         host_check()
         reviewed = plan(root, query, exists)
     if dry_run or not reviewed["actions"]:
-        show(dict(reviewed, read_only=True))
-        return 0
+        complete = not reviewed["blockers"] and not reviewed["retained"]
+        show(dict(reviewed, read_only=True, cleanup_complete=complete))
+        return 0 if dry_run or complete else 1
     ops.approve(reviewed, "CLEAN-CACHE", ask, show, interactive=interactive)
     with lock():
         host_check()
@@ -292,7 +345,9 @@ def run(root, query, exists, host_check, ask, show, *, interactive, dry_run=Fals
             else:
                 apply_stage(root, row, action, query, exists)
             completed.append({"operation_id": row["id"], "action": action["action"]})
+        remaining = plan(root, query, exists)
+        complete = not (remaining["actions"] or remaining["retained"] or remaining["blockers"])
         show({"schema": 1, "plan_sha256": reviewed["plan_sha256"],
-              "completed": completed, "remaining": plan(root, query, exists),
-              "activation_authorized": False})
-    return 0
+              "completed": completed, "remaining": remaining,
+              "cleanup_complete": complete, "activation_authorized": False})
+    return 0 if complete else 1

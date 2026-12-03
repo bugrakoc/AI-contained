@@ -24,6 +24,7 @@ class CleanupTests(unittest.TestCase):
         self.containers = {}
         self.removed = []
         self.images = set()
+        self.volumes = {}
         self.query = Mock(side_effect=self.podman)
         self.exists = Mock(side_effect=lambda kind, ref:
                            ref in self.images if kind == "image" else
@@ -32,6 +33,10 @@ class CleanupTests(unittest.TestCase):
     def podman(self, *args):
         if args[0] == "ps":
             return "\n".join(sorted(self.containers))
+        if args[0] == "unshare":
+            return json.dumps([str(Path(p).resolve()) for p in json.loads(args[-1])])
+        if args[:2] == ("volume", "inspect"):
+            return json.dumps(self.volumes[args[-1]])
         if args[:2] == ("container", "inspect"):
             data = self.containers[args[-1]]
             return json.dumps(data["Mounts"] if args[-2] == "{{json .Mounts}}" else data)
@@ -98,7 +103,8 @@ class CleanupTests(unittest.TestCase):
     def test_same_boot_interrupted_runner_stage_retained(self):
         op = self.operation("running")
         self.stopped(op)
-        self.run_clean()
+        self.assertEqual(self.run_clean(), 1)
+        self.assertFalse(self.show.call_args.args[0]["cleanup_complete"])
         self.assertEqual(self.removed, [CID])
         self.assertTrue(op.stage.exists())
         self.assertEqual(self.actions(), [])
@@ -215,6 +221,10 @@ class CleanupTests(unittest.TestCase):
                   interactive=True, runner=runner, lock=lock)
         slot = self.root / self.plan["plan_sha256"]
         before = (slot / "build.json").read_bytes()
+        (slot / "build.json").write_text("{}")
+        self.assertEqual(self.actions(), [])
+        self.assertEqual(self.run_clean(), 1)
+        (slot / "build.json").write_bytes(before)
         self.run_clean()
         self.assertEqual((slot / "build.json").read_bytes(), before)
         self.assertTrue((slot / "bundle").is_dir())
@@ -224,6 +234,44 @@ class CleanupTests(unittest.TestCase):
         self.assertEqual(row["stage_cleanup"], "done")
         self.assertFalse((self.root / row["stage"]).exists())
         self.assertEqual(self.removed, [])
+
+
+    def test_bind_backed_named_volume_consumer_blocks_stage_cleanup(self):
+        op = self.operation()
+        volume_name = "external-cache"
+        self.volumes[volume_name] = {"name": volume_name, "driver": "local",
+                                     "options": {"type": "none", "o": "bind", "device": str(op.stage)}}
+        self.containers["b" * 64] = {"Name": "unrelated", "Mounts": [
+            {"Type": "volume", "Name": volume_name, "Source": str(self.root.parent / "volume-storage"),
+             "Destination": "/data"}]}
+        self.assertEqual(self.actions(), [])
+        self.assertEqual(self.run_clean(), 1)
+        self.assertTrue(op.stage.exists())
+        self.volumes[volume_name]["options"] = {}
+        self.assertEqual(self.run_clean(), 0)
+        self.assertFalse(op.stage.exists())
+        self.assertIn("b" * 64, self.containers)
+
+    def test_unbound_or_early_cid_is_not_deletion_authority(self):
+        op = self.operation()
+        self.stopped(op)
+        self.assertEqual(self.actions(), [])
+        self.assertEqual(self.run_clean(), 1)
+        self.assertTrue(op.stage.exists())
+        self.assertIn(CID, self.containers)
+
+    def test_cleanup_lock_contention_refuses_before_host_observation(self):
+        from contextlib import contextmanager
+        @contextmanager
+        def busy():
+            raise clean.Error("lock busy")
+            yield
+        host = Mock()
+        with self.assertRaises(clean.Error):
+            clean.run(self.root, self.query, self.exists, host, Mock(), Mock(),
+                      dry_run=True, interactive=False, lock=busy)
+        host.assert_not_called()
+        self.query.assert_not_called()
 
 
 if __name__ == "__main__":

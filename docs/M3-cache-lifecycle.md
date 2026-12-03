@@ -199,3 +199,12 @@ python3 -B scripts/m3-cache-cleanup-probe.py
 The probe uses a separate cache and existing reviewed image, no network
 or pull, and prints exact isolated cleanup commands. No native execution
 claimed until the operator runs it.
+
+The first revised cleanup implementation passed [396/396 CI tests](https://github.com/bugrakoc/AI-contained/actions/runs/47203821084) at 536e0260f1f208b29ead12cf806cc1a45cecf3bd (16.488s).
+Follow-up hardening: cross-check the published build's durable receipt before
+removing its context, reject premature CID evidence, resolve mount aliases
+inside the rootless storage namespace, and check named volume bind devices.
+Explicit cleanup returns nonzero if unresolved resources remain, even when
+some independent cleanup actions succeeded. A dry-run is an observation,
+not deletion authorization. Earlier reconciliation-only tests have been
+replaced with abort-and-clean tests; pre-checkpoint-2 coverage remains.

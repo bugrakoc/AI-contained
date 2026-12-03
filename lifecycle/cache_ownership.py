@@ -23,6 +23,7 @@ HASH = re.compile(r"[0-9a-f]{64}")
 PREFIX = {"python-acquire": "stage-", "apt-acquire": "apt-stage-",
           "apt-resolve": "apt-resolve-", "python-build": "build-stage-",
           "apt-build": "build-stage-"}
+MAX_OPERATIONS = 1024
 PHASES = ("intent", "staged", "running", "returned", "published", "failed")
 BOOT = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
@@ -36,7 +37,6 @@ def boot_id():
     if not BOOT.fullmatch(value):
         raise Error("Unable to establish current boot identity")
     return value
-MAX_OPERATIONS = 1024
 
 
 def fsync_dir(path):
@@ -275,7 +275,8 @@ def records(root):
             container_id = None
             if os.path.lexists(cid):
                 container_id = old.regular(cid, 128).decode("ascii").strip()
-                if row["container"] is None or not HASH.fullmatch(container_id):
+                if (row["container"] is None or not HASH.fullmatch(container_id)
+                        or row["phase"] in ("intent", "staged")):
                     raise Error("Invalid operation container identity")
             state = "intent-only"
             cleanup = row.get("stage_cleanup", "none")
