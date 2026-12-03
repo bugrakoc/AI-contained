@@ -236,3 +236,29 @@ stopped throughout cleanup: the lifecycle lock does not prevent unrelated
 Podman clients or systemd from starting them between observation and
 deletion. This is a bounded operator-approved exception, not an atomic
 external-container fence. No migration implementation changes.
+
+### Native scoped cleanup checkpoint — passed (2026-12-03)
+
+Exact implementation revision 0828d2ea003c21167bce2e6916e5505e47dbb4b3:
+[405/405 CI tests](https://github.com/bugrakoc/AI-contained/actions/runs/47206114997)
+in 17.898s and operator Fedora regression 405/405 in 10.576s.
+The isolated probe operation 7e7e2543aff0f4573b080bd0e27df928 was
+explicitly cleaned under reviewed plan
+5486f0a4fd13c9510df988a92538c5a47d99701be5a4f1170fe28bd7ad9f02ef.
+Dry-run and approved plan matched, with exactly two actions:
+remove-stopped-container and remove-stage. DaVinciBox's full ID was
+approved solely as a stopped overlapping consumer of / and /tmp.
+Post-clean result cleanup_complete=true, remaining actions, retained,
+and blockers all empty. Isolated status reports stage-cleaned,
+stage_cleanup=done, phase=failed, container_id=null, no unknown entries
+or unverified stages. Failed operation was not resumed or published.
+DaVinciBox still exists, exited, restart policy no. Real production
+cache unchanged: both historical Python/APT slots and build receipts
+verified protected-v1, original APT resolution verified, historical
+Execution cache protected, 193107 total archive bytes, no blockers,
+no operations, no unknown entries or unresolved stages.
+Native operator evidence is not independent direct access to host files.
+Scoped manual cleanup and stopped external compatibility gate passed.
+No probe repetition required. Automatic stage disposal, failed image
+and builder cleanup, verified cache reuse, retention limits, sanitized
+diagnostics and final M3.5 acceptance remain open. M3.6 not started.
