@@ -98,3 +98,32 @@ scoped recovery/retention implementation; no persistent user data or
 historical evidence is moved or deleted. New source hashes change future
 package plans; old receipt formats and verification stay unchanged.
 Native validation and exact-revision CI are pending.
+
+Checkpoint 2a exact implementation CI: [385/385 tests](https://github.com/bugrakoc/AI-contained/actions/runs/47200565794), 23.278s, revision 41eb476fcefb5234da7d999d0756566177abcbf5. All 377 prior tests retained.
+
+## Checkpoint 2b — scoped recovery (implementation, not acceptance)
+
+    ./ai-contained cache recover-plan OPERATION_ID
+    ./ai-contained cache recover OPERATION_ID
+
+Preview is read-only and uses the canonical lifecycle lock. Recovery
+requires a fresh interactive, expiring plan-digest and nonce approval,
+rechecks host requirements and the exact plan under the same lock, and
+supports only these narrowly scoped actions:
+
+* Reconcile a returned operation's verified durable publication by updating
+  its journal only, including a verified acquisition rename, completed APT
+  proposal or build receipt with exact immutable candidate, labels and
+  inherited configuration. Original receipts are never rewritten.
+* Remove an exact stopped disposable run container only when its retained
+  full cidfile ID, inspected name, label, stopped state and expected bind
+  mounts all match the operation record. Never force removal, remove
+  volumes, remove by name or prefix, or ignore a failed removal. Verify
+  exact-ID absence afterwards. The stage and unresolved journal remain
+  protected: removal alone does not establish old runner quiescence.
+
+Running/unknown containers, missing CID files, partial/unverified stages,
+unrelated mounts, identity changes and interrupted builders are retained.
+No archive, stage or image cleanup yet; these require the later recovery
+and retention gates. No native Podman recovery or acquisition/build
+validation is claimed by the synthetic tests.

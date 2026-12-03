@@ -252,3 +252,36 @@ def records(root):
         except (OSError, Error, ValueError, TypeError, UnicodeError, RecursionError):
             blockers.append("Invalid operation record or resource: " + operation_id)
     return rows, blockers
+
+
+def reconcile(root, row, target, image_id):
+    """Finalize a returned operation after external publication verification.
+
+    Caller must hold the canonical lifecycle lock and verify the receipt
+    (and build image, if applicable) immediately before this call.
+    """
+    operation_id = row["id"]
+    path = journal(root) / (operation_id + ".json")
+    previous = read(path, operation_id)
+    if previous["record_sha256"] != row["record_sha256"] or previous["phase"] != "returned":
+        raise Error("Operation publication state changed")
+    kind = previous["kind"]
+    expected = previous["slot"] if kind.endswith(("-acquire", "-build")) else previous["stage"]
+    if target != expected:
+        raise Error("Publication recovery target differs")
+    stage = root / previous["stage"]
+    if kind.endswith("-acquire"):
+        if os.path.lexists(stage):
+            raise Error("Unpublished stage still exists")
+        stage = root / target
+    if identity(stage) != previous["stage_identity"]:
+        raise Error("Publication recovery stage identity differs")
+    # Receipts are never rewritten. Re-establish directory durability before
+    # advancing a record that may have been interrupted after publication.
+    old.private(root / target)
+    fsync_dir(root / target)
+    fsync_dir(stage)
+    fsync_dir(root)
+    body = {k: v for k, v in previous.items() if k != "record_sha256"}
+    updated = validate(seal(dict(body, phase="published", image_id=image_id)), operation_id)
+    write(path, updated, previous)

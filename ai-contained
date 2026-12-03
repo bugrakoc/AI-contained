@@ -310,8 +310,9 @@ def parser():
     packages = sub.add_parser("packages", help="Review requests or explicitly approve inactive package derivatives")
     packages.add_argument("operation", choices=("request", "resolve-plan", "resolve", "plan", "acquire", "build-plan", "build"))
     packages.add_argument("file", type=Path, help="Operator-selected JSON request or reviewed lock")
-    cache = sub.add_parser("cache", help="Inspect retained cache and operation journal; no deletion")
-    cache.add_argument("operation", choices=("status",))
+    cache = sub.add_parser("cache", help="Inspect retained cache or approve scoped interrupted-operation recovery")
+    cache.add_argument("operation", choices=("status", "recover-plan", "recover"))
+    cache.add_argument("operation_id", nargs="?", help="Exact journal operation ID for scoped recovery")
     return p
 
 
@@ -320,12 +321,21 @@ def main(argv=None):
     args = p.parse_args(argv)
     if args.command == "plan" and ((args.operation == "install") != (args.mode is not None)):
         p.error("plan install requires --mode cpu|nvidia; plan adopt does not accept --mode")
+    if args.command == "cache" and ((args.operation == "status") != (args.operation_id is None)):
+        p.error("cache status accepts no ID; cache recovery requires an exact operation ID")
     config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     try:
         if not config.is_absolute():
             raise PreflightError("XDG_CONFIG_HOME must be absolute")
         if args.command == "cache":
-            from lifecycle import cache_inventory, migration_diagnostics, package_operations, execution_build
+            from lifecycle import cache_inventory, cache_recovery, migration_diagnostics, package_operations, execution_build
+            if args.operation != "status":
+                return cache_recovery.run(package_operations.cache_path(), args.operation_id,
+                    lambda *a: podman(run, *a), lambda kind, name: exists(run, kind, name),
+                    lambda: host(run), lambda phrase: input("Type the exact approval phrase: "),
+                    lambda data: print(json.dumps(data, indent=2, sort_keys=True), flush=True),
+                    interactive=sys.stdin.isatty() and sys.stdout.isatty() and sys.stderr.isatty(),
+                    apply=args.operation == "recover")
             host(run)
             with migration_diagnostics.lock_runtime():
                 result = cache_inventory.inventory(package_operations.cache_path(), execution_build.cache_path())
