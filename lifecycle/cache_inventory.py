@@ -6,7 +6,6 @@ directories, mutate receipts, or infer cleanup authority from a name.
 """
 import json
 import os
-from pathlib import Path
 import re
 import stat
 
@@ -96,10 +95,35 @@ def acquisition(slot):
     return out
 
 
+def resolution(stage):
+    historical.private(stage)
+    if {p.name for p in stage.iterdir()} != {"bundle","resolution.json"}:
+        raise Error("Unexpected resolution directory layout")
+    bundle=stage/"bundle"
+    historical.directory(bundle)
+    if {p.name for p in bundle.iterdir()} != {"request.json","review.json"}:
+        raise Error("Unexpected resolution bundle layout")
+    rec=record(stage/"resolution.json")
+    if set(rec)!={"schema","plan","review"} or type(rec["schema"]) is not int or rec["schema"]!=1:
+        raise Error("Unexpected resolution receipt")
+    plan=rec["plan"]
+    checked_digest(plan)
+    requested,rows=review.parse_review(rec["review"])
+    if (plan.get("operation")!="apt-metadata-resolution-v1" or requested["ecosystem"]!="apt"
+            or plan.get("request")!=requested or record(bundle/"request.json")!=requested
+            or record(bundle/"review.json")!=rec["review"]
+            or rec["review"]!={"schema":1,"request":requested,"lock":rows}
+            or any(plan.get(key) is not False for key in
+                   ("package_archives_authorized","build_authorized","activation_authorized"))):
+        raise Error("Resolution receipt mismatch")
+    return {"id":stage.name,"plan_sha256":plan["plan_sha256"],"resolved_packages":len(rows),
+            "record_integrity":"verified","retention":"protected-v1","cleanup_eligible":False}
+
+
 def inventory(root, legacy_root):
     result = {"schema":1, "read_only":True, "cleanup_authorized":False,
               "policy_provisional":POLICY.copy(), "verified_archive_bytes":0,
-              "slots":[], "unknown_entries":0, "unverified_stages":[],
+              "slots":[], "unknown_entries":0, "unverified_stages":[], "resolution_records":[],
               "legacy_build_evidence":"absent", "blockers":[],
               "scope":"Retained local records and archive bytes only; no image attestation or deletion authority"}
     if os.path.lexists(legacy_root):
@@ -133,7 +157,14 @@ def inventory(root, legacy_root):
                 result["blockers"].append("Unverified package slot: " + name)
             result["slots"].append(item)
         elif STAGE.fullmatch(name):
-            # Stage name alone is not ownership. Do not traverse its contents.
+            # Only inspect exact completed resolution layout. Other stage
+            # names alone do not establish ownership or cleanup authority.
+            if name.startswith("apt-resolve-"):
+                try:
+                    result["resolution_records"].append(resolution(path))
+                    continue
+                except (OSError, Error, ValueError, TypeError, KeyError, RecursionError):
+                    pass
             result["unverified_stages"].append({"id":name,"cleanup_eligible":False})
         else:
             result["unknown_entries"] += 1
