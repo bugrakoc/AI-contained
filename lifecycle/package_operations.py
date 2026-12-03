@@ -198,6 +198,11 @@ def execute(*args):
         raise ownership.RunnerFailed("Package Podman operation failed; use cache clean --dry-run")
 
 
+def check_cleanup_binding(cleanup, scope):
+    if (cleanup is None) != (scope is None):
+        raise Error("Automatic cleanup requires a bound approval scope")
+
+
 def approval_plan(plan, cleanup, reuse=None):
     if cleanup is None and reuse is None:
         return plan
@@ -227,6 +232,7 @@ def disposable(operation, cleanup, show):
 def acquire(root, review, ask, show, *, interactive, runner=execute,
             lock=migration_diagnostics.lock_runtime, reuse=False, cleanup=None,
             cleanup_scope=None):
+    check_cleanup_binding(cleanup, cleanup_scope)
     if not interactive:
         raise Error("Interactive operator approval required")
     plan = review()
@@ -302,6 +308,7 @@ def image_config(query, ref):
 def build(root, review, ask, show, query, exists, *, interactive,
           runner=execute, lock=migration_diagnostics.lock_runtime, reuse=False,
           cleanup=None, cleanup_scope=None):
+    check_cleanup_binding(cleanup, cleanup_scope)
     if not interactive:
         raise Error("Interactive operator approval required")
     acquisition = review()

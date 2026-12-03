@@ -10,7 +10,7 @@ import os
 import time
 
 from lifecycle import cache_inventory as inventory, cache_ownership as own
-from lifecycle import core_build, execution_build as old, package_operations as ops
+from lifecycle import core_build, package_operations as ops
 
 Error = core_build.BuildError
 MAX_AGE_SECONDS = 7 * 24 * 3600
@@ -21,7 +21,9 @@ def verified(root, plan, backend, *, clock=time.time):
     summary = inventory.acquisition(slot)
     if summary["build_record"] != "absent":
         raise Error("Completed build receipt exists; cache is not a failed-build retry")
-    rows, _ = own.records(root)
+    rows, blockers = own.records(root)
+    if any(not blocker.startswith("Unresolved owned operation: ") for blocker in blockers):
+        raise Error("Invalid or unknown ownership record; cache reuse refused")
     owners = [row for row in rows if row["kind"] == plan["review"]["request"]["ecosystem"] + "-acquire"
               and row["phase"] == "published" and row["slot"] == slot.name
               and row["plan_sha256"] == plan["plan_sha256"]

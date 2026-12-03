@@ -73,6 +73,7 @@ def resolution_plan(value,evidence,observed,source=inputs):
 
 def resolve(root,review,ask,show,*,interactive,runner=common.execute,lock=migration_diagnostics.lock_runtime,
             cleanup=None,cleanup_scope=None):
+    common.check_cleanup_binding(cleanup,cleanup_scope)
     if not interactive:
         raise Error("Interactive operator approval required")
     plan=review()
@@ -169,6 +170,7 @@ def helper(plan):
 
 def acquire(root,review,ask,show,*,interactive,runner=common.execute,lock=migration_diagnostics.lock_runtime,
             reuse=False,cleanup=None,cleanup_scope=None):
+    common.check_cleanup_binding(cleanup,cleanup_scope)
     if not interactive:
         raise Error("Interactive operator approval required")
     plan=review()
@@ -230,6 +232,7 @@ def acquire(root,review,ask,show,*,interactive,runner=common.execute,lock=migrat
 
 def build(root,review,ask,show,query,exists,*,interactive,runner=common.execute,
           lock=migration_diagnostics.lock_runtime,reuse=False,cleanup=None,cleanup_scope=None):
+    common.check_cleanup_binding(cleanup,cleanup_scope)
     if not interactive:
         raise Error("Interactive operator approval required")
     acquisition=review()
