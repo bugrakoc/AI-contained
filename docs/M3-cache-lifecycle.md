@@ -153,3 +153,5 @@ inspection; do not prune or delete unrelated Podman resources. This is
 a stopped-container recovery probe, not real package acquisition/build
 validation. It never starts application services or modifies SELinux.
 Native execution remains an operator gate.
+
+Exact checkpoint 2c implementation CI: [396/396 tests](https://github.com/bugrakoc/AI-contained/actions/runs/47201429395), 21.682s, revision 048732200093b674c0687bb29723004a6c24cb96. All 377 pre-checkpoint-2 tests retained, 19 new tests total. Native Fedora operator gate remains open. The branch diff from 918a347fcf886344508c9ff2eeac3b3385249c18 is limited to package/cache lifecycle code, CLI, tests, documentation and the isolated probe; historical core_build.py, execution_build.py, preview.py, migration evidence and old Execution inputs are unchanged. No claim of a complete M3.5 readiness review: verified reuse policy and overrides, bounded retention, disposable archive/stage cleanup, builder-resource recovery, diagnostics, real new package operations and full native regression remain outstanding. No deletion authority for existing M3.4 or unknown resources. No M3.6 changes.
