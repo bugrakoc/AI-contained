@@ -292,19 +292,21 @@ class OperationsTests(unittest.TestCase):
         self.acquire()
         build = ops.build_plan(self.root, self.plan)
         base = self.plan["review"]["base"]["image_id"]
-        state = {"drift": True}
+        state = {"drift": True, "operation": None}
         def query(*args):
             ref = args[-1]
             if args[-2] == "{{json .Config}}":
                 cfg = {"User": "1001:0", "Cmd": ["run"]}
                 if ref != base:
                     cfg["Labels"] = {"io.ai-contained.component": "execution",
-                                     "io.ai-contained.package-plan": build["plan_sha256"]}
+                                     "io.ai-contained.package-plan": build["plan_sha256"],
+                                     "io.ai-contained.cache-operation": state["operation"]}
                     if state["drift"]:
                         cfg["Cmd"] = ["unexpected"]
                 return json.dumps(cfg)
             return IMAGE + " linux amd64 []"
         def runner(*args):
+            state["operation"] = args[args.index("--label") + 1].split("=", 1)[1]
             Path(args[args.index("--iidfile") + 1]).write_text(IMAGE)
         with self.assertRaises(ops.Error):
             self.build(runner, query)

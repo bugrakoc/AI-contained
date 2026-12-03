@@ -310,7 +310,7 @@ def parser():
     packages = sub.add_parser("packages", help="Review requests or explicitly approve inactive package derivatives")
     packages.add_argument("operation", choices=("request", "resolve-plan", "resolve", "plan", "acquire", "build-plan", "build"))
     packages.add_argument("file", type=Path, help="Operator-selected JSON request or reviewed lock")
-    cache = sub.add_parser("cache", help="Inspect retained installer cache; no cleanup in this checkpoint")
+    cache = sub.add_parser("cache", help="Inspect retained cache and operation journal; no deletion")
     cache.add_argument("operation", choices=("status",))
     return p
 

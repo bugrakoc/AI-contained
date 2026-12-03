@@ -12,10 +12,10 @@ import re
 import secrets
 import stat
 import subprocess
-import tempfile
 import time
 
 from lifecycle import core_build, execution_build as old, migration_diagnostics, package_review, package_state, preview
+from lifecycle import cache_ownership as ownership
 
 Error = core_build.BuildError
 MAX_BYTES = 2 * 1024**3
@@ -69,7 +69,8 @@ def private_root(root, create=False):
 def inputs():
     result = package_review.source_hashes()
     for path in ("lifecycle/package_operations.py", "lifecycle/package_cli.py",
-                 "lifecycle/migration_status.py", "lifecycle/package_state.py", INSTALL):
+                 "lifecycle/migration_status.py", "lifecycle/package_state.py",
+                 "lifecycle/cache_ownership.py", INSTALL):
         result[path] = preview.digest((ROOT / path).read_bytes())
     result["recipe"] = preview.digest(RECIPE)
     return result
@@ -203,14 +204,15 @@ def acquire(root, review, ask, show, *, interactive, runner=execute,
         slot = slot_path(root, plan)
         if os.path.lexists(slot):
             raise Error("Package bundle already exists; no overwrite")
-        stage = Path(tempfile.mkdtemp(prefix="stage-", dir=root))
+        operation = ownership.Operation(root, "python-acquire", plan)
+        stage = operation.stage
         bundle = stage / "bundle"
         bundle.mkdir(mode=0o700)
         (bundle / "wheels").mkdir(mode=0o700)
         (bundle / "requirements.lock").write_bytes(lock_bytes(plan))
         # No host workspace, credentials, engine socket or GPU mounted.
         # keep-id gives only the dedicated output directory write access.
-        runner("run", "--rm", "--name", "ai-contained-pkg-" + stage.name,
+        operation.run(runner, "run", "--rm", "--name", operation.record["container"],
                "--pull=never", "--network=pasta", "--userns=keep-id:uid=1001,gid=0",
                "--user=1001:0", "--read-only", "--cap-drop=all",
                "--security-opt=no-new-privileges", "--http-proxy=false",
@@ -234,6 +236,7 @@ def acquire(root, review, ask, show, *, interactive, runner=execute,
             fsync_dir(path)
         stage.rename(slot)
         fsync_dir(root)
+        operation.published()
         show({"acquisition_complete": True, "bundle": evidence,
               "acquisition_plan_sha256": plan["plan_sha256"],
               "activation_authorized": False})
@@ -266,39 +269,42 @@ def build(root, review, ask, show, query, exists, *, interactive,
             raise Error("Candidate or receipt exists; no overwrite")
         base = acquisition["review"]["base"]["image_id"]
         config, _ = image_config(query, base)
-        with tempfile.TemporaryDirectory(prefix="ai-contained-pkg-build-") as tmp:
-            stage = Path(tmp) / "context"
-            stage.mkdir(mode=0o700)
-            script = (ROOT / INSTALL).read_bytes()
-            if preview.digest(script) != acquisition["review"]["inputs"][INSTALL]:
-                raise Error("Package installation source changed")
-            (stage / "install.py").write_bytes(script)
-            (stage / "Containerfile").write_bytes(RECIPE)
-            iid = Path(tmp) / "image-id"
-            runner("build", "--pull=never", "--network=none", "--http-proxy=false",
-                   "--no-cache", "--layers=false", "--rm=true", "--force-rm=true",
-                   "--platform", "linux/amd64", "--memory=2g", "--memory-swap=2g",
-                   "--iidfile", str(iid), "--build-arg", "BASE_IMAGE=" + base,
-                   "--volume", str(slot / "bundle") + ":/bundle:ro,Z",
-                   "--label", "io.ai-contained.component=execution",
-                   "--label", "io.ai-contained.package-plan=" + plan["plan_sha256"],
-                   "--tag", plan["candidate"], "--file", str(stage / "Containerfile"), str(stage))
-            image = preview.normalize_id(old.regular(iid, 256).decode("ascii").strip())
-            info = core_build.image_info(query, plan["candidate"])
-            if (preview.normalize_id(info["id"]), info["os"], info["arch"]) != (image, "linux", "amd64"):
-                raise Error("Candidate output identity mismatch")
-            if core_build.image_info(query, image) != info:
-                raise Error("Candidate immutable identity mismatch")
-            candidate_config, labels = image_config(query, image)
-            if (candidate_config != config or labels.get("io.ai-contained.component") != "execution"
-                    or labels.get("io.ai-contained.package-plan") != plan["plan_sha256"]):
-                raise Error("Candidate runtime configuration or labels differ")
-            if (review() != acquisition or build_plan(root, acquisition) != plan
-                    or image_config(query, base)[0] != config):
-                raise Error("Package build inputs changed during build")
+        operation = ownership.Operation(root, "python-build", plan)
+        tmp = operation.stage
+        stage = Path(tmp) / "context"
+        stage.mkdir(mode=0o700)
+        script = (ROOT / INSTALL).read_bytes()
+        if preview.digest(script) != acquisition["review"]["inputs"][INSTALL]:
+            raise Error("Package installation source changed")
+        (stage / "install.py").write_bytes(script)
+        (stage / "Containerfile").write_bytes(RECIPE)
+        iid = Path(tmp) / "image-id"
+        operation.run(runner, "build", "--pull=never", "--network=none", "--http-proxy=false",
+               "--no-cache", "--layers=false", "--rm=true", "--force-rm=true",
+               "--platform", "linux/amd64", "--memory=2g", "--memory-swap=2g",
+               "--iidfile", str(iid), "--build-arg", "BASE_IMAGE=" + base,
+               "--volume", str(slot / "bundle") + ":/bundle:ro,Z",
+               "--label", "io.ai-contained.component=execution",
+               "--label", "io.ai-contained.package-plan=" + plan["plan_sha256"],
+               "--tag", plan["candidate"], "--file", str(stage / "Containerfile"), str(stage))
+        image = preview.normalize_id(old.regular(iid, 256).decode("ascii").strip())
+        info = core_build.image_info(query, plan["candidate"])
+        if (preview.normalize_id(info["id"]), info["os"], info["arch"]) != (image, "linux", "amd64"):
+            raise Error("Candidate output identity mismatch")
+        if core_build.image_info(query, image) != info:
+            raise Error("Candidate immutable identity mismatch")
+        candidate_config, labels = image_config(query, image)
+        if (candidate_config != config or labels.get("io.ai-contained.component") != "execution"
+                or labels.get("io.ai-contained.package-plan") != plan["plan_sha256"]
+                or labels.get(ownership.LABEL) != operation.record["id"]):
+            raise Error("Candidate runtime configuration or labels differ")
+        if (review() != acquisition or build_plan(root, acquisition) != plan
+                or image_config(query, base)[0] != config):
+            raise Error("Package build inputs changed during build")
         record = {"schema": 1, "kind": "local-package-build-record", "plan": plan,
                   "output_image_id": image, "runtime_validated": False,
                   "independent_attestation": False, "activation_authorized": False}
         old.write_json(slot / "build.json", record)
         fsync_dir(slot)
+        operation.published(image)
         show(record)

@@ -3,10 +3,10 @@
 import json
 import os
 from pathlib import Path
-import tempfile
 
 from lifecycle import adoption_preview, core_build, execution_build as old, migration_diagnostics
 from lifecycle import package_apt as apt, package_operations as common, package_review, package_state, preview
+from lifecycle import cache_ownership as ownership
 
 Error=core_build.BuildError
 ROOT=preview.ROOT
@@ -80,7 +80,8 @@ def resolve(root,review,ask,show,*,interactive,runner=common.execute,lock=migrat
         if review()!=plan:
             raise Error("APT resolution plan changed after approval")
         common.private_root(root,create=True)
-        stage=Path(tempfile.mkdtemp(prefix="apt-resolve-",dir=root))
+        operation=ownership.Operation(root,"apt-resolve",plan)
+        stage=operation.stage
         bundle=stage/"bundle"
         bundle.mkdir(mode=0o700)
         request_bytes=(json.dumps(plan["request"],sort_keys=True,separators=(",",":"))+"\n").encode("ascii")
@@ -90,7 +91,7 @@ def resolve(root,review,ask,show,*,interactive,runner=common.execute,lock=migrat
         if preview.digest(data)!=plan["inputs"][HELPER]:
             raise Error("APT resolution helper changed")
         source.write_bytes(data)
-        runner("run","--rm","--name","ai-contained-"+stage.name,
+        operation.run(runner,"run","--rm","--name",operation.record["container"],
                "--pull=never","--network=pasta","--user=0:0",
                "--cap-drop=all","--cap-add=CHOWN","--cap-add=DAC_OVERRIDE",
                "--cap-add=FOWNER","--cap-add=SETUID","--cap-add=SETGID",
@@ -117,6 +118,7 @@ def resolve(root,review,ask,show,*,interactive,runner=common.execute,lock=migrat
         common.fsync_dir(bundle)
         common.fsync_dir(stage)
         common.fsync_dir(root)
+        operation.published()
         show({"resolution_complete":True,"review_file":str(bundle/"review.json"),
               "review":result,"resolved_packages":len(rows),
               "acquisition_authorized":False,"build_authorized":False,"activation_authorized":False})
@@ -175,7 +177,8 @@ def acquire(root,review,ask,show,*,interactive,runner=common.execute,lock=migrat
         slot=common.slot_path(root,plan)
         if os.path.lexists(slot):
             raise Error("APT bundle exists; no overwrite")
-        stage=Path(tempfile.mkdtemp(prefix="apt-stage-",dir=root))
+        operation=ownership.Operation(root,"apt-acquire",plan)
+        stage=operation.stage
         bundle=stage/"bundle"
         bundle.mkdir(mode=0o700)
         (bundle/"debs").mkdir(mode=0o700)
@@ -184,7 +187,7 @@ def acquire(root,review,ask,show,*,interactive,runner=common.execute,lock=migrat
         # container root only, with no host state or persistent volumes.
         source=stage/"acquire.py"
         source.write_bytes(helper(plan))
-        runner("run","--rm","--name","ai-contained-"+stage.name,
+        operation.run(runner,"run","--rm","--name",operation.record["container"],
                "--pull=never","--network=pasta","--user=0:0",
                "--cap-drop=all","--cap-add=CHOWN","--cap-add=DAC_OVERRIDE",
                "--cap-add=FOWNER","--cap-add=SETUID","--cap-add=SETGID",
@@ -206,6 +209,7 @@ def acquire(root,review,ask,show,*,interactive,runner=common.execute,lock=migrat
             common.fsync_dir(path)
         stage.rename(slot)
         common.fsync_dir(root)
+        operation.published()
         show({"acquisition_complete":True,"bundle":evidence,
               "acquisition_plan_sha256":plan["plan_sha256"],"activation_authorized":False})
 
@@ -225,35 +229,38 @@ def build(root,review,ask,show,query,exists,*,interactive,runner=common.execute,
             raise Error("APT candidate or receipt exists")
         base=acquisition["review"]["base"]["image_id"]
         config,_=common.image_config(query,base)
-        with tempfile.TemporaryDirectory(prefix="ai-contained-apt-build-") as tmp:
-            stage=Path(tmp)/"context"
-            stage.mkdir(mode=0o700)
-            (stage/"install.py").write_bytes(helper(acquisition))
-            (stage/"Containerfile").write_bytes(RECIPE)
-            iid=Path(tmp)/"image-id"
-            runner("build","--pull=never","--network=none","--http-proxy=false",
-                   "--no-cache","--layers=false","--rm=true","--force-rm=true",
-                   "--platform","linux/amd64","--memory=2g","--memory-swap=2g",
-                   "--iidfile",str(iid),"--build-arg","BASE_IMAGE="+base,
-                   "--volume",str(slot/"bundle")+":/bundle:ro,Z",
-                   "--label","io.ai-contained.component=execution",
-                   "--label","io.ai-contained.package-plan="+plan["plan_sha256"],
-                   "--tag",plan["candidate"],"--file",str(stage/"Containerfile"),str(stage))
-            image=preview.normalize_id(old.regular(iid,256).decode("ascii").strip())
-            info=core_build.image_info(query,plan["candidate"])
-            if (preview.normalize_id(info["id"]),info["os"],info["arch"])!=(image,"linux","amd64"):
-                raise Error("APT candidate identity mismatch")
-            if core_build.image_info(query,image)!=info:
-                raise Error("APT immutable candidate identity mismatch")
-            candidate,labels=common.image_config(query,image)
-            if (candidate!=config or labels.get("io.ai-contained.component")!="execution"
-                    or labels.get("io.ai-contained.package-plan")!=plan["plan_sha256"]):
-                raise Error("APT candidate configuration changed")
-            if (review()!=acquisition or build_plan(root,acquisition)!=plan
-                    or common.image_config(query,base)[0]!=config):
-                raise Error("APT build inputs changed during build")
+        operation=ownership.Operation(root,"apt-build",plan)
+        tmp=operation.stage
+        stage=Path(tmp)/"context"
+        stage.mkdir(mode=0o700)
+        (stage/"install.py").write_bytes(helper(acquisition))
+        (stage/"Containerfile").write_bytes(RECIPE)
+        iid=Path(tmp)/"image-id"
+        operation.run(runner,"build","--pull=never","--network=none","--http-proxy=false",
+               "--no-cache","--layers=false","--rm=true","--force-rm=true",
+               "--platform","linux/amd64","--memory=2g","--memory-swap=2g",
+               "--iidfile",str(iid),"--build-arg","BASE_IMAGE="+base,
+               "--volume",str(slot/"bundle")+":/bundle:ro,Z",
+               "--label","io.ai-contained.component=execution",
+               "--label","io.ai-contained.package-plan="+plan["plan_sha256"],
+               "--tag",plan["candidate"],"--file",str(stage/"Containerfile"),str(stage))
+        image=preview.normalize_id(old.regular(iid,256).decode("ascii").strip())
+        info=core_build.image_info(query,plan["candidate"])
+        if (preview.normalize_id(info["id"]),info["os"],info["arch"])!=(image,"linux","amd64"):
+            raise Error("APT candidate identity mismatch")
+        if core_build.image_info(query,image)!=info:
+            raise Error("APT immutable candidate identity mismatch")
+        candidate,labels=common.image_config(query,image)
+        if (candidate!=config or labels.get("io.ai-contained.component")!="execution"
+                or labels.get("io.ai-contained.package-plan")!=plan["plan_sha256"]
+                or labels.get(ownership.LABEL)!=operation.record["id"]):
+            raise Error("APT candidate configuration changed")
+        if (review()!=acquisition or build_plan(root,acquisition)!=plan
+                or common.image_config(query,base)[0]!=config):
+            raise Error("APT build inputs changed during build")
         record={"schema":1,"kind":"local-package-build-record","plan":plan,"output_image_id":image,
                 "runtime_validated":False,"independent_attestation":False,"activation_authorized":False}
         old.write_json(slot/"build.json",record)
         common.fsync_dir(slot)
+        operation.published(image)
         show(record)

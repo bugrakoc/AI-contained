@@ -11,11 +11,11 @@ import stat
 
 from lifecycle import core_build, execution_build as historical
 from lifecycle import package_operations as python_ops, package_apt_operations as apt_ops
-from lifecycle import package_review as review, adoption_preview
+from lifecycle import package_review as review, adoption_preview, cache_ownership as ownership
 
 Error = core_build.BuildError
 MAX_ENTRIES = 1024
-STAGE = re.compile(r"(?:stage-|apt-stage-|apt-resolve-)[a-z0-9_]{8}")
+STAGE = re.compile(r"(?:stage-|apt-stage-|apt-resolve-)(?:[a-z0-9_]{8}|[0-9a-f]{32})")
 HASH = review.HASH
 POLICY = {"failed_bundle_max_count": 1, "max_age_days": 7,
           "max_archive_bytes": 2 * 1024**3, "log_max_count": 3,
@@ -124,7 +124,7 @@ def inventory(root, legacy_root):
     result = {"schema":1, "read_only":True, "cleanup_authorized":False,
               "policy_provisional":POLICY.copy(), "verified_archive_bytes":0,
               "slots":[], "unknown_entries":0, "unverified_stages":[], "resolution_records":[],
-              "legacy_build_evidence":"absent", "blockers":[],
+              "legacy_build_evidence":"absent", "blockers":[], "operations":[],
               "scope":"Retained local records and archive bytes only; no image attestation or deletion authority"}
     if os.path.lexists(legacy_root):
         try:
@@ -138,6 +138,12 @@ def inventory(root, legacy_root):
     if not os.path.lexists(root):
         return result
     python_ops.private_root(root)
+    try:
+        result["operations"], blockers = ownership.records(root)
+        result["blockers"].extend(blockers)
+    except (OSError, Error, ValueError, TypeError):
+        result["blockers"].append("Unsafe operation journal; retained")
+    owned_stages = {row["stage"]: row for row in result["operations"]}
     # Bound both enumeration and archive hashing; unknown entries stay untouched.
     with os.scandir(root) as iterator:
         entries = []
@@ -147,6 +153,11 @@ def inventory(root, legacy_root):
             entries.append(entry.name)
     for name in sorted(entries):
         path = root / name
+        if name == ownership.DIRECTORY:
+            continue
+        if name in owned_stages and not name.startswith("apt-resolve-"):
+            # Only journal-verified names are classified as owned. No deletion.
+            continue
         if HASH.fullmatch(name):
             try:
                 item = acquisition(path)

@@ -131,16 +131,19 @@ class HostTests(unittest.TestCase):
         self.acquire()
         plan=apt.build_plan(self.root,self.plan)
         base=self.plan["review"]["base"]["image_id"]
+        state={"operation":None}
         def query(*args):
             if args[-2]=="{{json .Config}}":
                 cfg={"User":"1001:0","Cmd":["run"]}
                 if args[-1]!=base:
                     cfg["Labels"]={"io.ai-contained.component":"execution",
-                                   "io.ai-contained.package-plan":plan["plan_sha256"]}
+                                   "io.ai-contained.package-plan":plan["plan_sha256"],
+                               "io.ai-contained.cache-operation":state["operation"]}
                 return json.dumps(cfg)
             return IMAGE+" linux amd64 []"
         def runner(*args):
             self.calls.append(args)
+            state["operation"]=args[args.index("--label")+1].split("=",1)[1]
             Path(args[args.index("--iidfile")+1]).write_text(IMAGE)
         apt.build(self.root,lambda:self.plan,lambda p:p,self.show,query,lambda _:False,
                   interactive=True,runner=runner,lock=lock)
