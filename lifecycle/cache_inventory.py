@@ -1,0 +1,142 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""M3.5 read-only inventory of retained package/build evidence.
+
+Old slots do not establish deletion ownership. Never traverse unknown
+directories, mutate receipts, or infer cleanup authority from a name.
+"""
+import json
+import os
+from pathlib import Path
+import re
+import stat
+
+from lifecycle import core_build, execution_build as historical
+from lifecycle import package_operations as python_ops, package_apt_operations as apt_ops
+from lifecycle import package_review as review, adoption_preview
+
+Error = core_build.BuildError
+MAX_ENTRIES = 1024
+STAGE = re.compile(r"(?:stage-|apt-stage-|apt-resolve-)[a-z0-9_]{8}")
+HASH = review.HASH
+POLICY = {"failed_bundle_max_count": 1, "max_age_days": 7,
+          "max_archive_bytes": 2 * 1024**3, "log_max_count": 3,
+          "log_max_age_days": 30, "log_max_bytes": 20 * 1024**2}
+
+
+def checked_digest(value):
+    if not isinstance(value, dict):
+        raise Error("Invalid sealed record")
+    digest = value.get("plan_sha256")
+    if not isinstance(digest, str) or not HASH.fullmatch(digest):
+        raise Error("Invalid record digest")
+    body = {key: val for key, val in value.items() if key != "plan_sha256"}
+    if core_build.canonical(body) != digest:
+        raise Error("Record digest mismatch")
+    return digest
+
+
+def record(path):
+    raw = historical.regular(path, 2 * 1024**2)
+    try:
+        value = json.loads(raw, object_pairs_hook=review.unique_object,
+                           parse_constant=lambda _: review.fail("Invalid cache JSON constant"))
+    except (ValueError, UnicodeError, RecursionError):
+        raise Error("Invalid cache record") from None
+    if not isinstance(value, dict):
+        raise Error("Invalid cache record type")
+    return value
+
+
+def acquisition(slot):
+    historical.private(slot)
+    rec = record(slot / "acquisition.json")
+    if set(rec) != {"schema", "plan", "bundle"} or type(rec["schema"]) is not int or rec["schema"] != 1:
+        raise Error("Unexpected acquisition record")
+    plan = rec["plan"]
+    if checked_digest(plan) != slot.name:
+        raise Error("Acquisition slot identity mismatch")
+    rev = plan.get("review")
+    checked_digest(rev)
+    if (plan.get("activation_authorized") is not False
+            or rev.get("activation_authorized") is not False
+            or rev.get("operation") != "package-lock-review"):
+        raise Error("Unexpected authorization record")
+    req, rows = review.parse_review({"schema": 1, "request": rev.get("request"), "lock": rev.get("lock")})
+    if req != rev["request"] or rows != rev["lock"]:
+        raise Error("Noncanonical package lock")
+    base, digest = adoption_preview.REVIEWED["execution"]
+    if rev.get("base") != {"image_id": base, "plan_sha256": digest, "platform": "linux/amd64"}:
+        raise Error("Unknown reviewed base")
+    kind = req["ecosystem"]
+    if plan.get("operation") != {"python":"python-wheel-acquisition-v1","apt":"apt-acquisition-v1"}[kind]:
+        raise Error("Unrecognized acquisition operation")
+    backend = {"python": python_ops, "apt": apt_ops}[kind]
+    expected = backend.build_plan(slot.parent, plan)
+    if rec["bundle"] != expected["bundle"]:
+        raise Error("Archive inventory mismatch")
+    out = {"id": slot.name, "kind": kind, "archive_bytes": expected["bundle"]["archive_bytes"],
+           "archive_count": len(expected["bundle"]["debs" if kind == "apt" else "wheels"]),
+           "bundle_integrity": "verified", "retention": "protected-v1",
+           "cleanup_eligible": False, "build_record": "absent"}
+    build_path = slot / "build.json"
+    if os.path.lexists(build_path):
+        build = record(build_path)
+        if (set(build) != {"schema","kind","plan","output_image_id","runtime_validated",
+                           "independent_attestation","activation_authorized"}
+                or type(build["schema"]) is not int or build["schema"] != 1
+                or build["kind"] != "local-package-build-record"
+                or build["plan"] != expected
+                or not isinstance(build["output_image_id"], str)
+                or not HASH.fullmatch(build["output_image_id"])
+                or any(build[key] is not False for key in
+                       ("runtime_validated","independent_attestation","activation_authorized"))):
+            raise Error("Invalid retained build receipt")
+        out.update(build_record="verified", image_id=build["output_image_id"],
+                   candidate=expected["candidate"], build_plan_sha256=expected["plan_sha256"])
+    return out
+
+
+def inventory(root, legacy_root):
+    result = {"schema":1, "read_only":True, "cleanup_authorized":False,
+              "policy_provisional":POLICY.copy(), "verified_archive_bytes":0,
+              "slots":[], "unknown_entries":0, "unverified_stages":[],
+              "legacy_build_evidence":"absent", "blockers":[],
+              "scope":"Retained local records and archive bytes only; no image attestation or deletion authority"}
+    if os.path.lexists(legacy_root):
+        try:
+            if legacy_root.resolve() != legacy_root:
+                raise Error("Linked historical cache")
+            historical.private(legacy_root)
+            result["legacy_build_evidence"] = "protected"
+        except (OSError, Error):
+            result["legacy_build_evidence"] = "unsafe-protected"
+            result["blockers"].append("Historical cache requires inspection")
+    if not os.path.lexists(root):
+        return result
+    python_ops.private_root(root)
+    # Bound both enumeration and archive hashing; unknown entries stay untouched.
+    with os.scandir(root) as iterator:
+        entries = []
+        for entry in iterator:
+            if len(entries) >= MAX_ENTRIES:
+                raise Error("Cache inventory exceeds entry limit")
+            entries.append(entry.name)
+    for name in sorted(entries):
+        path = root / name
+        if HASH.fullmatch(name):
+            try:
+                item = acquisition(path)
+                result["verified_archive_bytes"] += item["archive_bytes"]
+            except (OSError, Error, ValueError, TypeError, KeyError, RecursionError):
+                item = {"id":name,"bundle_integrity":"unverified",
+                        "retention":"protected-v1","cleanup_eligible":False}
+                result["blockers"].append("Unverified package slot: " + name)
+            result["slots"].append(item)
+        elif STAGE.fullmatch(name):
+            # Stage name alone is not ownership. Do not traverse its contents.
+            result["unverified_stages"].append({"id":name,"cleanup_eligible":False})
+        else:
+            result["unknown_entries"] += 1
+    if result["unverified_stages"] or result["unknown_entries"]:
+        result["blockers"].append("Unowned or unresolved entries retained; no automatic cleanup")
+    return result
