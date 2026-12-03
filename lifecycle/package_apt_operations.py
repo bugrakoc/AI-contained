@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import tempfile
 
-from lifecycle import core_build, execution_build as old, migration_diagnostics
+from lifecycle import adoption_preview, core_build, execution_build as old, migration_diagnostics
 from lifecycle import package_apt as apt, package_operations as common, package_review, preview
 
 Error=core_build.BuildError
@@ -46,6 +46,90 @@ def acquisition_plan(value,evidence,observed,source=inputs):
             "signed_index_required":True,"additions_only":True,
             "dependencies":"operator-supplied exact lock; verify simulation before download"},
         "activation_authorized":False})
+
+
+def resolution_plan(value,evidence,observed,source=inputs):
+    if (observed.get("single_healthy_deployment") is not True
+            or observed.get("permitted_role")!="new"
+            or observed.get("transaction_integrity")!="verified"
+            or observed.get("guard_integrity")!="verified"
+            or not isinstance(observed.get("transaction"),dict)):
+        raise Error("A healthy verified M3 transaction is required")
+    request=package_review.request(value)
+    if request["ecosystem"]!="apt":
+        raise Error("Metadata resolution currently supports APT only")
+    for row in request["packages"]:
+        name,version=row["name"],row["version"]
+        if (not apt.NAME.fullmatch(name) or (version is not None and
+                (not apt.VERSION.fullmatch(version) or version.endswith(("+","-"))
+                 or version.count(":")>1))):
+            raise Error("Unsupported APT resolution selection")
+    image,digest=adoption_preview.REVIEWED["execution"]
+    component=evidence.get("components",{}).get("execution",{})
+    if (evidence.get("local_reviewed_build_evidence_matches") is not True or
+            (component.get("image_id"),component.get("plan_sha256"),component.get("platform"))!=
+            (image,digest,"linux/amd64")):
+        raise Error("Reviewed Execution base evidence required")
+    return common.seal({"schema":1,"operation":"apt-metadata-resolution-v1",
+        "request":request,"base":{"image_id":image,"plan_sha256":digest,"platform":"linux/amd64"},
+        "base_evidence_sha256":core_build.canonical(evidence),"inputs":source(),
+        "transaction":observed["transaction"],"network":"pasta","pull":"never",
+        "sources":["https://deb.debian.org/debian trixie main",
+                   "https://deb.debian.org/debian trixie-updates main",
+                   "https://deb.debian.org/debian-security trixie-security main"],
+        "signed_index_required":True,"package_archives_authorized":False,
+        "build_authorized":False,"activation_authorized":False})
+
+
+def resolve(root,review,ask,show,*,interactive,runner=common.execute,lock=migration_diagnostics.lock_runtime):
+    if not interactive:
+        raise Error("Interactive operator approval required")
+    plan=review()
+    common.approve(plan,"RESOLVE-APT",ask,show,interactive=interactive)
+    with lock():
+        if review()!=plan:
+            raise Error("APT resolution plan changed after approval")
+        common.private_root(root,create=True)
+        stage=Path(tempfile.mkdtemp(prefix="apt-resolve-",dir=root))
+        bundle=stage/"bundle"
+        bundle.mkdir(mode=0o700)
+        request_bytes=(json.dumps(plan["request"],sort_keys=True,separators=(",",":"))+"\n").encode("ascii")
+        (bundle/"request.json").write_bytes(request_bytes)
+        source=stage/"resolve.py"
+        data=(ROOT/HELPER).read_bytes()
+        if preview.digest(data)!=plan["inputs"][HELPER]:
+            raise Error("APT resolution helper changed")
+        source.write_bytes(data)
+        runner("run","--rm","--name","ai-contained-"+stage.name,
+               "--pull=never","--network=pasta","--user=0:0",
+               "--cap-drop=all","--cap-add=CHOWN","--cap-add=DAC_OVERRIDE",
+               "--cap-add=FOWNER","--cap-add=SETUID","--cap-add=SETGID",
+               "--security-opt=no-new-privileges","--http-proxy=false",
+               "--memory=2g","--memory-swap=2g","--pids-limit=128",
+               "--volume",str(bundle)+":/bundle:rw,Z",
+               "--volume",str(source)+":/opt/ai-contained/apt-resolve-v1.py:ro,Z",
+               "--entrypoint","python",plan["base"]["image_id"],
+               "-I","/opt/ai-contained/apt-resolve-v1.py","resolve")
+        if ({p.name for p in bundle.iterdir()}!={"request.json","review.json"}
+                or old.regular(bundle/"request.json",package_review.MAX_INPUT)!=request_bytes):
+            raise Error("Unexpected APT resolution output")
+        result=common.read_review(bundle/"review.json")
+        requested,rows=package_review.parse_review(result)
+        apt.exact_rows(result)
+        if requested!=plan["request"] or review()!=plan:
+            raise Error("APT resolution request or inputs changed")
+        source.unlink()
+        # The output is a proposal only. No acquisition receipt is published.
+        old.write_json(stage/"resolution.json",{"schema":1,"plan":plan,"review":result})
+        for path in (bundle/"request.json",bundle/"review.json"):
+            with path.open("rb") as stream:
+                os.fsync(stream.fileno())
+        common.fsync_dir(bundle)
+        common.fsync_dir(stage)
+        common.fsync_dir(root)
+        show({"resolution_complete":True,"review_file":str(bundle/"review.json"),
+              "review":result,"resolved_packages":len(rows),
+              "acquisition_authorized":False,"build_authorized":False,"activation_authorized":False})
 
 
 def lock_bytes(plan):
