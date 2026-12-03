@@ -15,7 +15,7 @@ import subprocess
 import tempfile
 import time
 
-from lifecycle import core_build, execution_build as old, migration_diagnostics, package_review, preview
+from lifecycle import core_build, execution_build as old, migration_diagnostics, package_review, package_state, preview
 
 Error = core_build.BuildError
 MAX_BYTES = 2 * 1024**3
@@ -69,7 +69,7 @@ def private_root(root, create=False):
 def inputs():
     result = package_review.source_hashes()
     for path in ("lifecycle/package_operations.py", "lifecycle/package_cli.py",
-                 "lifecycle/migration_status.py", INSTALL):
+                 "lifecycle/migration_status.py", "lifecycle/package_state.py", INSTALL):
         result[path] = preview.digest((ROOT / path).read_bytes())
     result["recipe"] = preview.digest(RECIPE)
     return result
@@ -80,17 +80,13 @@ def seal(body):
 
 
 def acquisition_plan(value, evidence, observed, source=inputs):
-    if (observed.get("single_healthy_deployment") is not True
-            or observed.get("permitted_role") != "new"
-            or observed.get("transaction_integrity") != "verified"
-            or observed.get("guard_integrity") != "verified"
-            or not isinstance(observed.get("transaction"), dict)):
-        raise Error("A healthy verified M3 transaction is required")
+    state = package_state.mode(observed)
     review = package_review.plan_report(value, evidence, inputs=source)
     if review["request"]["ecosystem"] != "python":
         raise Error("APT acquisition is not implemented; request review only")
     return seal({"schema": 1, "operation": "python-wheel-acquisition-v1",
                  "review": review, "transaction": observed["transaction"],
+                 "deployment_state": state,
                  "acquisition": {"index": "https://pypi.org/simple", "binary_only": True,
                                  "dependencies": "operator-supplied complete exact lock; no online resolution",
                                  "wheel_policy": "No startup hooks, .data relocation or executable entry points",
