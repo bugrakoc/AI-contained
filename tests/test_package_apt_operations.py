@@ -163,3 +163,71 @@ class HostTests(unittest.TestCase):
                     podman=Mock(return_value=self.plan["review"]["base"]["image_id"]),
                     exists=Mock(),interactive=False,ask=Mock(),show=self.show)
             self.assertEqual(self.show.call_args.args[0]["operation"],"apt-acquisition-v1")
+
+
+class ResolutionTests(unittest.TestCase):
+    def test_resolve_simulation_and_hash(self):
+        found=helper.resolve_simulation("Inst tree (2.2.1-1 Debian [amd64])\nInst libfoo (1 Debian [amd64])",{})
+        self.assertEqual(found,{"tree":"2.2.1-1","libfoo":"1"})
+        stanza="Package: tree\nVersion: 2.2.1-1\nArchitecture: amd64\nSHA256: "+DIGEST+"\n"
+        self.assertEqual(helper.metadata_hash(stanza,"tree","2.2.1-1"),DIGEST)
+        with self.assertRaises(RuntimeError):
+            helper.metadata_hash(stanza+"\n"+stanza.replace(DIGEST,"0"*64),"tree","2.2.1-1")
+        for output in ("Inst tree [1] (2 Debian [amd64])",
+                       "Remv other [1]","Inst tree:amd64 (2 Debian [amd64])",""):
+            with self.subTest(output=output),self.assertRaises(RuntimeError):
+                helper.resolve_simulation(output,{})
+
+    def test_resolution_separate_approval_and_no_acquisition_receipt(self):
+        request=value()["request"]
+        plan=apt.resolution_plan(request,evidence(),observed())
+        self.assertFalse(plan["package_archives_authorized"])
+        self.assertFalse(plan["build_authorized"])
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)/"ai-contained"/"packages-v1"
+            runner=Mock()
+            with self.assertRaises(apt.Error):
+                apt.resolve(root,lambda:plan,lambda p:"wrong",Mock(),interactive=True,runner=runner,lock=lock)
+            runner.assert_not_called()
+            self.assertFalse(root.exists())
+            calls=[]
+            def resolve_runner(*args):
+                calls.append(args)
+                bundle=Path(args[args.index("--volume")+1].split(":/bundle:")[0])
+                (bundle/"review.json").write_text(json.dumps(value()))
+            show=Mock()
+            apt.resolve(root,lambda:plan,lambda p:p,show,interactive=True,runner=resolve_runner,lock=lock)
+            self.assertEqual(calls[0][-1],"resolve")
+            result=show.call_args.args[0]
+            self.assertTrue(result["resolution_complete"])
+            self.assertFalse(result["acquisition_authorized"])
+            self.assertFalse(result["build_authorized"])
+            self.assertTrue(Path(result["review_file"]).is_file())
+            self.assertFalse(any(root.rglob("acquisition.json")))
+
+    def test_resolution_request_mismatch(self):
+        plan=apt.resolution_plan(value()["request"],evidence(),observed())
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)/"ai-contained"/"packages-v1"
+            def runner(*args):
+                bundle=Path(args[args.index("--volume")+1].split(":/bundle:")[0])
+                changed=value()
+                changed["request"]["packages"][0]["version"]=None
+                (bundle/"review.json").write_text(json.dumps(changed))
+            with self.assertRaises(apt.Error):
+                apt.resolve(root,lambda:plan,lambda p:p,Mock(),interactive=True,runner=runner,lock=lock)
+            self.assertFalse(any(root.rglob("resolution.json")))
+
+    def test_resolution_preview_cli(self):
+        request=value()["request"]
+        plan=apt.resolution_plan(request,evidence(),observed())
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"request.json"
+            path.write_text(json.dumps(request))
+            show=Mock()
+            with patch.object(package_cli.build_evidence,"check",return_value=evidence()), \
+                 patch.object(package_cli.migration_status,"report",return_value=observed()):
+                package_cli.run("resolve-plan",path,Path(tmp),host_check=Mock(),query=Mock(),
+                    podman=Mock(return_value=plan["base"]["image_id"]),
+                    exists=Mock(),interactive=False,ask=Mock(),show=show)
+            self.assertEqual(show.call_args.args[0]["operation"],"apt-metadata-resolution-v1")
