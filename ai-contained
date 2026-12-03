@@ -307,8 +307,8 @@ def parser():
     actions.add_argument("--acquire", action="store_true", help="Authorize locked dependency acquisition only")
     actions.add_argument("--cached-plan", action="store_true", help="Verify cached bundle and print offline plan")
     actions.add_argument("--build-cached", action="store_true", help="Authorize exact offline build from verified cache")
-    packages = sub.add_parser("packages", help="Review requests or explicitly approve inactive Python derivatives")
-    packages.add_argument("operation", choices=("request", "plan", "acquire", "build-plan", "build"))
+    packages = sub.add_parser("packages", help="Review requests or explicitly approve inactive package derivatives")
+    packages.add_argument("operation", choices=("request", "resolve-plan", "resolve", "plan", "acquire", "build-plan", "build"))
     packages.add_argument("file", type=Path, help="Operator-selected JSON request or reviewed lock")
     return p
 
