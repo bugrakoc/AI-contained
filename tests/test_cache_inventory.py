@@ -83,3 +83,22 @@ class InventoryTests(unittest.TestCase):
         path=slot/"acquisition.json"
         path.write_text(path.read_text().replace('"schema": 1','"schema": 1, "schema": 1',1))
         self.assertEqual(inventory.inventory(self.root,self.legacy)["slots"][0]["bundle_integrity"],"unverified")
+
+
+    def test_completed_resolution_is_protected_not_abandoned(self):
+        plan=apt.resolution_plan(value()["request"],evidence(),observed())
+        def runner(*args):
+            bundle=Path(args[args.index("--volume")+1].split(":/bundle:")[0])
+            (bundle/"review.json").write_text(json.dumps(value()))
+        show=Mock()
+        apt.resolve(self.root,lambda:plan,lambda p:p,show,interactive=True,runner=runner,lock=lock)
+        result=inventory.inventory(self.root,self.legacy)
+        self.assertEqual(result["unverified_stages"],[])
+        self.assertEqual(result["blockers"],[])
+        self.assertEqual(result["resolution_records"][0]["record_integrity"],"verified")
+        self.assertFalse(result["resolution_records"][0]["cleanup_eligible"])
+        path=Path(show.call_args.args[0]["review_file"])
+        path.write_text("{}")
+        result=inventory.inventory(self.root,self.legacy)
+        self.assertEqual(len(result["unverified_stages"]),1)
+        self.assertEqual(result["resolution_records"],[])
