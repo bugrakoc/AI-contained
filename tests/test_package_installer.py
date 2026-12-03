@@ -25,6 +25,22 @@ installer = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(installer)
 
 
+def separate_fixture_library_aliases(base):
+    """Keep the disposable venv's purelib and platlib physically distinct.
+
+    Some Python builds enumerate both lib and lib64 on sys.path. A venv's
+    lib64 -> lib alias can make importlib.metadata discover one distribution
+    twice. Change only the freshly created test venv, not the host or installer.
+    """
+    for alias, real in ((base / "lib64", base / "lib"),
+                        (base / "lib", base / "lib64")):
+        if alias.is_symlink():
+            if real.is_symlink() or not real.is_dir() or alias.resolve() != real.resolve():
+                raise RuntimeError("Unexpected library alias in test fixture")
+            alias.unlink()
+            alias.mkdir()
+
+
 class WheelTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -35,6 +51,21 @@ class WheelTests(unittest.TestCase):
         with zipfile.ZipFile(self.wheel, "w") as archive:
             for name in names:
                 archive.writestr(name, b"synthetic")
+
+    def test_fixture_library_aliases_are_distinct(self):
+        base = self.wheel.parent / "base"
+        real = base / "lib"
+        real.mkdir(parents=True)
+        alias = base / "lib64"
+        alias.symlink_to("lib", target_is_directory=True)
+        marker = real / "marker"
+        marker.write_text("untouched")
+        separate_fixture_library_aliases(base)
+        self.assertFalse(alias.is_symlink())
+        self.assertTrue(alias.is_dir())
+        self.assertNotEqual(alias.resolve(), real.resolve())
+        self.assertEqual(marker.read_text(), "untouched")
+        separate_fixture_library_aliases(base)
 
     def test_ordinary_module_layout(self):
         self.make(["example/__init__.py", "example-1.0.dist-info/METADATA",
@@ -126,10 +157,12 @@ class OfflineInstallerTests(unittest.TestCase):
         base = self.root / "base"
         subprocess.run([sys.executable, "-I", "-m", "venv", "--without-pip", str(base)],
                        check=True, capture_output=True, timeout=30)
+        separate_fixture_library_aliases(base)
         python = str(base / "bin/python")
         site = Path(subprocess.check_output(
             [python, "-I", "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"],
             text=True, timeout=30).strip())
+        site.mkdir(parents=True, exist_ok=True)
         for name in ("pip", "packaging"):
             module = importlib.util.find_spec(name)
             shutil.copytree(Path(module.origin).parent, site / name)
