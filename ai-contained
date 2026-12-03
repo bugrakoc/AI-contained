@@ -310,6 +310,8 @@ def parser():
     packages = sub.add_parser("packages", help="Review requests or explicitly approve inactive package derivatives")
     packages.add_argument("operation", choices=("request", "resolve-plan", "resolve", "plan", "acquire", "build-plan", "build"))
     packages.add_argument("file", type=Path, help="Operator-selected JSON request or reviewed lock")
+    cache = sub.add_parser("cache", help="Inspect retained installer cache; no cleanup in this checkpoint")
+    cache.add_argument("operation", choices=("status",))
     return p
 
 
@@ -322,6 +324,13 @@ def main(argv=None):
     try:
         if not config.is_absolute():
             raise PreflightError("XDG_CONFIG_HOME must be absolute")
+        if args.command == "cache":
+            from lifecycle import cache_inventory, migration_diagnostics, package_operations, execution_build
+            host(run)
+            with migration_diagnostics.lock_runtime():
+                result = cache_inventory.inventory(package_operations.cache_path(), execution_build.cache_path())
+            print(json.dumps(result, indent=2, sort_keys=True), flush=True)
+            return 1 if result["blockers"] else 0
         if args.command == "packages":
             from lifecycle import package_cli
             return package_cli.run(args.operation, args.file, config,
