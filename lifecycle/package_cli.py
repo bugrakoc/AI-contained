@@ -3,7 +3,7 @@
 import os
 from pathlib import Path
 
-from lifecycle import build_evidence, migration_registry, migration_status, migration_runtime, preview
+from lifecycle import build_evidence, migration_registry, migration_status, package_state
 from lifecycle import package_operations as ops, package_review as review
 from lifecycle import package_apt_operations as apt_ops
 
@@ -39,10 +39,8 @@ def run(operation, path, config, *, host_check, query, podman, exists,
         plan = (apt_ops.resolution_plan(value, evidence, observed) if resolving
                 else backend.acquisition_plan(value, evidence, observed))
         image = plan["base"]["image_id"] if resolving else plan["review"]["base"]["image_id"]
-        active = podman("container", "inspect", "--format", "{{.Image}}",
-                        migration_runtime.names_for("new")["execution"])
-        if preview.normalize_id(active) != image:
-            raise ops.Error("Running Execution image differs from reviewed base")
+        if package_state.verify(observed, query, podman, image) != plan["deployment_state"]:
+            raise ops.Error("Package deployment observation changed")
         return plan
 
     if operation in ("plan", "resolve-plan"):
