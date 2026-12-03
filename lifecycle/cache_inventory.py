@@ -179,6 +179,31 @@ def inventory(root, legacy_root):
             result["unverified_stages"].append({"id":name,"cleanup_eligible":False})
         else:
             result["unknown_entries"] += 1
+    # A valid journal and a valid receipt must also agree with each other.
+    # Legacy receipts without journals remain independently protected.
+    slots = {row["id"]: row for row in result["slots"]}
+    resolutions = {row["id"]: row for row in result["resolution_records"]}
+    for operation in result["operations"]:
+        if operation["phase"] != "published":
+            continue
+        kind = operation["kind"]
+        if kind == "apt-resolve":
+            receipt = resolutions.get(operation["stage"])
+            matches = receipt is not None and receipt["plan_sha256"] == operation["plan_sha256"]
+            if receipt is None and any(x["id"] == operation["stage"] for x in result["unverified_stages"]):
+                continue  # Already blocked by invalid resolution receipt.
+        else:
+            receipt = slots.get(operation["slot"])
+            if receipt is not None and receipt["bundle_integrity"] != "verified":
+                continue  # Already blocked by invalid acquisition receipt.
+            matches = receipt is not None and receipt["kind"] == kind.split("-")[0]
+            if matches and kind.endswith("-build"):
+                matches = (receipt["build_record"] == "verified"
+                           and receipt.get("image_id") == operation["image_id"]
+                           and receipt.get("candidate") == operation["candidate"]
+                           and receipt.get("build_plan_sha256") == operation["plan_sha256"])
+        if not matches:
+            result["blockers"].append("Published operation and receipt differ: " + operation["id"])
     if result["unverified_stages"] or result["unknown_entries"]:
         result["blockers"].append("Unowned or unresolved entries retained; no automatic cleanup")
     return result

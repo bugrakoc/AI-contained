@@ -41,6 +41,20 @@ def identity(path):
     return [info.st_dev, info.st_ino]
 
 
+def image_identity(stage, expected, sync=False):
+    fd = os.open(stage / "image-id", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                or info.st_nlink != 1 or info.st_mode & 0o022 or info.st_size > 256):
+            raise Error("Unsafe retained image ID")
+        image = stream.read(257).decode("ascii").strip().removeprefix("sha256:")
+        if image != expected or not HASH.fullmatch(image):
+            raise Error("Retained image ID differs from operation")
+        if sync:
+            os.fsync(stream.fileno())
+
+
 def journal(root, create=False):
     old.private(root)
     path = root / DIRECTORY
@@ -193,6 +207,9 @@ class Operation:
                   else self.stage)
         if identity(target) != self.record["stage_identity"]:
             raise Error("Published operation stage identity changed")
+        if self.record["kind"].endswith("-build"):
+            image_identity(self.stage, image, sync=True)
+            fsync_dir(self.stage)
         self.advance("published", image_id=image)
 
 
@@ -244,6 +261,8 @@ def records(root):
                     raise Error("Operation stage missing")
             elif os.path.lexists(stage):
                 state = "unbound-stage"
+            if row["phase"] == "published" and row["kind"].endswith("-build"):
+                image_identity(stage, row["image_id"])
             result = dict(row, observation=state, container_id=container_id,
                           cleanup_eligible=False)
             rows.append(result)
@@ -280,6 +299,8 @@ def reconcile(root, row, target, image_id):
     # advancing a record that may have been interrupted after publication.
     old.private(root / target)
     fsync_dir(root / target)
+    if kind.endswith("-build"):
+        image_identity(stage, image_id, sync=True)
     fsync_dir(stage)
     fsync_dir(root)
     body = {k: v for k, v in previous.items() if k != "record_sha256"}

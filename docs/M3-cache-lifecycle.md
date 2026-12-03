@@ -127,3 +127,29 @@ unrelated mounts, identity changes and interrupted builders are retained.
 No archive, stage or image cleanup yet; these require the later recovery
 and retention gates. No native Podman recovery or acquisition/build
 validation is claimed by the synthetic tests.
+
+Checkpoint 2b exact implementation CI: [394/394 tests](https://github.com/bugrakoc/AI-contained/actions/runs/47200972761), 25.529s, revision e19b66a84ec6f409a5cfec7e45bab3f5b9143b28.
+
+### Checkpoint 2c — publication cross-check and native probe
+
+Published operation records must agree with the independently verified
+acquisition/resolution/build receipts. Retained build iid files are
+checked and synced before journal completion. A native opt-in probe
+creates a uniquely named stopped disposable container using only the
+existing reviewed image, no network, no pull, no build and no production
+mount. It uses a separate private temporary cache and the canonical lock:
+
+    python3 -B -m unittest discover -s tests -v
+    ./ai-contained cache status
+    python3 -B scripts/m3-cache-recovery-probe.py
+
+The probe requires interactive confirmation before creation and prints
+the isolated cache status, recovery preview and recovery commands with
+the exact ID. Execute the recovery command only after checking the plan
+and typing the fresh approval phrase. The isolated status may exit 1
+because the interrupted journal remains unresolved by design even after
+the exact container is removed. The stage and journal are retained for
+inspection; do not prune or delete unrelated Podman resources. This is
+a stopped-container recovery probe, not real package acquisition/build
+validation. It never starts application services or modifies SELinux.
+Native execution remains an operator gate.

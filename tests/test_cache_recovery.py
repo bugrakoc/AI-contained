@@ -165,6 +165,59 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(self.operation()["phase"], "published")
         self.assertEqual(inventory.inventory(self.root, self.legacy)["blockers"], [])
 
+    def interrupted_build(self):
+        def acquire_runner(*args):
+            bundle = Path(args[args.index("--volume") + 1].split(":/bundle:")[0])
+            (bundle / "wheels" / NAME).write_bytes(WHEEL)
+        self.acquire(acquire_runner)
+        build = ops.build_plan(self.root, self.plan)
+        base = self.plan["review"]["base"]["image_id"]
+        state = {"label": None}
+        image = "c" * 64
+        def query(*args):
+            if args[-2] == "{{json .Config}}":
+                config = {"User": "1001:0"}
+                if args[-1] != base:
+                    config["Labels"] = {"io.ai-contained.component": "execution",
+                                        "io.ai-contained.package-plan": build["plan_sha256"],
+                                        own.LABEL: state["label"]}
+                return json.dumps(config)
+            return image + " linux amd64 []"
+        def runner(*args):
+            state["label"] = args[args.index("--label") + 1].split("=", 1)[1]
+            Path(args[args.index("--iidfile") + 1]).write_text(image)
+        self.query = Mock(side_effect=query)
+        with patch.object(own.Operation, "published", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                ops.build(self.root, lambda: self.plan, lambda p: p, Mock(),
+                          self.query, lambda _: False, interactive=True, runner=runner, lock=lock)
+        rows, _ = own.records(self.root)
+        row = next(x for x in rows if x["kind"] == "python-build")
+        return row, state
+
+    def test_build_publication_requires_immutable_label_and_receipt(self):
+        row, state = self.interrupted_build()
+        correct = state["label"]
+        state["label"] = "d" * 32
+        with self.assertRaises(recovery.Error):
+            self.run_recovery(row["id"])
+        self.assertEqual(recovery.find(self.root, row["id"])["phase"], "returned")
+        state["label"] = correct
+        self.run_recovery(row["id"])
+        self.assertEqual(recovery.find(self.root, row["id"])["phase"], "published")
+        self.assertEqual(inventory.inventory(self.root, self.legacy)["blockers"], [])
+
+    def test_published_operation_and_receipt_must_agree(self):
+        row, _ = self.interrupted_build()
+        self.run_recovery(row["id"])
+        path = self.root / row["slot"] / "build.json"
+        receipt = json.loads(path.read_text())
+        receipt["output_image_id"] = "d" * 64
+        path.write_text(json.dumps(receipt))
+        report = inventory.inventory(self.root, self.legacy)
+        self.assertEqual(report["slots"][0]["build_record"], "verified")
+        self.assertIn("Published operation and receipt differ: " + row["id"], report["blockers"])
+
 
 if __name__ == "__main__":
     unittest.main()
