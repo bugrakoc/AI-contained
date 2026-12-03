@@ -210,3 +210,29 @@ not deletion authorization. Earlier reconciliation-only tests have been
 replaced with abort-and-clean tests; pre-checkpoint-2 coverage remains.
 
 Exact revised cleanup implementation CI: [399/399 tests](https://github.com/bugrakoc/AI-contained/actions/runs/47204255199), 16.638s, revision 2ab7358f52200054d28087fce2d00633a87c7b5c. All 377 pre-checkpoint-2 tests remain; 8 ownership and 14 revised cleanup tests pass. Native gate: run the regression suite, production cache status, production cleanup dry-run (expect no actions with protected historical cache), then the opt-in isolated cleanup probe. The probe's clean dry-run should propose exact stopped-container removal followed by its owned disposable stage removal. Approved cleanup should return cleanup_complete=true, leaving the journal only; repeat isolated dry-run to verify no remaining actions. Do not run destructive cleanup against the real cache for this gate. Real Podman inspection and deletion behavior still requires the operator test. Verified archive reuse, bounded retention, automatic normal-operation stage disposal, failed candidate and builder cleanup remain open within M3.5.
+
+### Native compatibility: explicitly approved stopped external consumers
+
+Native Fedora revision 3f7290e: 399/399 tests in 10.101s; production
+cache status unchanged (193107 bytes protected), production dry-run
+proposed no deletion. The isolated stopped-container probe ran and the
+dry-run verified its exact disposable container. Stage removal was
+correctly blocked by DaVinciBox, which binds both /tmp and / (the latter
+at /run/host). Operator observation: exited, PID 0, not running, paused
+or restarting, restart policy no. No external container was changed.
+
+`cache clean [--dry-run] --allow-stopped-container FULL_ID` supports
+repeatable full immutable IDs, never names or prefixes. No exception is
+persisted. Only actual overlapping external consumers are exempted; project
+names and project ownership/component labels are excluded. All mount,
+stage identity, tree, receipt and ownership checks still apply. The
+approval digest includes the requested IDs and per-stage matching names,
+states and overlapping paths; reobserve under the lifecycle lock after
+approval and immediately before removing the stage. The external
+container is never removed, stopped, restarted, or reconfigured.
+Unknown, changed, active or unapproved overlapping consumers remain
+blocking. The operator must keep explicitly approved external containers
+stopped throughout cleanup: the lifecycle lock does not prevent unrelated
+Podman clients or systemd from starting them between observation and
+deletion. This is a bounded operator-approved exception, not an atomic
+external-container fence. No migration implementation changes.

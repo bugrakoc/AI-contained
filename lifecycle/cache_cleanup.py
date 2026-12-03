@@ -133,7 +133,7 @@ def tree(stage, expected):
     return {"entries": len(rows), "tree_sha256": core_build.canonical(rows)}
 
 
-def consumers(stage, query, allowed=()):
+def consumers(stage, query, allowed=(), allow_stopped=()):
     # Inspect every local container, including external storage/build
     # containers. An uninspectable external container blocks deletion.
     def ids():
@@ -142,6 +142,7 @@ def consumers(stage, query, allowed=()):
                 or any(not own.HASH.fullmatch(row) for row in rows)):
             raise Error("Invalid local container inventory")
         return set(rows)
+    approved = quiet.approved_ids(allow_stopped)
     before = ids()
     sources = []
     volumes = {}
@@ -194,7 +195,7 @@ def consumers(stage, query, allowed=()):
                 raise Error("Mount inventory exceeds cleanup limit")
     # Resolve aliases in the rootless storage namespace, using the same
     # constant metadata-only adapter as migration quiescence.
-    matches = set()
+    matches = {}
     for start in range(0, len(sources), 32):
         batch = sources[start:start+32]
         paths = [str(stage)] + [source for _, source in batch]
@@ -204,13 +205,48 @@ def consumers(stage, query, allowed=()):
             raise Error("Invalid canonical mount inventory")
         for (cid, source), canonical in zip(batch, resolved[1:]):
             if quiet.overlaps(source, stage) or quiet.overlaps(canonical, resolved[0]):
-                matches.add(cid)
+                matches.setdefault(cid, set()).add((source, canonical))
+    # Never skip mount inspection for an approved external ID. The
+    # exception applies only to a verified stopped overlapping consumer.
+    accepted = []
+    def external_identity(cid):
+        fmt = ('{"name":{{json .Name}},'
+               '"operation_label":{{json (index .Config.Labels "io.ai-contained.cache-operation")}},'
+               '"component_label":{{json (index .Config.Labels "io.ai-contained.component")}}}')
+        data = json.loads(query("container", "inspect", "--format", fmt, cid))
+        if not isinstance(data, dict) or set(data) != {"name", "operation_label", "component_label"}:
+            raise Error("Unexpected external container identity")
+        name = data["name"]
+        if not isinstance(name, str) or not quiet.NAME.fullmatch(name.removeprefix("/")):
+            raise Error("Invalid external container name")
+        name = name.removeprefix("/")
+        if (name in quiet.KNOWN or name.startswith("ai-contained-")
+                or data["operation_label"] not in ("", None)
+                or data["component_label"] not in ("", None)):
+            raise Error("Project containers cannot receive external cleanup exceptions")
+        return name
+    for cid in sorted(matches):
+        if cid not in approved:
+            continue
+        name = external_identity(cid)
+        state = quiet.stopped_state(query, cid)
+        if state["id"] != cid or not quiet.safely_stopped(state):
+            continue
+        accepted.append({"container_id": cid, "container_name": name,
+                         "state": state, "overlapping_sources": [list(s) for s in sorted(matches[cid])]})
+    # Check the exact stopped state again after the inventory observation.
     if ids() != before:
         raise Error("Container inventory changed during cleanup preview")
-    return len(matches)
+    for item in accepted:
+        cid = item["container_id"]
+        if (external_identity(cid) != item["container_name"]
+                or quiet.stopped_state(query, cid) != item["state"]):
+            raise Error("Approved stopped consumer changed during inspection")
+    return {"blocking_consumers": len(set(matches) - {item["container_id"] for item in accepted}),
+            "approved_stopped_consumers": accepted}
 
 
-def stage_action(root, row, query, exists, removable):
+def stage_action(root, row, query, exists, removable, allow_stopped=()):
     stage = root / row["stage"]
     phase = row["phase"]
     cleanup = row.get("stage_cleanup", "none")
@@ -253,15 +289,20 @@ def stage_action(root, row, query, exists, removable):
         return {"action": "finish-stage-cleanup", "stage": row["stage"]}, None
     if row["observation"] != "identity-matches":
         return None, "Disposable stage identity unavailable"
-    if consumers(stage, query, allowed=(() if not removable else (removable["container_id"],))):
+    observed = consumers(stage, query, allowed=(() if not removable else (removable["container_id"],)),
+                         allow_stopped=allow_stopped)
+    if observed["blocking_consumers"]:
         return None, "Container bind consumer overlaps disposable stage"
     return dict(tree(stage, row["stage_identity"]), action="remove-stage",
-                stage=row["stage"], stage_identity=row["stage_identity"]), None
+                stage=row["stage"], stage_identity=row["stage_identity"],
+                approved_stopped_consumers=observed["approved_stopped_consumers"]), None
 
 
-def plan(root, query, exists):
+def plan(root, query, exists, allow_stopped=()):
+    approved = sorted(quiet.approved_ids(allow_stopped))
     body = {"schema": 1, "operation": "scoped-cache-clean-v1",
             "actions": [], "retained": [], "blockers": [],
+            "requested_stopped_container_ids": approved,
             "persistent_data_deletion_authorized": False,
             "archive_deletion_authorized": False, "activation_authorized": False}
     if not os.path.lexists(root):
@@ -280,7 +321,7 @@ def plan(root, query, exists):
             else:
                 body["retained"].append(dict(action, reason=reason))
         try:
-            stage, reason = stage_action(root, row, query, exists, removable)
+            stage, reason = stage_action(root, row, query, exists, removable, approved)
             if stage:
                 body["actions"].append(dict(action, **stage))
             elif reason:
@@ -290,8 +331,8 @@ def plan(root, query, exists):
     return ops.seal(body)
 
 
-def apply_stage(root, row, action, query, exists):
-    current, _ = stage_action(root, row, query, exists, None)
+def apply_stage(root, row, action, query, exists, allow_stopped=()):
+    current, _ = stage_action(root, row, query, exists, None, allow_stopped)
     expected = {k: v for k, v in action.items() if k not in ("operation_id", "record_sha256")}
     if current != expected:
         raise Error("Disposable stage or consumers changed before cleanup")
@@ -302,9 +343,16 @@ def apply_stage(root, row, action, query, exists):
         # Recheck immediately before removal; rmtree uses fd-relative
         # traversal on Linux. No arbitrary concurrent same-UID writers
         # are within this cooperative lock's security boundary.
-        if consumers(stage, query) or tree(stage, row["stage_identity"]) != {
-                k: action[k] for k in ("entries", "tree_sha256")}:
+        observed = consumers(stage, query, allow_stopped=allow_stopped)
+        if (observed["blocking_consumers"]
+                or observed["approved_stopped_consumers"] != action["approved_stopped_consumers"]
+                or tree(stage, row["stage_identity"]) != {
+                    k: action[k] for k in ("entries", "tree_sha256")}):
             raise Error("Disposable stage changed after cleanup intent")
+        # Recheck the approved external states immediately before removal.
+        for item in action["approved_stopped_consumers"]:
+            if quiet.stopped_state(query, item["container_id"]) != item["state"]:
+                raise Error("Approved stopped consumer changed before removal")
         shutil.rmtree(stage)
         own.fsync_dir(root)
     if os.path.lexists(stage):
@@ -313,12 +361,13 @@ def apply_stage(root, row, action, query, exists):
 
 
 def run(root, query, exists, host_check, ask, show, *, interactive, dry_run=False,
-        lock=migration_diagnostics.lock_runtime):
+        lock=migration_diagnostics.lock_runtime, allow_stopped=()):
+    approved = sorted(quiet.approved_ids(allow_stopped))
     if not dry_run and not interactive:
         raise Error("Interactive operator approval required")
     with lock():
         host_check()
-        reviewed = plan(root, query, exists)
+        reviewed = plan(root, query, exists, approved)
     if dry_run or not reviewed["actions"]:
         complete = not reviewed["blockers"] and not reviewed["retained"]
         show(dict(reviewed, read_only=True, cleanup_complete=complete))
@@ -326,7 +375,7 @@ def run(root, query, exists, host_check, ask, show, *, interactive, dry_run=Fals
     ops.approve(reviewed, "CLEAN-CACHE", ask, show, interactive=interactive)
     with lock():
         host_check()
-        if plan(root, query, exists) != reviewed:
+        if plan(root, query, exists, approved) != reviewed:
             raise Error("Cache cleanup plan changed after approval")
         completed = []
         for action in reviewed["actions"]:
@@ -343,9 +392,9 @@ def run(root, query, exists, host_check, ask, show, *, interactive, dry_run=Fals
                 if exists("container", cid):
                     raise Error("Container removal not verified")
             else:
-                apply_stage(root, row, action, query, exists)
+                apply_stage(root, row, action, query, exists, approved)
             completed.append({"operation_id": row["id"], "action": action["action"]})
-        remaining = plan(root, query, exists)
+        remaining = plan(root, query, exists, approved)
         complete = not (remaining["actions"] or remaining["retained"] or remaining["blockers"])
         show({"schema": 1, "plan_sha256": reviewed["plan_sha256"],
               "completed": completed, "remaining": remaining,

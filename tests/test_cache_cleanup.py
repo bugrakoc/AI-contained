@@ -39,7 +39,20 @@ class CleanupTests(unittest.TestCase):
             return json.dumps(self.volumes[args[-1]])
         if args[:2] == ("container", "inspect"):
             data = self.containers[args[-1]]
-            return json.dumps(data["Mounts"] if args[-2] == "{{json .Mounts}}" else data)
+            fmt = args[-2]
+            if fmt == "{{json .Mounts}}":
+                return json.dumps(data["Mounts"])
+            if fmt.startswith('{"id":'):
+                state = data["State"]
+                return json.dumps({"id": data["Id"], "status": state["Status"], "pid": state["Pid"],
+                                   "running": state["Running"], "paused": state["Paused"],
+                                   "restarting": state["Restarting"], "restart_policy": data["RestartPolicy"]})
+            if fmt.startswith('{"name":'):
+                labels = data.get("Config", {}).get("Labels", {})
+                return json.dumps({"name": data["Name"],
+                                   "operation_label": labels.get(own.LABEL),
+                                   "component_label": labels.get("io.ai-contained.component")})
+            return json.dumps(data)
         if args[:2] == ("container", "rm"):
             self.removed.append(args[-1])
             del self.containers[args[-1]]
@@ -68,12 +81,12 @@ class CleanupTests(unittest.TestCase):
         self.containers[CID] = data
         return data
 
-    def run_clean(self, *, dry=False, ask=lambda p: p, interactive=True):
+    def run_clean(self, *, dry=False, ask=lambda p: p, interactive=True, allow_stopped=()):
         return clean.run(self.root, self.query, self.exists, Mock(), ask, self.show,
-                         dry_run=dry, interactive=interactive, lock=lock)
+                         dry_run=dry, interactive=interactive, lock=lock, allow_stopped=allow_stopped)
 
-    def actions(self):
-        return clean.plan(self.root, self.query, self.exists)["actions"]
+    def actions(self, allow_stopped=()):
+        return clean.plan(self.root, self.query, self.exists, allow_stopped)["actions"]
 
     def test_preview_and_cleanup_staged_without_resumption(self):
         op = self.operation()
@@ -272,6 +285,101 @@ class CleanupTests(unittest.TestCase):
                       dry_run=True, interactive=False, lock=busy)
         host.assert_not_called()
         self.query.assert_not_called()
+
+
+    def external(self, name="davincibox", cid="b" * 64):
+        data = {"Id": cid, "Name": name, "RestartPolicy": "no",
+                "Config": {"Labels": {}},
+                "State": {"Status": "exited", "Pid": 0, "Running": False,
+                          "Paused": False, "Restarting": False},
+                "Mounts": [{"Type": "bind", "Source": "/", "Destination": "/run/host"},
+                           {"Type": "bind", "Source": str(self.root.parent), "Destination": "/tmp"}]}
+        self.containers[cid] = data
+        return data
+
+    def test_stopped_external_exception_allows_only_owned_removal(self):
+        op = self.operation("failed")
+        self.stopped(op)
+        external = self.external()
+        cid = external["Id"]
+        self.assertEqual([a["action"] for a in self.actions()], ["remove-stopped-container"])
+        actions = self.actions([cid])
+        self.assertEqual([a["action"] for a in actions], ["remove-stopped-container", "remove-stage"])
+        item = actions[1]["approved_stopped_consumers"][0]
+        self.assertEqual(item["container_id"], cid)
+        self.assertEqual(item["container_name"], "davincibox")
+        self.assertEqual(len(item["overlapping_sources"]), 2)
+        self.assertEqual(self.run_clean(allow_stopped=[cid]), 0)
+        self.assertEqual(self.removed, [CID])
+        self.assertFalse(op.stage.exists())
+        self.assertEqual(self.containers[cid], external)
+        self.assertEqual(self.actions([cid]), [])
+
+    def test_external_exception_rejects_active_restart_and_project(self):
+        op = self.operation()
+        ext = self.external()
+        cid = ext["Id"]
+        for key, value in (("Running", True), ("Paused", True), ("Restarting", True),
+                           ("Pid", 42), ("Status", "running")):
+            state = ext["State"].copy()
+            ext["State"][key] = value
+            self.assertEqual(self.actions([cid]), [])
+            ext["State"] = state
+        ext["RestartPolicy"] = "always"
+        self.assertEqual(self.actions([cid]), [])
+        ext["RestartPolicy"] = "no"
+        ext["Name"] = "ai-contained-foreign"
+        self.assertEqual(self.actions([cid]), [])
+        ext["Name"] = "renamed"
+        ext["Config"]["Labels"][own.LABEL] = "owner"
+        self.assertEqual(self.actions([cid]), [])
+        self.assertTrue(op.stage.exists())
+        self.assertEqual(self.removed, [])
+
+    def test_exception_is_exact_and_does_not_exempt_other_consumers(self):
+        op = self.operation()
+        ext = self.external()
+        cid = ext["Id"]
+        self.assertEqual(self.actions(["c" * 64]), [])
+        for invalid in ([cid[:12]], [cid, cid], ["davincibox"]):
+            with self.assertRaises(clean.Error):
+                self.actions(invalid)
+        self.external(name="other", cid="c" * 64)
+        self.assertEqual(self.actions([cid]), [])
+        self.assertEqual(len(self.actions([cid, "c" * 64])), 1)
+        self.assertTrue(op.stage.exists())
+
+    def test_stopped_consumer_changes_after_approval(self):
+        op = self.operation()
+        ext = self.external()
+        def restart(phrase):
+            ext["State"]["Running"] = True
+            return phrase
+        with self.assertRaises(clean.Error):
+            self.run_clean(allow_stopped=[ext["Id"]], ask=restart)
+        self.assertTrue(op.stage.exists())
+        self.assertEqual(self.removed, [])
+
+    def test_stopped_consumer_changes_after_cleanup_intent(self):
+        op = self.operation()
+        ext = self.external()
+        original = own.mark_stage_cleanup
+        def change(*args):
+            result = original(*args)
+            ext["RestartPolicy"] = "always"
+            return result
+        with patch.object(own, "mark_stage_cleanup", side_effect=change):
+            with self.assertRaises(clean.Error):
+                self.run_clean(allow_stopped=[ext["Id"]])
+        self.assertTrue(op.stage.exists())
+        self.assertEqual(self.removed, [])
+
+    def test_exception_cannot_override_tree_safety(self):
+        op = self.operation()
+        ext = self.external()
+        (op.stage / "link").symlink_to("/")
+        self.assertEqual(self.actions([ext["Id"]]), [])
+        self.assertTrue(op.stage.exists())
 
 
 if __name__ == "__main__":

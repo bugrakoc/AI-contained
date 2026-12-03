@@ -313,6 +313,8 @@ def parser():
     cache = sub.add_parser("cache", help="Inspect or explicitly clean installer-owned disposable resources")
     cache.add_argument("operation", choices=("status", "clean"))
     cache.add_argument("--dry-run", action="store_true", help="Preview cleanup without mutation")
+    cache.add_argument("--allow-stopped-container", action="append", default=[], metavar="FULL_ID",
+                       help="Explicit stopped external consumer exception for this cleanup only; repeat for each full ID")
     return p
 
 
@@ -321,8 +323,8 @@ def main(argv=None):
     args = p.parse_args(argv)
     if args.command == "plan" and ((args.operation == "install") != (args.mode is not None)):
         p.error("plan install requires --mode cpu|nvidia; plan adopt does not accept --mode")
-    if args.command == "cache" and args.operation == "status" and args.dry_run:
-        p.error("cache status is already read-only; --dry-run applies to clean")
+    if args.command == "cache" and args.operation == "status" and (args.dry_run or args.allow_stopped_container):
+        p.error("Cleanup options apply only to cache clean")
     config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     try:
         if not config.is_absolute():
@@ -335,7 +337,7 @@ def main(argv=None):
                     lambda: host(run), lambda phrase: input("Type the exact approval phrase: "),
                     lambda data: print(json.dumps(data, indent=2, sort_keys=True), flush=True),
                     interactive=sys.stdin.isatty() and sys.stdout.isatty() and sys.stderr.isatty(),
-                    dry_run=args.dry_run)
+                    dry_run=args.dry_run, allow_stopped=args.allow_stopped_container)
             host(run)
             with migration_diagnostics.lock_runtime():
                 result = cache_inventory.inventory(package_operations.cache_path(), execution_build.cache_path())
