@@ -417,3 +417,52 @@ successful keep policy age overrides 1–365 days and size up to 2 GiB.
 Diagnostic logs, automatic subsequent-invocation retention integration,
 safe failed candidate and builder cleanup, final native validation and
 M3.5 readiness remain open. No M3.6 changes.
+
+### Native checkpoint 5a/5b — APT default archive disposal passed (2026-12-04)
+
+Operator regression: 430/430 in 10.525s; initial inventory had 326822
+verified archive bytes across three protected historical slots, no
+blockers, unknown entries or unverified stages. The supplied excerpt
+does not include the git revision command; test count corresponds to
+checkpoint 5b CI e478345e, and the acquisition plan records source hashes.
+Approved tree 2.2.1-1 acquisition plan/slot
+a497fa0cd273ac9f9c3a160d3356302a7404023b34b8f2600283bd81a0cd2cb9;
+review plan
+415e1db2d33f291e79ae74818acb8c7908390082429dc351b0462a8f6c9db327;
+approval envelope
+8e7ddf5b397e4bc5afac68c3b4b822703c4930c92c0d8af91201446dd3cf77cb.
+Archive tree_2.2.1-1_amd64.deb, 59392 bytes, expected SHA-256
+123f5e15790fee551c52f56bb930e3eadd77f74af0819c8bec243e26521e98f5.
+Acquisition f02b58c990947fe7253dc8e860bd7e45 published; automatic
+cleanup complete. Build approval includes cache_hit=true,
+download_required=false, verified exact archive bytes, separate
+build approval. No repeated standalone acquire output was supplied:
+native cached-bundle consumption passed, standalone cache-hit gate
+not independently demonstrated for APT in this run.
+Build plan
+1a0249c74c1c6caf5cf595803ccad486427ef9571b22d5378eac601a1e85cbb7;
+approval envelope
+eeafe33e0a40796cac3779b76c12c153ff4d3a0ad1fa734e98a4eb1d112234a2;
+candidate localhost/ai-contained-execution:apt-v1-6b85fec401b0ad399bb518dc,
+immutable image 4fc6cab66baaa8448f89af6cb6c5b4d56daa886ea93c941358025a7d727d507e.
+The operator chose the default keep=false policy, seven days, 2 GiB
+(not the custom keep-cache size-limit test described above).
+Build operation 1ac9550fd47848771a6037896375c8c8 published;
+automatic remove-stage and remove-archive-bundle completed.
+Both mutating commands included the previously reviewed stopped
+DaVinciBox full ID; no separate post-state observation supplied.
+Final inventory: all four build receipts verified, new managed APT
+slot disposed-verified-receipt, archive_bytes=0, archive_count=0;
+three historical slots unchanged with total present archive bytes
+326822. Original APT resolution and legacy evidence protected.
+Zero blockers, unknown entries and unverified stages. Final ordinary
+cleanup dry-run no actions or retained resources, cleanup_complete=true.
+Review/acquisition/build and both approval envelope digests independently
+recalculated from supplied JSON and match. Evidence is operator output,
+not direct host or image inspection. runtime_validated=false,
+independent_attestation=false, activation_authorized=false. No
+activation or new runtime smoke evidenced. APT default success disposal
+gate passed; no repetition needed. Native Python managed disposal,
+standalone APT hit, actual failed retry and explicit retirement,
+keep/no-cache overrides, diagnostics and failed candidate/builder
+cleanup remain open. M3.6 not started.
