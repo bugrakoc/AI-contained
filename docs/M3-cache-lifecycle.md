@@ -1,4 +1,4 @@
-# M3.5 — Build cache and clean failure recovery (in development)
+# M3.5 — Build cache and clean failure recovery (scoped validation complete; maintainer acceptance pending)
 
 ## Baseline and ownership boundary
 
@@ -787,3 +787,80 @@ ordinary CLI with fresh exact approval, no helper replay; then compare
 final isolated/normal inventories and candidate presence. No production
 implementation changes or activation. Native successful no-cache build
 and final inventory verification remain pending.
+
+## Final native validation and readiness review (2026-12-04)
+
+Operator completed the last pending build directly through the ordinary
+CLI at the dcb0152229a339c7ad4cf93f8d03070179bbc739 implementation
+(source unchanged by documentation commit e7323fd). Exact CI run
+47404035621, job 145289714608: 444/444 in 16.454s. Last complete
+native unit suite before helper-only changes: 442/442 in 10.316s at
+8fc8764; the later two helper regressions were validated in CI, not
+a new full Fedora unit-suite run.
+
+Final Humanize 4.17.0 no-cache build:
+- Acquisition slot eac7bdebb9e0e23f6b8134d5041b26032c8331161ac795da773ec74de07d70ee;
+  verified wheel 133715 bytes, exact SHA-256 as earlier checkpoint.
+- Build plan 43073594b22ec9f3a4ca6846ba92e4cea0c4551640a28b083da7e98f263e9f64;
+  approval envelope fade3c9c70f8ef8d8430af20145fdda6f5daf554e043e820fb39384cafd54866
+  independently recalculated from supplied JSON, matches.
+- Candidate localhost/ai-contained-execution:pkg-v1-b08f94e29c0bc3065a05f95c,
+  immutable output ID 979541d12d6ec8a9cb5b60729f5df164cb9bae06d75a80d6b8b1580bce035adf,
+  operation 989b39460d8bf15e71bca2d64d2f9a8c, published journal
+  14b33ddf684edbf69bb966ded68ba1619fe8ef9b85acaec4a991f5fa910a6eb4.
+- Automatic remove-stage and remove-archive-bundle completed;
+  cleanup_complete=true. No activation or independent runtime attestation.
+
+Final isolated inventory at /tmp/ai-contained-m35-final-sp6nzux8/cache:
+five managed slots, three retired verified receipts, two disposed
+verified build receipts (APT and Python), ten ownership journals
+(five published acquisitions, two published builds, three failed
+builds), all five build stages cleaned. Zero package archive bytes,
+blockers, unknown entries, unverified stages. Three diagnostics,
+965 bytes, no expired records, raw_output_retained=false. APT build,
+Humanize acquisition and Humanize build diagnostics remain; aged
+failed-build diagnostic absent. All journals retained. Ordinary
+dry-run plan 9819927e4a0bda2729a24f7b25a285a573d83256efd6fbbbc49853e713a5d7d3:
+no actions, blockers or retained entries, cleanup_complete=true.
+Normal inventory: same five verified build receipt identities,
+two disposed managed slots, three protected historical bundles
+totalling 326822 bytes; six operation journals, two diagnostics
+646 bytes with unchanged record digests, protected APT resolution and
+legacy evidence; no blockers, unknown entries or unverified stages.
+Final inventories are operator-supplied local evidence, not a direct
+host inspection. Final independent image-existence and DaVinciBox
+state postchecks were not part of the ordinary CLI continuation;
+image identity was verified at build publication, earlier probe
+confirmed stopped external consumer unchanged, and no final build
+image deletion was authorized.
+
+Readiness verdict: recommended scoped M3.5 acceptance for the tested
+existing Fedora rootless Podman deployment. Native gates passed for
+inventory, ownership-bound cleanup, stopped-container coexistence,
+failed-candidate image removal, automatic stage and successful bundle
+disposal, verified Python/APT cache hits, real failed runner retry,
+explicit retirement and new acquisition generation, no-cache
+duplicate rejection and failure/success disposition, keep/age/size
+policy binding and retention, simulated expiry, diagnostic count and
+age rotation. Failure cause is sanitized, so the specific policy
+rejection cannot independently be proved from the native log;
+successful recovery from a transient failure is not claimed.
+Multiple failed-bundle eviction, size-limit exceedance, unsafe
+metadata and interruption branches remain regression-tested rather
+than separately demonstrated native fault scenarios. Age/size policy
+is per bundle; no hard global cache quota. Older eligible bundles
+are surfaced for explicit scoped cleanup, not silently removed under
+a later unrelated package approval. Unknown intermediate builders,
+unverified resources and incomplete archive disposal/retirement
+are deliberately protected; no publication resumption. Cooperative
+locking is not fencing arbitrary external Podman actors. Historical
+cache remains protected. Successful derivative images and isolated
+test evidence retained; zero package archive bytes is not zero disk
+usage. Optional native validation helper's intermittent approval
+display remains unresolved; ordinary CLI completed the test, and
+guided approval/progress usability is a mandatory M3.8 release gate.
+Uninstall integration, active/rollback image retention, activation,
+runtime validation of new candidates, portable provenance, fresh
+install and broader release gates remain open. No M3.6 changes, no
+main merge, no production release acceptance. Stop at maintainer
+review; await explicit direction before starting M3.6.
