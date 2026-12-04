@@ -197,6 +197,10 @@ def install(root, config, reviewed, podman, query, email, password, *,
                 raise Error("Volume collision: " + name)
             if run(("podman","--remote=false","volume","create","--label",LABEL+"="+identity,name),root,120)!=name:
                 raise Error("Volume creation mismatch")
+        for name in VOLUMES.values():
+            if podman("volume","inspect","--format",'{{index .Labels "'+LABEL+'"}}',name) != identity:
+                raise Error("Fresh volume ownership mismatch")
+        rollback.no_target_consumers(podman,set(VOLUMES.values()),[])
         prepare_model_store(podman, root, run)
         for name, secret in zip(SECRETS, (secrets.token_urlsafe(48), email, password, secrets.token_urlsafe(48))):
             if name in quiet.names(podman("secret", "ls", "--format", "{{.Name}}")):
@@ -342,6 +346,8 @@ def check_network(podman, *, active=False):
 
 def live(root, config, value, query, podman, *, run=commands.invoke):
     def check():
+        if not permit_state(config) or sources(config)!=value["files"]:
+            raise Error("Startup authorization or configuration changed")
         check_resources(podman,value)
         if snapshot(podman,query,value) not in ("active","degraded"):
             raise Error("Deployment not running")
