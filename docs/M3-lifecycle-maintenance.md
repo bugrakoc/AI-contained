@@ -5,52 +5,37 @@ Baseline: 750e062f2f6f76e89ee7cc82d619aeb861efa022 (M3.5 closeout;
 444/444 exact implementation CI, last full native 442/442). Historical
 acceptance is unchanged. M3.6 is not a release or permission to mutate the host.
 
-## Implementation sequence and gates
+## Current implementation direction — M3.6-S
 
-1. **Candidate review and qualification.** Reuse historical build evidence,
-   verified package/cache receipts and the canonical lifecycle lock. Verify
-   exact local image ID, candidate tag, platform, inherited runtime image
-   configuration and ownership where available. Preserve old receipts.
-   Separately qualify candidates with disposable, confined smoke tests on
-   synthetic data, no production volumes, no network or GPU, exact image
-   identity and durable validation evidence. No activation based solely on
-   build receipt, tag, smoke test or mutable label.
-2. **Maintenance transaction model.** Design independent lifecycle records
-   that bind the actual current deployment, effective unit policy, image
-   identities, persistent volume mapping, prior known-good state and exact
-   operator approval. Preserve M3.3 migration and rollback evidence. Define
-   interaction with existing migration guard, status and rollback commands
-   before changing a unit. Fail closed for incomplete or foreign state.
-3. **Backup and restore.** Explicitly reviewed scope, free-space check,
-   quiescence, safe archive/inventory verification, restoration to fresh
-   volumes, no overwrite of current user data. Preserve original data and
-   prior recovery material. Clearly distinguish model storage, credentials
-   and writable data in the plan. Do not imply untested backup coverage.
-4. **Candidate activation, repair, update and rollback.** Offline local
-   operations by default; network/software acquisition and application
-   are separately approved. Revalidate exact plan under lock, fence before
-   risky transitions, preserve unaffected components and validate actual
-   runtime policy/health. Record intent durably before mutation; abort and
-   contain on failure, no automatic resumption or recovery. Offer separately
-   reviewed rollback with known-good images/configuration and verified
-   data recovery; never silently discard post-activation writes.
-5. **Data-preserving uninstall and retention.** Prove ownership and absence
-   of consumers before removal. Retain active and previous known-good
-   artifacts and explicitly pinned/recovery resources; do not globally
-   prune. Preserve all user data by default. Purge, if implemented, is a
-   separately reviewed destructive action. Historical evidence protected.
-6. **Regression and native gate.** Keep all existing tests. Cover drift,
-   tampering, expired/replayed approval, concurrent invocation, failure at
-   each mutation boundary, interrupted rollback, unrelated containers,
-   persistent data, repair and uninstall. Group native tests where safe.
-   Use disposable resources first and request explicit operator approval
-   for deployment changes. No acceptance before applicable gates pass.
+Maintainer approved the principle: containers are disposable; user data is
+not. Simplify the implemented routine workflows before continuing feature
+development. Do not create a second general-purpose maintenance transaction
+framework. Existing tested migration and cache receipts remain compatible
+and protected; no broad rewrite of their on-disk formats.
 
-M3.7 hardware/resource/SELinux work and M3.8 guided UX remain separate.
+1. **Finish simplification and validate as one batch.** Selected candidate
+   qualification, local immutable base verification, narrow installer
+   payload/recipe identity, concise confirmation, exact disposable cleanup.
+   Keep the existing lock and fail closed on unknown ownership, unsafe
+   mounts or changed approved plans.
+2. **Finish functional lifecycle management.** Reuse the existing scoped
+   Quadlet, volume, archive, health and guard adapters. Install, start,
+   stop, repair, explicit update/activation and previous-known-good image
+   rollback; retain one verified recovery backup before a data-risking
+   change. Preserve active/pinned images, data and credentials; restore
+   to fresh volumes before replacing any live mapping. Uninstall preserves
+   data; purge is separate and explicit. Do not resume a failed disposable
+   container or build. Do not discard post-update data silently.
+3. **Consolidated native acceptance.** Test ordinary workflows, cancellation,
+   failure and retry, unrelated-resource preservation, rollback and
+   persistence. Batch native tests; prioritize actual isolation and
+   data-safety checks over new generalized recovery protocols.
+
+M3.7 hardware/resource/SELinux and M3.8 guided UX remain separate.
 No automatic downloads/updates, root privileges, host package or SELinux
 changes, new daemon, global prune, main merge or release.
 
-## Checkpoint 1a — read-only local candidate review
+## Checkpoint 1a (historical, before simplification) — read-only local candidate review
 
 ```sh
 ./ai-contained candidates
@@ -84,7 +69,7 @@ boundary applies. No use of this report as an approval token.
 Initial code and eleven added regression cases passed 455/455 at
 378ef27 ([CI run 47406281150](https://github.com/bugrakoc/AI-contained/actions/runs/47406281150)). Documentation revision 618b4e8 CI also passed. Native read-only compatibility remains pending.
 
-## Checkpoint 1b — explicit disposable qualification (implementation)
+## Checkpoint 1b — explicit disposable qualification (historical implementation)
 
 ```sh
 ./ai-contained candidates
@@ -190,3 +175,47 @@ independent_attestation false. This closes the native happy-path smoke
 gate for the two selected candidates, not interrupted-operation recovery,
 full runtime validation or activation. Evidence is from maintainer-provided
 terminal output, not direct host access.
+
+## M3.6-S — Simplified implementation (supersedes routine workflow above)
+
+- Qualification creates a uniquely named/labeled disposable container and
+  checks its exact image, identity and runtime isolation before start.
+  It uses the shared expiring interactive approval and lifecycle lock.
+  Normal and handled-failure paths remove only the exact verified disposable
+  container, force-removing it if still running and isolated. Unknown or
+  mismatched resources remain for manual inspection. No dedicated recovery
+  journal, no resume, no terminal history prerequisite, no new durable
+  qualification receipt. Existing qualification receipts are untouched.
+- Qualification verifies only the selected retained package receipt and
+  image, not the entire cache archive inventory or migration/deployment
+  status. Unrelated unresolved ownership records do not prevent a new
+  isolated smoke; invalid ownership evidence still blocks the review.
+  No production data mounts, network, credentials, GPU or image pulls.
+- Routine package operations and candidate review check the accepted local
+  immutable Execution image (the existing accepted identity table),
+  linux/amd64, component and build-plan labels, and runtime configuration.
+  Historical Git reconstruction remains available for the existing
+  migration/diagnostic paths, not required for routine package commands.
+  This is local identity evidence, not independent build provenance or
+  a portable fresh-install manifest.
+- New Python/APT plans hash only their actual installer helper and recipe.
+  Changing an unrelated CLI or cache implementation file no longer changes
+  the recipe identity. Existing receipt files are not edited, and existing
+  builds remain visible; new acquisition plan identities differ from
+  pre-simplification plans, so old unbuilt slots are not silently reused.
+- Package operations, cache cleanup and qualification now request the
+  displayed action word rather than a copied digest and nonce. Full plan,
+  expiry, interactive-only confirmation and locked plan recheck remain.
+  Older migration and historical helper workflows keep their previous
+  approval protocol; full guided UX remains M3.8.
+- M3.5 cache ownership records still bind actual host staging directories,
+  archive files and image IDs. Retain their tested formats and existing
+  scoped cleanup checks for now; unlike a pure smoke container, these
+  stages have host binds. Do not add further recovery state machines.
+  Unknown resources stay untouched. No new journal schema or bulk
+  migration of historical evidence is introduced.
+
+Native test evidence before simplification: 469/469 and two successful
+disposable qualification receipts (above). The simplified implementation
+requires a consolidated native gate. It has not activated any candidate,
+modified persistent volumes, or completed M3.6.
