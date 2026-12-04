@@ -401,7 +401,7 @@ def routine(root,config,operation,query,podman,system_query,host_check,ask,show,
         state=snapshot(podman,query,value)
         if operation=="start" and state!="stopped":
             raise Error("Start requires a stopped deployment; use repair")
-        if operation in ("start","repair","update","rollback-image","select-restore") and install_checks.hardware(system_query,value["mode"])[1]:
+        if operation in ("start","repair","update","rollback-image","select-restore","activate") and install_checks.hardware(system_query,value["mode"])[1]:
             raise Error("Startup hardware prerequisites not satisfied")
         desired = value
         smoke = None
@@ -536,8 +536,8 @@ def replace_image(root, value, component, image, operation, podman, *, package_s
 
 
 def switch_source(config,before,after):
-    if sources(config)!=before["files"]:
-        raise Error("Source changed before image switch")
+    if permit_state(config) or sources(config)!=before["files"]:
+        raise Error("Source changed or deployment not fenced before image switch")
     changed = [rel for rel in PATHS if before["files"][rel]!=after["files"][rel]]
     if len(changed)!=1 or changed[0] not in {path_for_unit(n+".service") for n in NAMES.values()}:
         raise Error("Only one component image can be switched")
