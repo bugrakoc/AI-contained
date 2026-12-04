@@ -213,3 +213,30 @@ from the reviewed acquisition plan and check its ecosystem and
 verified identity before prompting for activation approval.
 Actual APT runtime, final data persistence, lifecycle transcript and
 remaining native gates are still pending.
+
+## Portable APT activation and rollback: passed
+
+At 9e32d58 the maintainer completed the retry using the exact APT
+candidate slot d51e0debd4c0f089911b299a67226b590462f5cc01e2976565a63bf8e22fcb9c.
+Rollback from the mistakenly reactivated Python derivative passed
+(backup portable-backup-s188b5wf). APT disposable qualification
+passed, container removed, activation passed all three component
+health checks, authenticated WebUI–Execution, mounts, inventory,
+security/network checks, no host policy changes reported. Actual
+tree v2.2.1 executed and dpkg version equality 2.2.1-1 passed.
+Rollback to the original base passed (backup portable-backup-86m6um0o).
+The synthetic workspace fixture still contained after-backup.
+Both managed package slots retain verified build and disposed
+archive receipts, zero archive bytes, zero cache blockers, zero
+unknown entries, no unverified stages. The original three images
+and five standard volumes are selected, no previous image, active
+and startup permitted; configuration digest equals initial install
+656158f66cc2fe5c3b65ecec357044a81863b94889c4ce7d4da74a68a6f8bf72.
+
+Native portable Python and APT package flows are accepted as
+tested, not independent supply-chain attestation. Actual model
+generation remains untested. The omitted earlier regression and
+restore-switch/uninstall transcript still needs confirmation.
+Core update and image-removal tests, cold restart, and release
+distribution remain separate gates. No milestone acceptance or
+registry publication.
