@@ -478,7 +478,23 @@ def main(argv=None):
                     result["single_healthy_deployment"] = False
                     result["next_action"] = "inspect"
                 transaction = result.get("transaction")
-                if transaction and transaction.get("activated") and not transaction.get("rolled_back") and "rollback" not in transaction:
+                detached = base / "detached-installation.json"
+                if os.path.lexists(detached):
+                    try:
+                        from lifecycle import local_installation, maintenance
+                        accepted, context = maintenance.accepted(registered)
+                        snapshot = local_installation.read_snapshot(registered, accepted, context)
+                        actual = local_installation.pub.inspect(config)
+                        local_installation.allowed_mixture(actual, snapshot["configuration"])
+                        missing = sorted(rel for rel in local_installation.cfg.NEW if actual[rel] is None)
+                        result["local_installation"] = {"state": "detached" if len(missing) == len(local_installation.cfg.NEW) else "snapshot-retained",
+                            "missing_sources": missing, "data_retained": True}
+                        result["next_action"] = "reinstall"
+                    except Exception:
+                        result["local_installation"] = {"state": "unverified"}
+                        result["next_action"] = "inspect"
+                    result["single_healthy_deployment"] = False
+                elif transaction and transaction.get("activated") and not transaction.get("rolled_back") and "rollback" not in transaction:
                     try:
                         from lifecycle import maintenance
                         accepted, _, actual, selected, previous = maintenance.baseline(config, registered)
@@ -500,6 +516,8 @@ def main(argv=None):
                         result["next_action"] = "inspect"
                 print(json.dumps(result, indent=2, sort_keys=True))
                 return 0 if result["single_healthy_deployment"] else 1
+            if os.path.lexists(base / "detached-installation.json"):
+                raise PreflightError("Local installation detached; use reinstall before historical migration operations")
             from lifecycle import migration_cli
             return migration_cli.run(args.command, config, registered, base / "m3-adoption",
                                      query, local, system, apply=args.apply,
