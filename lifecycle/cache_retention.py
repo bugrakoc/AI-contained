@@ -96,6 +96,7 @@ def action(root, row, query, allow_stopped=(), *, clock=time.time):
             or row.get("stage_cleanup") != "done"):
         return None, None
     slot = root / row["slot"]
+    old.private(slot)
     acquisition = inv.record(slot / "acquisition.json")
     if acquisition["plan"].get("archive_lifecycle") != MANAGED:
         return None, None

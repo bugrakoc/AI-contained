@@ -317,6 +317,10 @@ def build(root, review, ask, show, query, exists, *, interactive,
     if not interactive:
         raise Error("Interactive operator approval required")
     acquisition = review()
+    archive_policy = None
+    if acquisition.get("archive_lifecycle") == "managed-v1":
+        from lifecycle import cache_retention
+        archive_policy = cache_retention.policy_from_scope(cleanup_scope)
     plan = build_plan(root, acquisition)
     hit = None
     if reuse:
@@ -373,9 +377,8 @@ def build(root, review, ask, show, query, exists, *, interactive,
             record = {"schema": 1, "kind": "local-package-build-record", "plan": plan,
                       "output_image_id": image, "runtime_validated": False,
                       "independent_attestation": False, "activation_authorized": False}
-            if acquisition.get("archive_lifecycle") == "managed-v1":
-                from lifecycle import cache_retention
-                record["archive_policy"] = cache_retention.policy_from_scope(cleanup_scope)
+            if archive_policy is not None:
+                record["archive_policy"] = archive_policy
             old.write_json(slot / "build.json", record)
             fsync_dir(slot)
             operation.published(image)

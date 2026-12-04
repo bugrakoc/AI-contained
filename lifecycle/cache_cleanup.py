@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Abort, clean, retry. No operation resumption or publication reconciliation.
 
-Only private, identity-bound disposable stages and exact stopped run
-containers are eligible. Complete receipts, archive slots, images and
-persistent data are not deleted by this checkpoint. All callers hold
+Only private, identity-bound disposable stages, exact stopped run
+containers and eligible managed archive bundles are removable. Complete
+receipts, slot directories, images and persistent data are preserved. All callers hold
 the canonical lifecycle lock during observation/mutation.
 """
 import json
@@ -439,10 +439,10 @@ def apply_actions(root, reviewed, query, exists, approved):
 
 
 def finish_new(root, operation, query, exists, show, allow_stopped=()):
-    """Only dispose resources created by this approved invocation.
+    """Dispose this operation’s stages and its approved managed build bundle.
 
-    Caller holds the canonical lock, and its original approval explicitly
-    includes this narrow cleanup scope. No archive/image/old-stage deletion.
+    Caller holds the canonical lock and original operation approval.
+    Never remove images, receipts, unrelated or old stages.
     """
     operation_id = operation.record["id"]
     approved = sorted(quiet.approved_ids(allow_stopped))
