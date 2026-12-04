@@ -273,6 +273,23 @@ def stopped(podman, query, value):
     return True
 
 
+def check_network(podman, *, active=False):
+    names=quiet.names(podman("network","ls","--format","{{.Name}}"))
+    if NETWORK not in names:
+        if active:
+            raise Error("Internal network missing")
+        return
+    net=json.loads(podman("network","inspect","--format","{{json .Subnets}}",NETWORK))
+    if (not isinstance(net,list) or len(net)!=1 or not isinstance(net[0],dict)
+            or net[0].get("subnet")!="10.203.71.0/29" or net[0].get("gateway")!="10.203.71.1"
+            or any(podman("network","inspect","--format","{{."+field+"}}",NETWORK)!=wanted
+                   for field,wanted in (("Internal","true"),("DNSEnabled","false"),("IPv6Enabled","false")))):
+        raise Error("Internal network policy differs")
+    expected={NAMES["inference"],NAMES["webui"]} if active else set()
+    if quiet.names(podman("ps","--all","--filter","network="+NETWORK,"--format","{{.Names}}"))!=expected:
+        raise Error("Unexpected internal network membership")
+
+
 def live(root, config, value, query, podman, *, run=commands.invoke):
     def check():
         check_resources(podman,value)
@@ -280,13 +297,7 @@ def live(root, config, value, query, podman, *, run=commands.invoke):
             raise Error("Deployment not running")
         if any(query("show",unit,"-p","ActiveState","--value")!="active" for unit in UNITS):
             raise Error("Incomplete active unit set")
-        if set(podman("ps","--all","--filter","network="+NETWORK,"--format","{{.Names}}").splitlines())!={NAMES["inference"],NAMES["webui"]}:
-            raise Error("Unexpected internal network membership")
-        net=json.loads(podman("network","inspect","--format","{{json .Subnets}}",NETWORK))
-        if (len(net)!=1 or net[0].get("subnet")!="10.203.71.0/29" or net[0].get("gateway")!="10.203.71.1"
-                or any(podman("network","inspect","--format","{{."+field+"}}",NETWORK)!=wanted
-                       for field,wanted in (("Internal","true"),("DNSEnabled","false"),("IPv6Enabled","false")))):
-            raise Error("Internal network policy differs")
+        check_network(podman,active=True)
         expected={VOLUMES[k]:NAMES[c] for c,mounts in adoption_preview.MOUNTS.items() for k in mounts}
         rollback.no_target_consumers(podman,set(VOLUMES.values()),[],expected_named=expected)
     return runtime.validate_components(root,"new",NAMES,value["images"],VOLUMES,
@@ -353,6 +364,7 @@ def routine(root,config,operation,query,podman,system_query,host_check,ask,show,
                     switch_source(config,value,desired)
                     run(("systemctl","--user","daemon-reload"),root,60)
                 verify_loaded(config,desired,query)
+                check_network(podman)
                 run(("systemctl","--user","start",tx.NEW[0]),root,600)
                 report=live(root,config,desired,query,podman,run=run)
                 if changed:
