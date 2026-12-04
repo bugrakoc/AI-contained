@@ -81,6 +81,67 @@ is intentionally limited to the original reviewed local base; generalized
 portable lineage is still open. The existing same-UID cooperative trust
 boundary applies. No use of this report as an approval token.
 
-Initial code and eleven added regression cases are committed on
-m3-lifecycle. Exact-revision CI and native read-only compatibility are
-pending; no host validation or state changes performed in this checkpoint.
+Initial code and eleven added regression cases passed 455/455 at
+378ef27 ([CI run 47406281150](https://github.com/bugrakoc/AI-contained/actions/runs/47406281150)). Documentation revision 618b4e8 CI also passed. Native read-only compatibility remains pending.
+
+## Checkpoint 1b — explicit disposable qualification (implementation)
+
+```sh
+./ai-contained candidates
+./ai-contained qualify SLOT_SHA256
+./ai-contained qualify SLOT_SHA256 --apply
+```
+
+Select the exact slot from the verified candidate report. Preview is
+nonmutating; apply requires a fresh interactive approval for the complete
+sealed plan (ten-minute challenge, no saved or blanket approval). The
+plan binds the current migration transaction, immutable candidate,
+both retained receipt digests, exact reviewed package lock, container
+policy and probe/controller source hashes. Recheck under the canonical
+lock before creating the unique disposable container, before starting
+it and after removal. Do not use a running agent to supply approval.
+
+The fixed generic probe checks rootless runtime identity/capabilities,
+read-only application paths, loopback-only networking and routing,
+absence of known management/GPU paths, installed exact package metadata,
+and Open Terminal health, authentication, disabled features and synthetic
+IPC command execution. Python metadata is checked in the package venv;
+APT checks exact installed metadata and the lock receipt plus dpkg audit.
+No arbitrary operator or agent scripts, package import/functional test,
+real user data, production credentials, host binds, image pull or service
+mutation. A generic smoke cannot establish arbitrary package safety,
+complete inventory equivalence, full runtime confinement or production
+readiness. Package-specific functional tests and live deployment
+validation remain separate gates.
+
+The host creates a named container with an attempt label, records its
+exact full ID, checks container identity, effective inspected policy
+(including memory, swap, PID bounds, no published ports, read-only root,
+SELinux label and allowed tmpfs mounts) before start, and runs the fixed
+probe with a 180-second bound. No raw candidate output retained. Normal
+completion is re-inspected and only the exact stopped container is
+removed without force or volume deletion. Verify its absence and
+recheck inputs before publishing terminal evidence. Failed completed
+probes receive a failed receipt, not a pass. Timeout, signal, ambiguity,
+unexpected policy, or failed cleanup retains the attempt and any
+container for explicit inspection; do not retry or manually remove
+resources to bypass an unresolved attempt. No automatic resume or
+forced cleanup. A separate scoped abandoned-qualification recovery
+workflow is still required.
+
+Journal location: `$XDG_DATA_HOME/ai-contained/backups/qualifications-v1`
+(default `~/.local/share/ai-contained/backups/qualifications-v1`), separate
+from M3.5 cache and historical migration receipts. Durable exclusive
+intent, container identity and terminal records; verified terminal
+history and absence of recorded containers required before another
+qualification. This local evidence is not independently signed or
+protected against malicious same-UID host code. A passing terminal
+receipt remains non-authorizing and does not set runtime_validated.
+Candidate listing remains read-only and does not yet aggregate those
+receipts into activation eligibility.
+
+Native validation is required for actual Podman inspection fields,
+container start/exit behavior, resource limits and both ecosystem
+probes. Do not treat mock tests as native evidence. No maintenance
+transaction, activation, update, repair, backup/restore, uninstall,
+host changes or release performed by this checkpoint.
