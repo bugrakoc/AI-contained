@@ -1,0 +1,113 @@
+# SPDX-License-Identifier: GPL-3.0-only
+import hashlib
+from pathlib import Path
+import tempfile
+import unittest
+
+from lifecycle import core_build, execution_build as m
+
+
+class ExecutionBuildTests(unittest.TestCase):
+    def inspect(self, ref):
+        assert ref in (m.PIN, "a"*64)
+        return {"id": "a"*64, "os": "linux", "arch": "amd64", "repo_digests": [m.PIN]}
+
+    def fixture(self, root):
+        deb, wheel = b"synthetic deb", b"synthetic wheel"
+        digest = lambda data: hashlib.sha256(data).hexdigest()
+        files = {"apt.lock": b"example=1.0\n",
+                 "requirements.lock": ("example==1.0 --hash=sha256:" + digest(wheel) + "\n").encode(),
+                 "acquire.sh": b"synthetic"}
+        for name, data in files.items():
+            (root / name).write_bytes(data)
+        (root / "debs").mkdir()
+        (root / "wheels").mkdir()
+        entries = {"debs/example_1.0_amd64.deb": deb, "wheels/example-1.0-py3-none-any.whl": wheel}
+        for name, data in entries.items():
+            (root / name).write_bytes(data)
+        (root / "archives.sha256").write_text("".join(digest(data) + "  " + name + "\n" for name, data in entries.items()))
+        return files, entries
+
+    def test_pinned_plan(self):
+        plan, files, context = m.prepare(self.inspect)
+        self.assertEqual(plan, m.prepare(self.inspect)[0])
+        self.assertEqual(plan["debian_packages"], 330)
+        self.assertEqual(plan["python_wheels"], 12)
+        self.assertEqual(plan["pull"], "never")
+        self.assertEqual(plan["installation_network"], "none")
+        self.assertFalse(plan["deploy"])
+        self.assertIn(b"FROM " + b"\x24{BASE_IMAGE}", context["Containerfile"])
+        self.assertEqual(set(context), {"Containerfile", "install.sh"})
+
+    def test_base_without_digest_fails(self):
+        with self.assertRaises(core_build.BuildError):
+            m.base(lambda ref: dict(self.inspect(ref), repo_digests=[]))
+
+    def test_bundle_and_plan_binding(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            files, entries = self.fixture(root)
+            evidence = m.verify_bundle(root, files)
+            self.assertEqual(evidence["archive_bytes"], sum(map(len, entries.values())))
+            plan = m.installation_plan({"plan_sha256": "a"*64}, evidence)
+            self.assertEqual(plan, m.installation_plan({"plan_sha256": "a"*64}, evidence))
+            evidence = dict(evidence, archive_bytes=0)
+            self.assertNotEqual(plan["plan_sha256"], m.installation_plan({"plan_sha256": "a"*64}, evidence)["plan_sha256"])
+
+    def test_tampering(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            files, entries = self.fixture(root)
+            (root / next(iter(entries))).write_bytes(b"modified")
+            with self.assertRaises(core_build.BuildError):
+                m.verify_bundle(root, files)
+
+    def test_extra_and_missing_archive(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            files, entries = self.fixture(root)
+            p = root / "debs/extra.deb"
+            p.write_bytes(b"x")
+            with self.assertRaises(core_build.BuildError):
+                m.verify_bundle(root, files)
+            p.unlink()
+            (root / next(iter(entries))).unlink()
+            with self.assertRaises(core_build.BuildError):
+                m.verify_bundle(root, files)
+
+    def test_manifest_path_escape_and_duplicate(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            files, _ = self.fixture(root)
+            p = root / "archives.sha256"
+            valid = p.read_text()
+            for bad in ("a"*64 + "  debs/../escape.deb\n", valid.splitlines()[0] + "\n"):
+                p.write_text(valid + bad)
+                with self.assertRaises(core_build.BuildError):
+                    m.verify_bundle(root, files)
+
+    def test_symlink_and_lock_drift(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            files, entries = self.fixture(root)
+            (root / "apt.lock").write_bytes(b"changed")
+            with self.assertRaises(core_build.BuildError):
+                m.verify_bundle(root, files)
+            (root / "apt.lock").write_bytes(files["apt.lock"])
+            path = root / next(iter(entries))
+            path.unlink()
+            path.symlink_to("/dev/null")
+            with self.assertRaises((OSError, core_build.BuildError)):
+                m.verify_bundle(root, files)
+
+    def test_wheel_manifest_cannot_override_lock(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            files, entries = self.fixture(root)
+            name = next(k for k in entries if k.startswith("wheels/"))
+            (root / name).write_bytes(b"new wheel")
+            p = root / "archives.sha256"
+            p.write_text(p.read_text().replace(hashlib.sha256(entries[name]).hexdigest(),
+                                               hashlib.sha256(b"new wheel").hexdigest()))
+            with self.assertRaises(core_build.BuildError):
+                m.verify_bundle(root, files)

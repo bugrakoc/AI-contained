@@ -2,22 +2,43 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Disposable native WebUI machine integration test. No real Core data or network.
 set -euo pipefail
+[[ -z "${CONTAINER_HOST:-}" && -z "${CONTAINER_CONNECTION:-}" ]]
+podman() { command podman --remote=false "$@"; }
 [[ $EUID != 0 && "$(podman info --format '{{.Host.Security.Rootless}}')" == true ]] || { echo 'Rootless Podman required.' >&2; exit 1; }
 [[ "$(getenforce)" == Enforcing ]] || { echo 'SELinux must be enforcing.' >&2; exit 1; }
 server_image=localhost/ai-contained-execution:m2-candidate
 client_image=localhost/ai-contained-webui:m1
 packaged=false
 revised=false
+m3=false
+m3_pair=false
 case "${1:-}" in
     "") [[ $# == 0 ]] || exit 2 ;;
     --packaged) [[ $# == 1 ]] || exit 2; packaged=true; client_image=localhost/ai-contained-webui:m2-candidate ;;
     --revised) [[ $# == 1 ]] || exit 2; packaged=true; revised=true; client_image=localhost/ai-contained-webui:m2-r2-candidate ;;
-    *) echo "Usage: $0 [--packaged|--revised]" >&2; exit 2 ;;
+    --m3-reviewed) [[ $# == 1 ]] || exit 2; packaged=true; revised=true; m3=true; client_image=localhost/ai-contained-webui:m3-d37493f66b28656401977822 ;;
+    --m3-pair) [[ $# == 1 ]] || exit 2; packaged=true; revised=true; m3=true; m3_pair=true; client_image=localhost/ai-contained-webui:m3-d37493f66b28656401977822 ;;
+    *) echo "Usage: $0 [--packaged|--revised|--m3-reviewed|--m3-pair]" >&2; exit 2 ;;
 esac
+if [[ $m3_pair == true ]]; then
+    source "$(dirname -- "${BASH_SOURCE[0]}")/m3-smoke-image.sh"
+    server_image=$(m3_execution_image)
+fi
 podman image exists "$server_image"
 podman image exists "$client_image"
-if [[ $revised == true ]]; then
+if [[ $revised == true && $m3_pair == false ]]; then
     [[ "$(podman image inspect --format '{{.Id}}' "$server_image" | sed 's/^sha256://')" == 77505c6ad83a25c1d47a2397d81279890c7a49fb5d3f29c4abed0b11932684de ]]
+fi
+if [[ $m3 == true ]]; then
+    [[ "$(podman image inspect --format '{{.Id}}' "$client_image" | sed 's/^sha256://')" == 7351d0b1e9a03c9a7efea5ea5670acb0a05eb1c1fe2fa7514f379409ac28cc0a ]]
+    [[ "$(podman image inspect --format '{{index .Labels "io.ai-contained.build-plan"}}' "$client_image")" == a20b27d099f3e60fd789f934453d0783d23d818b2992db91fa38186e0baf4e31 ]]
+    # Resolve both to exact local IDs before starting the synthetic containers.
+    client_image=7351d0b1e9a03c9a7efea5ea5670acb0a05eb1c1fe2fa7514f379409ac28cc0a
+    if [[ $m3_pair == false ]]; then
+        server_image=77505c6ad83a25c1d47a2397d81279890c7a49fb5d3f29c4abed0b11932684de
+    fi
+    echo "Testing immutable WebUI image: $client_image"
+    echo "Testing immutable Execution image: $server_image"
 fi
 umask 077
 shared=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/ai-contained-m2-uds.XXXXXXXX")

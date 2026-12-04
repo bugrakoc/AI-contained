@@ -2,6 +2,10 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # M1 scoped lifecycle helper; never installs, deletes volumes, or changes host policy.
 set -euo pipefail
+if [[ ${1:-} != status ]]; then
+    echo 'Legacy mutation retired on this branch. Use ./ai-contained status and the reviewed lifecycle interface.' >&2
+    exit 1
+fi
 [[ $EUID != 0 ]] || { echo 'Run as an unprivileged user.' >&2; exit 1; }
 [[ "$(podman info --format '{{.Host.Security.Rootless}}')" == true ]] || exit 1
 name=ai-contained-m1

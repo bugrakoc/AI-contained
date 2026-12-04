@@ -1,0 +1,10 @@
+[Unit]
+Description=AI-contained private runtime directory
+PartOf=ai-contained.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+RuntimeDirectory=ai-contained-ipc
+RuntimeDirectoryMode=0770
+ExecStart=/usr/bin/true

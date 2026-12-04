@@ -1,0 +1,55 @@
+name: Release build rehearsal (no publication)
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: 'Type REHEARSE to authorize pinned base downloads and isolated builds'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-build-preview
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: inputs.confirmation == 'REHEARSE'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        component: [inference, webui, execution]
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Runner prerequisites
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(id -u)" -ne 0
+          if ! command -v podman >/dev/null || ! command -v pasta >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install --no-install-recommends -y podman passt uidmap
+          fi
+          podman --version
+          podman --remote=false info --format '{{.Host.Security.Rootless}}'
+          df -h "$HOME"
+          free -h
+      - name: Regression tests
+        run: python3 -B -m unittest discover -s tests -q
+      - name: Build reviewed component (no registry writes)
+        env:
+          COMPONENT: ${{ matrix.component }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+          python3 -B scripts/release-ci-build.py "$COMPONENT"
+          df -h "$HOME"

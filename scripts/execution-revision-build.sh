@@ -2,6 +2,9 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Offline revised image build. No changes to running services or volumes.
 set -euo pipefail
+# Historical mutation path retired; never use an old checkout on a managed host.
+echo 'Legacy mutation retired on this branch. Use ./ai-contained status and the reviewed lifecycle interface.' >&2
+exit 1
 cd -- "$(dirname -- "$0")/.."
 [[ $# == 0 && $EUID != 0 && "$(podman info --format '{{.Host.Security.Rootless}}')" == true ]]
 [[ "$(getenforce)" == Enforcing ]]

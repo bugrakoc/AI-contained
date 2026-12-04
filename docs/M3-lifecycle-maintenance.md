@@ -1,0 +1,557 @@
+# M3.6 — Lifecycle maintenance and candidate activation (in development)
+
+Maintainer authorized M3.6 on 2026-12-04 after scoped M3.5 acceptance.
+Baseline: 750e062f2f6f76e89ee7cc82d619aeb861efa022 (M3.5 closeout;
+444/444 exact implementation CI, last full native 442/442). Historical
+acceptance is unchanged. M3.6 is not a release or permission to mutate the host.
+
+## Current implementation direction — M3.6-S
+
+Maintainer approved the principle: containers are disposable; user data is
+not. Simplify the implemented routine workflows before continuing feature
+development. Do not create a second general-purpose maintenance transaction
+framework. Existing tested migration and cache receipts remain compatible
+and protected; no broad rewrite of their on-disk formats.
+
+1. **Finish simplification and validate as one batch.** Selected candidate
+   qualification, local immutable base verification, narrow installer
+   payload/recipe identity, concise confirmation, exact disposable cleanup.
+   Keep the existing lock and fail closed on unknown ownership, unsafe
+   mounts or changed approved plans.
+2. **Finish functional lifecycle management.** Reuse the existing scoped
+   Quadlet, volume, archive, health and guard adapters. Install, start,
+   stop, repair, explicit update/activation and previous-known-good image
+   rollback; retain one verified recovery backup before a data-risking
+   change. Preserve active/pinned images, data and credentials; restore
+   to fresh volumes before replacing any live mapping. Uninstall preserves
+   data; purge is separate and explicit. Do not resume a failed disposable
+   container or build. Do not discard post-update data silently.
+3. **Consolidated native acceptance.** Test ordinary workflows, cancellation,
+   failure and retry, unrelated-resource preservation, rollback and
+   persistence. Batch native tests; prioritize actual isolation and
+   data-safety checks over new generalized recovery protocols.
+
+M3.7 hardware/resource/SELinux and M3.8 guided UX remain separate.
+No automatic downloads/updates, root privileges, host package or SELinux
+changes, new daemon, global prune, main merge or release.
+
+## Checkpoint 1a (historical, before simplification) — read-only local candidate review
+
+```sh
+./ai-contained candidates
+```
+
+This command produces JSON, exits nonzero on reported blockers, and holds
+the same cooperative lifecycle lock as package/cache maintenance. It checks
+the existing reviewed M3 base and active-or-completely-stopped deployment
+prerequisites, invokes the existing cache inventory verifier (including
+disposed archive receipts), and inspects only exact retained completed
+candidate references. Both immutable ID and tag must resolve to identical
+image inspection and inherited configuration. Candidate provenance labels
+must match the build plan. Managed builds require an exact unique published
+journal and matching ownership label. Older verified historical receipts
+without a journal are distinguished as historical-receipt-only, not granted
+new ownership. Missing or ambiguous evidence is not repaired automatically.
+Unbuilt and retired slots without build receipts are not candidates.
+No package execution, container creation, image pull, activation, deletion,
+service start/stop, or modification of retained evidence. The lock can create
+its ordinary private synchronization file; the report does not change
+deployment or cache contents.
+
+A verified result means only local identity/configuration correspondence,
+not a smoke test, independent attestation, runtime security proof or
+authorization. All rows and the report explicitly keep activation_authorized
+and runtime_validated false. The historical package evidence reconstruction
+is intentionally limited to the original reviewed local base; generalized
+portable lineage is still open. The existing same-UID cooperative trust
+boundary applies. No use of this report as an approval token.
+
+Initial code and eleven added regression cases passed 455/455 at
+378ef27 ([CI run 47406281150](https://github.com/bugrakoc/AI-contained/actions/runs/47406281150)). Documentation revision 618b4e8 CI also passed. Native read-only compatibility remains pending.
+
+## Checkpoint 1b — explicit disposable qualification (historical implementation)
+
+```sh
+./ai-contained candidates
+./ai-contained qualify SLOT_SHA256
+./ai-contained qualify SLOT_SHA256 --apply
+```
+
+Select the exact slot from the verified candidate report. Preview is
+nonmutating; apply requires a fresh interactive approval for the complete
+sealed plan (ten-minute challenge, no saved or blanket approval). The
+plan binds the current migration transaction, immutable candidate,
+both retained receipt digests, exact reviewed package lock, container
+policy and probe/controller source hashes. Recheck under the canonical
+lock before creating the unique disposable container, before starting
+it and after removal. Do not use a running agent to supply approval.
+
+The fixed generic probe checks rootless runtime identity/capabilities,
+read-only application paths, loopback-only networking and routing,
+absence of known management/GPU paths, installed exact package metadata,
+and Open Terminal health, authentication, disabled features and synthetic
+IPC command execution. Python metadata is checked in the package venv;
+APT checks exact installed metadata and the lock receipt plus dpkg audit.
+No arbitrary operator or agent scripts, package import/functional test,
+real user data, production credentials, host binds, image pull or service
+mutation. A generic smoke cannot establish arbitrary package safety,
+complete inventory equivalence, full runtime confinement or production
+readiness. Package-specific functional tests and live deployment
+validation remain separate gates.
+
+The host creates a named container with an attempt label, records its
+exact full ID, checks container identity, effective inspected policy
+(including memory, swap, PID bounds, no published ports, read-only root,
+SELinux label and allowed tmpfs mounts) before start, and runs the fixed
+probe with a 180-second bound. No raw candidate output retained. Normal
+completion is re-inspected and only the exact stopped container is
+removed without force or volume deletion. Verify its absence and
+recheck inputs before publishing terminal evidence. Failed completed
+probes receive a failed receipt, not a pass. Timeout, signal, ambiguity,
+unexpected policy, or failed cleanup retains the attempt and any
+container for explicit inspection; do not retry or manually remove
+resources to bypass an unresolved attempt. No automatic resume or
+forced cleanup. A separate scoped abandoned-qualification recovery
+workflow is still required.
+
+Journal location: `$XDG_DATA_HOME/ai-contained/backups/qualifications-v1`
+(default `~/.local/share/ai-contained/backups/qualifications-v1`), separate
+from M3.5 cache and historical migration receipts. Durable exclusive
+intent, container identity and terminal records; verified terminal
+history and absence of recorded containers required before another
+qualification. This local evidence is not independently signed or
+protected against malicious same-UID host code. A passing terminal
+receipt remains non-authorizing and does not set runtime_validated.
+Candidate listing remains read-only and does not yet aggregate those
+receipts into activation eligibility.
+
+Native validation is required for actual Podman inspection fields,
+container start/exit behavior, resource limits and both ecosystem
+probes. Do not treat mock tests as native evidence. No maintenance
+transaction, activation, update, repair, backup/restore, uninstall,
+host changes or release performed by this checkpoint.
+
+Implementation regression gate: 467/467 passed in 17.076 seconds at
+33ae49aa66fe99ed084e8e92b5d0061c89b15b39 ([CI run 47407307266](https://github.com/bugrakoc/AI-contained/actions/runs/47407307266)).
+Twelve new tests cover approval, drift, inspected policy, cleanup, interruption,
+and terminal history. Native read-only candidate review and disposable Python/APT
+qualification remain pending; no deployment authority granted.
+
+### Native candidate review checkpoint (2026-12-04)
+
+At de9afa5, native regression passed 467/467 in 10.939s, but the
+candidates CLI failed with UnboundLocalError at line 368: redundant
+execution_build import in the cache branch shadowed the module-level
+binding. Fixed at 0373bec; added actual candidates and qualify dispatcher
+regressions at cc6cb925faf8d9b665a177f6975ce88eef9fea3d.
+Exact-revision CI run [47407877095](https://github.com/bugrakoc/AI-contained/actions/runs/47407877095)
+passed. Native 469/469 in 10.356s at cc6cb92; candidates report verified
+all five local candidates, zero blockers, two historical and three
+published-journal builds, including two disposed-archive receipts.
+Deployment stopped; transaction d3c3fae228764cf1aa2d82248531fd50,
+plan 05204d189ec9965dfa9793a5bd4fa571095634aae6db6a62af83cfa1f247cfe8
+unchanged. No activation or runtime qualification yet.
+Next native gate: individually approved disposable smoke of the managed
+Python slot 6c005d64d6a89d741f748053c6e240ea8ed5b531e04c6bd361388a5008c7b5f0
+and APT slot a497fa0cd273ac9f9c3a160d3356302a7404023b34b8f2600283bd81a0cd2cb9.
+Stop on any failure; retain attempt evidence. No live deployment startup.
+
+### Native disposable qualification checkpoint (2026-12-04)
+
+At de07697652841ceed2e52b9be80234174d3633ec, the maintainer reported
+successful individually approved Python and APT smoke tests on Fedora
+with the deployment stopped. Both used managed candidates with disposed
+archive receipts, passed the fixed probe, and reported exact disposable
+container removal.
+
+| Candidate | Package | Attempt | Terminal receipt SHA-256 |
+|---|---|---|---|
+| 152c898693f35ff3f3b5f029e8e9dcd27f3676de36043854f457823f57a4b0ea | humanize 4.17.0 | 4e1d06677eff0c9a6a3683e6e61670df | 086175db5b0b904ae68afbcb92da7acae147f1509d508b107d120ae81e33c41a |
+| 4fc6cab66baaa8448f89af6cb6c5b4d56daa886ea93c941358025a7d727d507e | tree 2.2.1-1 | 2d678aa7686bcf4599d6c894fc9d7af2 | 24ab0c906e1162e5526cb5b1254a8496edd798d76ff8381b13c6b60780b26f1b |
+
+Both receipts report outcome passed, container_removed true,
+activation_authorized false, runtime_validated false, and
+independent_attestation false. This closes the native happy-path smoke
+gate for the two selected candidates, not interrupted-operation recovery,
+full runtime validation or activation. Evidence is from maintainer-provided
+terminal output, not direct host access.
+
+## M3.6-S — Simplified implementation (supersedes routine workflow above)
+
+- Qualification creates a uniquely named/labeled disposable container and
+  checks its exact image, identity and runtime isolation before start.
+  It uses the shared expiring interactive approval and lifecycle lock.
+  Normal and handled-failure paths remove only the exact verified disposable
+  container, force-removing it if still running and isolated. Unknown or
+  mismatched resources remain for manual inspection. No dedicated recovery
+  journal, no resume, no terminal history prerequisite, no new durable
+  qualification receipt. Existing qualification receipts are untouched.
+- Qualification verifies only the selected retained package receipt and
+  image, not the entire cache archive inventory or migration/deployment
+  status. Unrelated unresolved ownership records do not prevent a new
+  isolated smoke; invalid ownership evidence still blocks the review.
+  No production data mounts, network, credentials, GPU or image pulls.
+- Routine package operations and candidate review check the accepted local
+  immutable Execution image (the existing accepted identity table),
+  linux/amd64, component and build-plan labels, and runtime configuration.
+  Historical Git reconstruction remains available for the existing
+  migration/diagnostic paths, not required for routine package commands.
+  This is local identity evidence, not independent build provenance or
+  a portable fresh-install manifest.
+- New Python/APT plans hash only their actual installer helper and recipe.
+  Changing an unrelated CLI or cache implementation file no longer changes
+  the recipe identity. Existing receipt files are not edited, and existing
+  builds remain visible; new acquisition plan identities differ from
+  pre-simplification plans, so old unbuilt slots are not silently reused.
+- Package operations, cache cleanup and qualification now request the
+  displayed action word rather than a copied digest and nonce. Full plan,
+  expiry, interactive-only confirmation and locked plan recheck remain.
+  Older migration and historical helper workflows keep their previous
+  approval protocol; full guided UX remains M3.8.
+- M3.5 cache ownership records still bind actual host staging directories,
+  archive files and image IDs. Retain their tested formats and existing
+  scoped cleanup checks for now; unlike a pure smoke container, these
+  stages have host binds. Do not add further recovery state machines.
+  Unknown resources stay untouched. No new journal schema or bulk
+  migration of historical evidence is introduced.
+
+Native test evidence before simplification: 469/469 and two successful
+disposable qualification receipts (above). The simplified implementation
+requires a consolidated native gate. It has not activated any candidate,
+modified persistent volumes, or completed M3.6.
+
+### M3.6-S — Consolidated native gate (2026-12-04)
+
+Maintainer terminal output at b3d44f98f2a0a4da904443e3edfd60f56f6ebef8:
+471/471 tests twice (10.347s and 10.315s), all five existing candidates
+verified, zero candidate-review blockers, deployment stopped. An incorrect
+QUALIFT confirmation was rejected; fresh retry with QUALIFY passed.
+Both managed candidates (humanize 4.17.0 and tree 2.2.1-1) returned
+outcome passed and container_removed true, activation_authorized false.
+No new qualification journal or recovery operation was needed. This
+validates the simplified disposable happy path and approval rejection,
+not native interruption cleanup or fresh package acquisition/build after
+the plan identity change. Those package paths remain in the next
+consolidated functional lifecycle gate. Implementation CI
+[47415658327](https://github.com/bugrakoc/AI-contained/actions/runs/47415658327)
+passed 471/471; tested documentation revision CI
+[47415763273](https://github.com/bugrakoc/AI-contained/actions/runs/47415763273)
+also passed. Evidence is operator-provided, not direct host observation.
+
+Simplification implementation and planned native gate complete; recommend
+ending this pass and proceeding to functional lifecycle management.
+Existing historical evidence retained, no candidate activation or full
+M3.6 acceptance. No further generalized recovery work required for
+disposable qualification.
+
+## M3.6 — Routine lifecycle implementation (first functional batch)
+
+For the existing accepted local M3 deployment, the following commands
+preview by default and request the displayed short action word with
+`--apply`:
+
+```sh
+./ai-contained start --apply
+./ai-contained stop --apply
+./ai-contained repair --apply
+./ai-contained activate SLOT_SHA256 --apply
+./ai-contained rollback-image --apply
+./ai-contained backup --apply
+```
+
+Start, stop, repair and image changes use the existing lifecycle lock,
+verified migration configuration, guard, quiescence, generated-unit
+comparison and runtime validation adapters. Repair restarts the complete
+stack with the current images; it does not download missing images.
+A candidate is smoke-tested in a disposable container under the same
+explicit activation approval, before the existing deployment is stopped.
+Only the Execution Quadlet Image directive and a single previous-image
+comment change, atomically, preserving all other source bytes and modes.
+No independent maintenance journal, image deletion or data restoration.
+An activation failure attempts scoped shutdown and exact source reversal
+if stopped; it never starts a fallback automatically. An interrupted
+operation may require a fresh stop/start or rollback-image; unknown
+source or loaded policy blocks operation. Existing historical migration
+rollback remains separate and must not overwrite a modified image
+selection: `activate base --apply` explicitly restores the original
+Execution source. Image rollback consumes the previous selection;
+the accepted base is the fallback if no previous selection remains.
+
+The active derivative and build base are separate: package plans continue
+to build complete requested locks against the accepted base, not
+cumulative modifications of the active derivative. Candidate listing
+and package planning can recognize a verified active derivative.
+Select the complete intended package set when replacing an image.
+The status report identifies the selected and previous image.
+
+Backup stops the current stack, creates one private uniquely named
+manual-backup directory under the existing backup root, and reuses
+the verified archive worker for four mapped writable volumes. It
+publishes backup.json only after archive verification. No duplicate
+restore reserve is created, and no prior backup is deleted. The
+existing capacity check conservatively reserves restore space as well.
+The model volume and secret contents are not archived; this is a local
+writable-data backup, not full disaster recovery. A partial backup is
+retained and must not be restored. Backup leaves the stack stopped.
+Restore to fresh volumes, portable installation, explicit upstream
+update, image retention and data-preserving uninstall remain to be
+implemented. Native compatibility and live data-preservation tests
+are pending; no production mutation performed by CI.
+
+### First functional batch — native validation (2026-12-04)
+
+Maintainer-provided Fedora terminal output at
+175e19ae8909fd2c56b9dba41e91abc9edb27354 reports 490/490 regression
+tests (10.820s), a verified writable-volume backup from a cold stopped
+and fenced deployment, successful disposable qualification and removal,
+activation of Python humanize 4.17.0 (functional import printed 12,345),
+repair, previous-image rollback, stop and start. Every applied operation
+reported passed. Final status: three healthy M3 components, legacy
+inactive, original Execution source selected, previous image null,
+rootless Podman, SELinux Enforcing, verified guard/transaction integrity,
+no observation errors. All reported volume mappings were unchanged.
+The original configuration digest was restored after image rollback.
+Runtime validation reported authenticated WebUI-to-Execution access,
+mount, network/security, NVIDIA health and model inventory checks passed;
+actual model generation was not tested. Backup verification does not
+establish restoration success or independently compare application data
+before and after all operations.
+
+The reboot exposed two inherited migration prerequisites inappropriate
+for routine maintenance: GPU readiness for offline backup/stop and an
+active retained network service while stopped. Both were corrected;
+migration defaults remain strict. The operator explicitly restored the
+temporary container_use_xserver_devices boolean for NVIDIA startup;
+container_use_devices remained off. No permanent SELinux change.
+
+Retain manual-backup-0yjqci2a for the restore test. Fresh package
+acquisition/build under simplified plan identities, APT production
+activation, restore, portable install, upstream update, image retention
+and data-preserving uninstall remain unvalidated or unimplemented.
+CI [47419507173](https://github.com/bugrakoc/AI-contained/actions/runs/47419507173)
+passed. This is a successful first functional batch, not full M3.6
+acceptance. No additional native rerun of these happy paths is needed
+before implementing the remaining functionality.
+
+## M3.6 — Local restore and reversible application removal
+
+Implemented on the accepted migrated installation (not a portable fresh
+installer). A verified local backup is restored into a newly named and
+labeled set of four writable volumes. The model volume and existing
+secret names are reused, not restored from archives. Archive size/digest,
+member safety, namespace, empty targets, ownership and restored inventory
+are checked. Restore does not stop or remap the current deployment.
+A failed restore retains only any newly created partial volumes for
+inspection; no successful selection receipt is published and a fresh
+attempt is possible without replaying the failed operation.
+
+```sh
+./ai-contained restore manual-backup-0yjqci2a --apply
+# Use the restore_token or select_command printed on success:
+./ai-contained select-restore RESTORE_TOKEN --apply
+./ai-contained select-restore original --apply
+```
+
+Selection is explicit, stops/fences both roles, verifies the local
+complete volume set and ownership, changes only the exact writable
+volume directives, and validates the restarted runtime. The original
+volumes are preserved. Previously selected data can contain newer
+writes, so selection does not re-extract its backup or require it to
+remain byte-identical to the initial archive. A handled startup failure
+attempts exact source reversal without automatically starting a
+fallback. Power loss during multi-file source replacement can leave a
+mixed configuration that fails closed; no generalized recovery journal
+or automatic repair is introduced. Backups use the currently selected
+mapping; the historical migration registry is unchanged. Historical
+migration rollback requires returning to its original mapping and
+Execution selection first.
+
+```sh
+./ai-contained uninstall --apply
+./ai-contained reinstall --apply
+./ai-contained start --apply
+```
+
+Local uninstall is deliberately reversible: stop and fence the
+deployment, preserve a single private snapshot of its reviewed sources,
+remove only the six M3 application source files, and reload the user
+manager. Retain the legacy configuration, bridge, startup fences,
+persistent volumes, secrets, local images, installer cache, and backups.
+Reinstall publishes only absent reviewed files, refuses foreign bytes,
+verifies effective policy, permits the new role, and leaves it stopped.
+This is not a complete historical footprint removal or a data purge.
+Status reports the detached installation and directs the operator to
+reinstall; historical migrate/rollback is blocked while the snapshot
+exists. No deletion of data, credentials, or images is implemented.
+
+Source regression CI: 499/499 at 021fa05618a6d18e4c3ef749ea1c8ac9afb5176e
+([run 47421836372](https://github.com/bugrakoc/AI-contained/actions/runs/47421836372),
+16.371s). New native restore, selection, uninstall and reinstall checks
+remain pending. Portable fresh installation, upstream update and image
+retention remain open, as do the final native APT activation and fresh
+package acquisition/build gates. No release or milestone acceptance.
+
+### Second functional batch — native validation
+
+Maintainer-provided Fedora output at bdd1d7113c9e0a3507d67c6c9112b7863bfb9862:
+499/499 source tests (10.437s), verified restore of the existing
+manual-backup-0yjqci2a into four fresh writable volumes, successful
+explicit selection of restore token 21e282e8ef56c9af29165986, successful
+switch back to the original mapping, reversible local uninstall,
+reinstall, and start. All applied commands reported passed. Final status
+reports the original Execution image and original live volume mapping,
+three healthy new-role services, inactive legacy services, rootless
+Podman, SELinux Enforcing, verified guards and transaction, no
+observation errors. The original configuration digest was restored.
+The model volume was reused; no data deletion was requested. The fresh
+restore set remains retained. Runtime health, mount, authenticated
+execution, network/security and NVIDIA probes passed; the transcript
+does not establish manual application-level inspection of restored
+conversations or workspace files, or actual model generation.
+Keep these distinctions in the final validation record. No additional
+happy-path repetition is required before continuing implementation.
+Portable fresh installation, upstream update and image retention
+remain open, along with remaining native package and application gates.
+
+## M3.6 — Clean-host installation and explicit local image maintenance
+
+The fresh-install path no longer requires M1/M2 data or historical Git
+reconstruction. It uses one private local installation.json and local
+offline-build receipts. The existing migrated deployment keeps its
+previously validated path. This is a clean-host experimental path, not
+a portable release bundle or independently attested supply chain.
+
+On a separate clean Fedora host or disposable Fedora VM, as the normal
+unprivileged deployment owner, with rootless Podman, Quadlet and SELinux
+Enforcing already available:
+
+```sh
+./ai-contained pull-bases
+./ai-contained pull-bases --apply
+./ai-contained build-core
+./ai-contained build-execution --portable --acquire
+./ai-contained build-execution --portable --build-cached
+./ai-contained artifacts
+./ai-contained install --mode cpu --inference-image INFERENCE_ID \
+  --webui-image WEBUI_ID --execution-image EXECUTION_ID
+# Repeat install with --apply after reviewing, enter INSTALL and credentials.
+./ai-contained start --apply
+./ai-contained status
+```
+
+Base pulls use the currently reviewed pinned references and a separate
+approval. Build commands retain their existing approved acquisition
+and offline build semantics; successful new local builds save receipts
+automatically. Existing historical build records are not rewritten.
+The optional portable Execution cache slot is keyed by the current
+acquisition plan rather than the historical single slot. Builds require
+the pinned bases already present; install and runtime never download.
+Administrator credentials go directly to the local Podman secret store
+via stdin, signing and execution keys are generated, and no credentials
+are printed. Installation initializes an empty read-only model store,
+creates standard private local resources and reviewed Quadlets, verifies
+the generated units, and leaves the deployment stopped. Startup reuses
+the existing runtime security and authenticated WebUI/Execution checks;
+an empty model inventory is permitted on a clean installation. No real
+inference is tested by these checks.
+
+The fresh manifest supports status, start, stop, repair and writable
+volume backup, and explicit image selection:
+
+```sh
+./ai-contained update COMPONENT NEW_IMAGE_ID --apply
+./ai-contained rollback-image --component COMPONENT --apply
+./ai-contained remove-image OBSOLETE_IMAGE_ID --apply
+```
+
+An update is an explicit switch to a newly built local artifact, not a
+network lookup, unattended update or change to the upstream version
+pins. A future reviewed pin/lock revision must be acquired and built
+before selection. Each switch backs up writable data, stops the stack,
+changes only one image directive, validates startup and retains one
+previous image per component. An image rollback is not a database
+rollback. Failure attempts to stop and reverse the source without
+automatically starting a fallback. No live data is overwritten by
+the installer. Interrupted publication may leave a source/manifest
+mismatch that fails closed and requires inspection; no recovery journal
+is introduced. Obsolete image removal is opt-in, only for one exact
+local recorded build with its expected sole tag and no container
+consumers; current, previous and backup-associated images are protected.
+No forced removal, global prune or historical artifact deletion.
+
+Limitations: native clean-host testing is required before acceptance.
+Fresh-install restore/volume selection, package management, uninstall
+and reinstall are not yet connected to the portable manifest. The
+existing migrated deployment retains those validated local workflows,
+but general Core image switching and retirement are not exposed for it.
+Do not run a fresh install on the existing migrated host. Updates do
+not yet upgrade templates or lockfile versions automatically. A failed
+fresh installation may retain partial newly created resources and
+requires inspection; it does not delete existing data to retry. The
+retirement command does not impose automatic retention quotas. Backups
+protect writable data but exclude model content and secrets. No host
+package installation, policy modification, release or acceptance.
+
+## M3.6 — Unified portable lifecycle integration
+
+The previous portable-path limitations regarding restore, reversible
+uninstall/reinstall and packages are superseded by this implementation.
+The portable manifest records the active volume mapping and, at most,
+the package slot references for current and previous Execution images.
+One private start.permit file is required by the reviewed application
+units; remove it before stopping or changing sources. This cooperative
+fence is not a boundary against arbitrary same-UID host code.
+
+The existing archive worker restores a verified portable backup to four
+fresh writable volumes. It never overwrites the current data or model
+volume; the portable restore receipt is bound to the installation ID and
+backup digest. Selection changes only the reviewed volume directives and
+validates the restarted runtime. Return to the standard volume names
+with select-restore original. Backup uses the currently selected mapping.
+Uninstall removes only the six reviewed application source files, keeping
+the network source, manifest, volumes, secrets, images and backups.
+Reinstall restores absent exact source files, verifies effective policy
+and leaves the startup permit absent until explicit start. Status
+distinguishes installed, detached and partially detached configurations.
+No separate uninstall journal or data copy is introduced.
+
+The same Python and APT package commands now work against the verified
+portable Execution artifact. A portable package plan names its actual
+installation identity and immutable build base, not a fabricated migration
+transaction. Cache inventory validates the recorded base binding; runtime
+candidate verification also checks the local base artifact and the exact
+candidate receipt, labels and inherited image configuration. Candidates
+from another base/installation are not selectable. Activation runs the
+existing fixed disposable qualification before stopping the stack, and
+records the selected slot in the manifest. Package sets are complete
+requested additions against the base, not cumulative changes to a running
+container. Rollback preserves original data. Image retirement also
+protects bases referenced by retained portable package receipts.
+
+The existing migrated path remains supported; its historical base and
+record formats are unchanged. Portable and migrated installations must
+not coexist in the same rootless store/configuration namespace. No
+automatic image deletion, data purge, model download, host policy
+change or upstream version upgrade is introduced. A power loss during
+multi-file source publication can require manual inspection; mixed
+unreviewed source bytes fail closed. Fresh host native testing is still
+required; source regression tests do not establish actual Podman,
+Quadlet, SELinux or application compatibility on a new host.
+
+### Clean-host validation sequence
+
+Use a clean Fedora VM with rootless Podman, the user systemd manager
+and SELinux Enforcing. Start with CPU mode. From the repository on
+m3-lifecycle, run the regression suite and the pinned acquisition,
+offline builds and install commands in the preceding section. Choose
+exact local artifact IDs listed by artifacts; do not reuse development
+machine IDs. On a successfully installed stack, test start/status,
+repair, backup and restore using the printed backup name and restore
+token, select-restore original, uninstall/reinstall/start. Test actual
+Python and APT package acquisition, offline builds, candidate
+qualification, activation and rollback in that fresh deployment.
+Confirm ordinary WebUI data and workspace persistence. Actual generation
+requires separately provisioned model content; the empty-inventory
+startup probe is not model generation evidence. Do not run install on
+the already migrated development machine. Native Core update and image
+retirement require an additional distinct reviewed build artifact.

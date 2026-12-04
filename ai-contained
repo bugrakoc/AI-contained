@@ -1,0 +1,1140 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+"""M3 preflight and explicitly approved preparation/recovery; no activation."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import sys
+import time
+
+# Keep read-only previews free of repository bytecode writes.
+sys.dont_write_bytecode = True
+from lifecycle import preview as configuration
+from lifecycle import install_checks, core_build, execution_build, adoption_preview, adoption_checks, backup_preview, migration_transaction, migration_config, migration_storage, migration_quiescence, migration_prepare, migration_commands, migration_recovery, migration_continue, migration_backup_continue, migration_activation_preview, migration_stage, migration_staged_activation, migration_rollback, migration_live, migration_runtime, migration_switchback
+
+M1 = "ai-contained-m1"
+M2 = "ai-contained-m2"
+NAMES = {"inference": M1 + "-inference", "webui": M2 + "-webui",
+         "execution": M2 + "-execution"}
+# Legacy migration evidence, not a portable artifact lock or a build input.
+R2 = dict(zip(NAMES, (
+    "9ce2de892423355d8c7882a42a4965688d8de5ea7ce82740a77a86049b6c076e",
+    "f33f745a10b345b30a3b95cd8ea7c79e01fccae4c6395c18a79640c93cdbbb3f",
+    "77505c6ad83a25c1d47a2397d81279890c7a49fb5d3f29c4abed0b11932684de")))
+VOLUMES = tuple(M1 + "-" + v for v in ("models", "ollama-state", "ui", "cache")) + tuple(
+    M2 + "-" + v for v in ("workspace", "ui", "cache"))
+SECRETS = tuple(M1 + "-" + v for v in ("webui-key", "admin-email", "admin-password")) + tuple(
+    M2 + "-" + v for v in ("execution-key", "webui-key"))
+IMAGE = re.compile(r"(?:sha256:)?([0-9a-f]{64})")
+NEW = "ai-contained"
+UNIT_FILES = {
+    "inference": ("containers/systemd", NAMES["inference"] + ".container"),
+    "webui": ("containers/systemd", NAMES["webui"] + ".container"),
+    "execution": ("containers/systemd", NAMES["execution"] + ".container"),
+    "network": ("containers/systemd", M1 + ".network"),
+    "target": ("systemd/user", M2 + ".target"),
+    "ipc": ("systemd/user", M2 + "-ipc.service"),
+    "ipc-helper": ("ai-contained/m2", "ipc-lifecycle.sh"),
+}
+LEGACY_EXTRA = (("containers/systemd", M1 + "-webui.container"),
+                ("systemd/user", M1 + ".target"))
+NEW_UNITS = tuple(("containers/systemd", NEW + "-" + c + ".container") for c in NAMES) + (
+    ("containers/systemd", NEW + ".network"), ("systemd/user", NEW + ".target"),
+    ("systemd/user", NEW + "-ipc.service"))
+
+
+class PreflightError(RuntimeError):
+    pass
+
+
+def run(*args):
+    try:
+        return subprocess.run(args, capture_output=True, text=True, timeout=30,
+                              check=False, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        raise PreflightError("Local command unavailable or timed out: " + args[0]) from None
+
+
+def checked(runner, *args):
+    result = runner(*args)
+    if result.returncode:
+        # Do not print arbitrary command output; it may contain private data.
+        raise PreflightError("Local query failed: " + " ".join(args[:3]))
+    return result.stdout.strip()
+
+
+def podman(runner, *args):
+    return checked(runner, "podman", "--remote=false", *args)
+
+
+def exists(runner, kind, name):
+    result = runner("podman", "--remote=false", kind, "exists", name)
+    if result.returncode not in (0, 1):
+        raise PreflightError("Unable to determine existence: " + kind + " " + name)
+    return result.returncode == 0
+
+
+def read_owned(path):
+    # Refuse symlinks and foreign/writable-by-others files, including during open.
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                    or info.st_mode & 0o022 or info.st_size > 1024 * 1024):
+                raise PreflightError("Unsafe unit file: " + str(path))
+            data = stream.read(1024 * 1024 + 1)
+            if len(data) > 1024 * 1024:
+                raise PreflightError("Oversized unit file: " + str(path))
+            return data
+    except OSError:
+        raise PreflightError("Cannot read unit file: " + str(path)) from None
+
+
+def present(path):
+    # Unlike exists(), a dangling symlink is a collision.
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return False
+    return True
+
+
+def container_fields(data, expected_name):
+    try:
+        lines = data.decode("utf-8").splitlines()
+    except UnicodeError:
+        raise PreflightError("Unit is not UTF-8") from None
+    values = {}
+    section = ""
+    for line in lines:
+        line = line.strip()
+        if line.startswith("[") and line.endswith("]"):
+            section = line[1:-1]
+        if section == "Container" and "=" in line and not line.startswith(("#", ";")):
+            k, v = line.split("=", 1)
+            if k in ("Image", "Pull", "ContainerName"):
+                if k in values:
+                    raise PreflightError("Duplicate container directive: " + k)
+                values[k] = v
+    if values.get("ContainerName") != expected_name or values.get("Pull") != "never":
+        raise PreflightError("Unexpected container name or pull policy: " + expected_name)
+    match = IMAGE.fullmatch(values.get("Image", ""))
+    if not match:
+        raise PreflightError("Unit requires immutable local image ID: " + expected_name)
+    return match.group(1)
+
+
+def host(runner):
+    if os.geteuid() == 0:
+        raise PreflightError("Run as the unprivileged deployment owner")
+    if os.environ.get("CONTAINER_HOST") or os.environ.get("CONTAINER_CONNECTION"):
+        raise PreflightError("Remote Podman configuration is not supported")
+    if podman(runner, "info", "--format", "{{.Host.Security.Rootless}}") != "true":
+        raise PreflightError("Rootless Podman is required")
+    if checked(runner, "getenforce") != "Enforcing":
+        raise PreflightError("SELinux must be enforcing")
+    return {"rootless": True, "selinux": "Enforcing"}
+
+
+def inventory(config, runner):
+    unit_presence = {key: present(config.joinpath(*rel)) for key, rel in UNIT_FILES.items()}
+    extra = ["/".join(rel) for rel in LEGACY_EXTRA if present(config.joinpath(*rel))]
+    containers = {name: exists(runner, "container", name)
+                  for name in (*NAMES.values(), M1 + "-webui", M1 + "-core")}
+    volumes = {name: exists(runner, "volume", name) for name in VOLUMES}
+    # Query names only, never secret inspect payloads.
+    secrets = set(podman(runner, "secret", "ls", "--format", "{{.Name}}").splitlines())
+    legacy_secrets = {name: name in secrets for name in SECRETS}
+    network = exists(runner, "network", M1 + "-net")
+    collision = ["/".join(rel) for rel in NEW_UNITS if present(config.joinpath(*rel))]
+    for kind, names in (
+        ("container", [NEW + "-" + c for c in NAMES]),
+        ("volume", [NEW + "-" + v for v in ("models", "ollama-state", "ui", "cache", "workspace")]),
+        ("network", [NEW + "-net"]),
+    ):
+        collision.extend(kind + ":" + name for name in names if exists(runner, kind, name))
+    collision.extend("secret:" + NEW + "-" + suffix for suffix in
+                     ("webui-key", "admin-email", "admin-password", "execution-key")
+                     if NEW + "-" + suffix in secrets)
+    return {"units": unit_presence, "legacy_extra_units": extra,
+            "containers": containers, "volumes": volumes, "secrets_present": legacy_secrets,
+            "network_present": network, "reserved_name_collisions": collision}
+
+
+def legacy_present(inv):
+    return (any(inv["units"].values()) or bool(inv["legacy_extra_units"])
+            or any(inv["containers"].values()) or any(inv["volumes"].values())
+            or any(inv["secrets_present"].values()) or inv["network_present"])
+
+
+def adoption(config, inv, runner):
+    blockers = []
+    records = {}
+    for key, rel in UNIT_FILES.items():
+        if not inv["units"][key]:
+            blockers.append("Missing unit/helper: " + key)
+            continue
+        try:
+            data = read_owned(config.joinpath(*rel))
+            record = {"path": "/".join(rel), "sha256": hashlib.sha256(data).hexdigest()}
+            if key in NAMES:
+                image = container_fields(data, NAMES[key])
+                record["image_id"] = image
+                if image != R2[key]:
+                    blockers.append("Not the tested legacy R2 image: " + key)
+                if not exists(runner, "image", image):
+                    blockers.append("Missing local image: " + key)
+                if inv["containers"][NAMES[key]]:
+                    actual = podman(runner, "container", "inspect", "--format",
+                                    "{{.Image}}", NAMES[key]).removeprefix("sha256:")
+                    if actual != image:
+                        blockers.append("Running/container image mismatch: " + key)
+            records[key] = record
+        except PreflightError as error:
+            blockers.append(str(error))
+    for name, found in inv["volumes"].items():
+        if not found:
+            blockers.append("Missing legacy volume: " + name)
+    for name, found in inv["secrets_present"].items():
+        if not found:
+            blockers.append("Missing legacy secret: " + name)
+    for name in (M1 + "-webui", M1 + "-core"):
+        if inv["containers"][name]:
+            blockers.append("Conflicting legacy container: " + name)
+    if inv["reserved_name_collisions"]:
+        blockers.append("Reserved M3 names already exist")
+    return {"kind": "adopt", "records": records, "blockers": blockers,
+            "note": "Inventory only; ownership, unit policy, backups and migration still require review."}
+
+
+def fresh(inv, mode):
+    blockers = []
+    if legacy_present(inv):
+        blockers.append("Legacy footprint detected; use plan adopt, not a fresh install")
+    if inv["reserved_name_collisions"]:
+        blockers.append("Reserved M3 names already exist")
+    return {"kind": "install", "mode": mode, "blockers": blockers,
+            "note": "Preliminary plan only; artifact lock, port/subnet, hardware and unit validation pending."}
+
+
+def status(runner, inv):
+    result = {}
+    for key, name in NAMES.items():
+        state = checked(runner, "systemctl", "--user", "show", name + ".service",
+                        "-p", "ActiveState", "--value")
+        probe = None
+        if inv["containers"][name]:
+            probe = podman(runner, "container", "inspect", "--format",
+                           "{{.State.Status}} {{.State.Health.Status}}", name)
+        result[key] = {"unit_state": state, "container_health": probe}
+    return result
+
+
+def parser():
+    p = argparse.ArgumentParser(description=__doc__)
+    sub = p.add_subparsers(dest="command", required=True)
+    sub.add_parser("status", help="Inspect both deployment roles and migration state")
+    pull = sub.add_parser("pull-bases", help="Review explicitly pinned base-image acquisition")
+    pull.add_argument("--apply", action="store_true")
+    sub.add_parser("artifacts", help="List recorded local offline builds")
+    install = sub.add_parser("install", help="Review clean-host installation from local build receipts")
+    install.add_argument("--mode", choices=("cpu", "nvidia"), required=True)
+    for component in configuration.COMPONENTS:
+        install.add_argument("--"+component+"-image", required=True, metavar="IMAGE_ID")
+    install.add_argument("--apply", action="store_true")
+    update = sub.add_parser("update", help="Select a reviewed local replacement image for a fresh installation")
+    update.add_argument("component", choices=configuration.COMPONENTS)
+    update.add_argument("image", metavar="IMAGE_ID")
+    update.add_argument("--apply", action="store_true")
+    remove = sub.add_parser("remove-image", help="Review removal of one obsolete locally built artifact")
+    remove.add_argument("image", metavar="IMAGE_ID")
+    remove.add_argument("--apply", action="store_true")
+
+    for name in ("uninstall", "reinstall"):
+        local_install = sub.add_parser(name, help="Review reversible local M3 application configuration "+name)
+        local_install.add_argument("--apply", action="store_true")
+    restore = sub.add_parser("restore", help="Restore a verified backup into fresh named volumes; no live data change")
+    restore.add_argument("backup", metavar="MANUAL_BACKUP_NAME")
+    restore.add_argument("--apply", action="store_true")
+    for name in ("start", "stop", "repair", "activate", "rollback-image", "backup", "select-restore"):
+        routine = sub.add_parser(name, help="Review routine M3 "+name+"; explicit apply required")
+        if name == "activate":
+            routine.add_argument("slot", metavar="SLOT_SHA256|base")
+        elif name == "select-restore":
+            routine.add_argument("slot", metavar="RESTORE_TOKEN|original")
+        elif name == "rollback-image":
+            routine.add_argument("--component", choices=configuration.COMPONENTS, default="execution")
+        routine.add_argument("--apply", action="store_true", help="Explicitly approve the displayed operation")
+    for name in ("migrate", "rollback"):
+        lifecycle = sub.add_parser(name, help="Review controlled local "+name+"; explicit apply is experimental")
+        lifecycle.add_argument("--apply", action="store_true",
+                               help="Controlled test only: require exact interactive approval before mutation")
+    quiescence = sub.add_parser("adopt-quiescence-preview", help="Inspect live shutdown prerequisites; no stop")
+    quiescence.add_argument("--show-overlap-details", action="store_true",
+                            help="Include private container names and paths for overlapping binds only")
+    quiescence.add_argument("--allow-stopped-bind-container", action="append", default=[],
+                            metavar="FULL_ID", help="Preview only: allow an exact stopped external container with no restart policy")
+    sub.add_parser("doctor", help="Check rootless/SELinux and inventory legacy resources")
+    adopt = sub.add_parser("adopt-preview", help="Read-only detailed transition proposal; no migration")
+    adopt.add_argument("--mode", choices=("cpu", "nvidia"), required=True)
+    adopt_check = sub.add_parser("adopt-preflight", help="Deeper read-only migration checks")
+    adopt_check.add_argument("--mode", choices=("cpu", "nvidia"), required=True)
+    backup = sub.add_parser("adopt-backup-preview", help="Estimate migration backup space; no writes or downtime")
+    backup.add_argument("--mode", choices=("cpu", "nvidia"), required=True)
+    transaction = sub.add_parser("adopt-transaction-preview", help="Inspect migration phases and recovery boundaries; no apply")
+    transaction.add_argument("--mode", choices=("cpu", "nvidia"), required=True)
+    preparation = sub.add_parser("adopt-prepare-preview", help="Review exact stopped-backup preparation plan; no changes")
+    preparation.add_argument("--mode", choices=("cpu", "nvidia"), required=True)
+    preparation.add_argument("--allow-stopped-bind-container", action="append", default=[],
+                             metavar="FULL_ID")
+    prepare = sub.add_parser("adopt-prepare", help="Authorize real shutdown and verified backups only")
+    prepare.add_argument("--mode", choices=("cpu", "nvidia"), required=True)
+    prepare.add_argument("--allow-stopped-bind-container", action="append", default=[], metavar="FULL_ID")
+    sub.add_parser("adopt-recovery-status", help="Inspect existing preparation and recovery eligibility")
+    sub.add_parser("adopt-recover-legacy", help="Authorize return to M2 before M3 activation")
+    sub.add_parser("adopt-continue-preview", help="Review exact pending-stop reconciliation")
+    sub.add_parser("adopt-continue", help="Authorize pending-stop reconciliation and verified backups")
+    sub.add_parser("adopt-backup-continue-preview", help="Verify existing archives and inspect pending source inventories")
+    sub.add_parser("adopt-backup-continue", help="Authorize completion of the reviewed partial backup")
+    activation = sub.add_parser("adopt-activation-preview", help="Reverify completed checkpoint and local build evidence; never activate")
+    activation.add_argument("--mode", choices=("cpu", "nvidia"), required=True)
+    for name in ("adopt-stage-preview", "adopt-stage"):
+        stage = sub.add_parser(name, help="Review or install only fenced M3 configuration")
+        stage.add_argument("--mode", choices=("cpu", "nvidia"), required=True)
+    sub.add_parser("adopt-stage-status", help="Read staged or interrupted state; never start")
+    sub.add_parser("adopt-staged-activation-preview", help="Review completed staged activation prerequisites without starting")
+    sub.add_parser("adopt-rollback-preview", help="Review fresh rollback volume mapping; no writes")
+    sub.add_parser("adopt-rollback-rehearse", help="Approve restoration into fresh rollback volumes only")
+    sub.add_parser("adopt-activation-ready", help="Verify retained rollback reserve and staged activation readiness")
+    sub.add_parser("adopt-revalidate-stage", help="Approve one-time development checkpoint verification after reboot")
+    sub.add_parser("adopt-activate", help="Approve startup of exact staged M3 deployment")
+    sub.add_parser("adopt-rollback", help="Approve rollback to verified reserve after activation")
+    sub.add_parser("adopt-stage-verify-preview", help="Verify pending staged units without changing state")
+    sub.add_parser("adopt-stage-verify", help="Authorize completion of pending verification only")
+    sub.add_parser("adopt-reverse-stage", help="Authorize removal of exact staged files before startup")
+    plan = sub.add_parser("plan", help="Produce a non-executable, read-only preflight report")
+    plan.add_argument("operation", choices=("install", "adopt"))
+    plan.add_argument("--mode", choices=("cpu", "nvidia"))
+    render = sub.add_parser("preview", help="Render fresh-install configuration to stdout only")
+    render.add_argument("--mode", choices=("cpu", "nvidia"), required=True)
+    for component, ref in configuration.DEFAULT_REFS.items():
+        render.add_argument("--" + component + "-image", default=ref)
+    preflight = sub.add_parser("preflight", help="Check fresh-install prerequisites; never apply")
+    preflight.add_argument("--mode", choices=("cpu", "nvidia"), required=True)
+    for component, ref in configuration.DEFAULT_REFS.items():
+        preflight.add_argument("--" + component + "-image", default=ref)
+    build = sub.add_parser("build-core", help="Build approved Core candidates offline; no deployment changes")
+    build.add_argument("--component", choices=("all", "inference", "webui"), default="all")
+    build.add_argument("--dry-run", action="store_true", help="Show build plan without building")
+    execution = sub.add_parser("build-execution", help="Plan, acquire or build Execution without deployment")
+    execution.add_argument("--portable", action="store_true", help="Use a separate cache slot for the current reviewed build inputs")
+    actions = execution.add_mutually_exclusive_group(required=True)
+    actions.add_argument("--dry-run", action="store_true", help="No acquisition or image build")
+    actions.add_argument("--acquire", action="store_true", help="Authorize locked dependency acquisition only")
+    actions.add_argument("--cached-plan", action="store_true", help="Verify cached bundle and print offline plan")
+    actions.add_argument("--build-cached", action="store_true", help="Authorize exact offline build from verified cache")
+    packages = sub.add_parser("packages", help="Review requests or explicitly approve inactive package derivatives")
+    packages.add_argument("operation", choices=("request", "resolve-plan", "resolve", "plan", "acquire", "build-plan", "build"))
+    packages.add_argument("file", type=Path, help="Operator-selected JSON request or reviewed lock")
+    packages.add_argument("--allow-stopped-container", action="append", default=[], metavar="FULL_ID",
+                          help="Permit this stopped external consumer for newly-owned disposable cleanup only")
+    packages.add_argument("--no-cache", action="store_true", help="Use fresh acquisition identity; discard after build failure or success")
+    packages.add_argument("--keep-cache", action="store_true", help="Keep successful build archives within retention limits")
+    packages.add_argument("--cache-max-age", type=int, metavar="DAYS", help="With --keep-cache: retention days (1–365)")
+    packages.add_argument("--cache-max-size", type=int, metavar="BYTES", help="With --keep-cache: archive bytes (1–2147483648)")
+    sub.add_parser("candidates", help="Review retained local Execution candidates; never activate")
+    qualify = sub.add_parser("qualify", help="Review or explicitly approve disposable candidate smoke; no activation")
+    qualify.add_argument("slot", metavar="SLOT_SHA256")
+    qualify.add_argument("--apply", action="store_true", help="Request fresh approval for isolated smoke")
+    cache = sub.add_parser("cache", help="Inspect or explicitly clean installer-owned disposable resources")
+    cache.add_argument("operation", choices=("status", "clean"))
+    cache.add_argument("--discard-slot", action="append", default=[], metavar="PLAN_SHA256", help="Explicitly retire an unbuilt managed acquisition; preserve receipt")
+    cache.add_argument("--dry-run", action="store_true", help="Preview cleanup without mutation")
+    cache.add_argument("--allow-stopped-container", action="append", default=[], metavar="FULL_ID",
+                       help="Explicit stopped external consumer exception for this cleanup only; repeat for each full ID")
+    return p
+
+
+def main(argv=None):
+    p = parser()
+    args = p.parse_args(argv)
+    if args.command == "plan" and ((args.operation == "install") != (args.mode is not None)):
+        p.error("plan install requires --mode cpu|nvidia; plan adopt does not accept --mode")
+    if args.command == "cache" and args.operation == "status" and (args.dry_run or args.allow_stopped_container or args.discard_slot):
+        p.error("Cleanup options apply only to cache clean")
+    config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    try:
+        if not config.is_absolute():
+            raise PreflightError("XDG_CONFIG_HOME must be absolute")
+        if args.command in ("pull-bases", "artifacts", "install", "start", "stop", "repair", "status", "backup", "update", "rollback-image", "remove-image", "uninstall", "reinstall", "restore", "select-restore", "activate"):
+            from lifecycle import artifacts
+            root = artifacts.root_path()
+            local = lambda *a: podman(run, *a)
+            query = lambda *a: checked(run, "systemctl", "--user", *a)
+            system = lambda *a: checked(run, *a)
+            show = lambda value: print(json.dumps(value, indent=2, sort_keys=True), flush=True)
+            interactive = sys.stdin.isatty() and sys.stdout.isatty() and sys.stderr.isatty()
+            ask = lambda phrase: input("Type "+phrase+" to approve: ")
+            if args.command == "pull-bases":
+                return artifacts.pull_bases(local, lambda ref: exists(run, "image", ref),
+                    lambda: host(run), ask, show, apply=args.apply, interactive=interactive)
+            if args.command == "artifacts":
+                host(run)
+                show({"artifacts": artifacts.list_records(root, local), "read_only": True})
+                return 0
+            if args.command == "install":
+                import getpass
+                from lifecycle import portable_install
+                images = {c:getattr(args,c+"_image") for c in configuration.COMPONENTS}
+                def credentials():
+                    email = input("Administrator email: ").strip()
+                    password = getpass.getpass("Administrator password: ")
+                    if getpass.getpass("Confirm administrator password: ") != password:
+                        raise PreflightError("Passwords differ")
+                    return email,password
+                return portable_install.run_install(root,config,args.mode,images,
+                    lambda: inventory(config,run),query,local,system,lambda: host(run),
+                    ask,credentials,show,apply=args.apply,interactive=interactive)
+            if os.path.lexists(root / "installation.json"):
+                from lifecycle import portable_install
+                if args.command in ("uninstall", "reinstall"):
+                    from lifecycle import portable_data
+                    return portable_data.run_detach(root,config,args.command,query,local,
+                        lambda: host(run),ask,show,apply=args.apply,interactive=interactive)
+                if args.command == "restore":
+                    from lifecycle import portable_data
+                    return portable_data.run_restore(root,config,args.backup,local,
+                        lambda: host(run),ask,show,apply=args.apply,interactive=interactive)
+                if args.command == "remove-image":
+                    return portable_install.remove_image(root,config,args.image,query,local,
+                        lambda: host(run),ask,show,apply=args.apply,interactive=interactive)
+                return portable_install.routine(root,config,args.command,query,local,system,
+                    lambda: host(run),ask,show,component=getattr(args,"component",None),
+                    image=getattr(args,"image",None),slot=getattr(args,"slot",None),
+                    container_exists=lambda name: exists(run,"container",name),
+                    apply=getattr(args,"apply",False),interactive=interactive)
+            if args.command in ("update", "remove-image"):
+                raise PreflightError("This command requires the portable installation manifest")
+            if args.command == "rollback-image" and args.component != "execution":
+                raise PreflightError("Migrated deployment supports Execution image rollback only")
+        if args.command in ("uninstall", "reinstall"):
+            from lifecycle import local_installation, migration_registry, package_operations
+            base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+            if not base.is_absolute():
+                raise PreflightError("XDG_DATA_HOME must be absolute")
+            registered = migration_registry.Registry(base / "ai-contained/backups/migration-transactions")
+            return local_installation.run(config, registered, args.command, package_operations.cache_path(),
+                lambda *a: checked(run, "systemctl", "--user", *a), lambda *a: podman(run, *a),
+                lambda *a: checked(run, *a), lambda: host(run),
+                lambda phrase: input("Type "+phrase+" to approve: "),
+                lambda data: print(json.dumps(data, indent=2, sort_keys=True), flush=True),
+                apply=args.apply, interactive=sys.stdin.isatty() and sys.stdout.isatty() and sys.stderr.isatty())
+        if args.command == "restore":
+            from lifecycle import manual_restore, migration_registry
+            base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+            if not base.is_absolute():
+                raise PreflightError("XDG_DATA_HOME must be absolute")
+            registered = migration_registry.Registry(base / "ai-contained/backups/migration-transactions")
+            return manual_restore.run(config, registered, args.backup, lambda *a: podman(run, *a),
+                lambda: host(run), lambda phrase: input("Type "+phrase+" to approve: "),
+                lambda data: print(json.dumps(data, indent=2, sort_keys=True), flush=True),
+                apply=args.apply, interactive=sys.stdin.isatty() and sys.stdout.isatty() and sys.stderr.isatty())
+        if args.command in ("start", "stop", "repair", "activate", "rollback-image", "backup", "select-restore"):
+            from lifecycle import maintenance, migration_registry, package_operations
+            base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+            if not base.is_absolute():
+                raise PreflightError("XDG_DATA_HOME must be absolute")
+            registered = migration_registry.Registry(base / "ai-contained/backups/migration-transactions")
+            return maintenance.run(config, registered, args.command, getattr(args, "slot", None),
+                package_operations.cache_path(), lambda *a: checked(run, "systemctl", "--user", *a),
+                lambda *a: podman(run, *a), lambda *a: checked(run, *a),
+                lambda name: exists(run, "container", name), lambda: host(run),
+                lambda phrase: input("Type "+phrase+" to approve: "),
+                lambda data: print(json.dumps(data, indent=2, sort_keys=True), flush=True),
+                apply=args.apply, interactive=sys.stdin.isatty() and sys.stdout.isatty() and sys.stderr.isatty())
+        if args.command in ("candidates", "qualify"):
+            from lifecycle import candidate_review, migration_diagnostics, migration_registry, migration_status
+            from lifecycle import package_operations
+            host(run)
+            local = lambda *a: podman(run, *a)
+            from lifecycle import artifacts
+            portable = artifacts.root_path()
+            if os.path.lexists(portable / "installation.json"):
+                from lifecycle import portable_packages, candidate_qualification
+                query = lambda *a: checked(run,"systemctl","--user",*a)
+                show = lambda data: print(json.dumps(data,indent=2,sort_keys=True),flush=True)
+                if args.command == "qualify":
+                    def portable_plan():
+                        host(run)
+                        return portable_packages.plan(portable,config,query,local,args.slot)
+                    return candidate_qualification.run(portable_plan,local,
+                        lambda name: exists(run,"container",name),lambda phrase: input("Type "+phrase+" to approve: "),show,
+                        apply=args.apply,interactive=sys.stdin.isatty() and sys.stdout.isatty() and sys.stderr.isatty())
+                with migration_diagnostics.lock_runtime():
+                    result=portable_packages.candidates(portable,config,query,local,execution_build.cache_path())
+                show(result)
+                return 1 if result["blockers"] else 0
+            if args.command == "qualify":
+                from lifecycle import candidate_qualification
+                def current():
+                    host(run)
+                    return candidate_qualification.plan(args.slot, package_operations.cache_path(), local)
+                return candidate_qualification.run(current,
+                    local, lambda name: exists(run, "container", name),
+                    lambda phrase: input("Type QUALIFY to approve this disposable smoke test: "),
+                    lambda data: print(json.dumps(data, indent=2, sort_keys=True), flush=True),
+                    apply=args.apply, interactive=sys.stdin.isatty() and sys.stdout.isatty() and sys.stderr.isatty())
+            base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+            if not base.is_absolute():
+                raise PreflightError("XDG_DATA_HOME must be absolute")
+            registered = migration_registry.Registry(base / "ai-contained/backups/migration-transactions")
+            query = lambda *a: checked(run, "systemctl", "--user", *a)
+            with migration_diagnostics.lock_runtime():
+                observed = migration_status.report(config, registered, query, local)
+                if observed.get("single_healthy_deployment") is True:
+                    from lifecycle import maintenance
+                    result = candidate_review.report(package_operations.cache_path(),
+                        execution_build.cache_path(), observed, query, local,
+                        active_image=lambda image: maintenance.package_image(config, registered, observed, image, local))
+                else:
+                    result = candidate_review.report(package_operations.cache_path(),
+                        execution_build.cache_path(), observed, query, local)
+            print(json.dumps(result, indent=2, sort_keys=True), flush=True)
+            return 1 if result["blockers"] else 0
+        if args.command == "cache":
+            from lifecycle import cache_inventory, cache_cleanup, migration_diagnostics, package_operations
+            if args.operation == "clean":
+                return cache_cleanup.run(package_operations.cache_path(),
+                    lambda *a: podman(run, *a), lambda kind, name: exists(run, kind, name),
+                    lambda: host(run), lambda phrase: input("Type the exact approval phrase: "),
+                    lambda data: print(json.dumps(data, indent=2, sort_keys=True), flush=True),
+                    interactive=sys.stdin.isatty() and sys.stdout.isatty() and sys.stderr.isatty(),
+                    dry_run=args.dry_run, allow_stopped=args.allow_stopped_container, discard=args.discard_slot)
+            host(run)
+            with migration_diagnostics.lock_runtime():
+                result = cache_inventory.inventory(package_operations.cache_path(), execution_build.cache_path())
+            print(json.dumps(result, indent=2, sort_keys=True), flush=True)
+            return 1 if result["blockers"] else 0
+        if args.command == "packages":
+            from lifecycle import package_cli
+            return package_cli.run(args.operation, args.file, config,
+                host_check=lambda: host(run),
+                query=lambda *a: checked(run, "systemctl", "--user", *a),
+                podman=lambda *a: podman(run, *a),
+                exists=lambda name: exists(run, "image", name),
+                container_exists=lambda name: exists(run, "container", name),
+                allow_stopped=args.allow_stopped_container,
+                keep_cache=args.keep_cache, cache_max_age=args.cache_max_age, cache_max_size=args.cache_max_size,
+                no_cache=args.no_cache,
+                interactive=sys.stdin.isatty() and sys.stdout.isatty() and sys.stderr.isatty(),
+                ask=lambda phrase: input("Type the exact approval phrase: "),
+                show=lambda data: print(json.dumps(data, indent=2, sort_keys=True), flush=True))
+        if args.command != "status":
+            report = {"schema": 1, "read_only": True, "host": host(run)}
+        else:
+            # Status must still observe services and journals if a local host
+            # query fails. Never inspect as root or against a remote engine.
+            if os.geteuid() == 0 or os.environ.get("CONTAINER_HOST") or os.environ.get("CONTAINER_CONNECTION"):
+                raise PreflightError("Status requires the unprivileged local deployment owner")
+        if args.command == "preflight":
+            from lifecycle import migration_diagnostics as diagnostic
+            report["memory_advisory"]=diagnostic.memory_profile(args.mode)
+        if args.command in ("migrate", "rollback", "status"):
+            from lifecycle import migration_registry as registry, migration_status
+            base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "ai-contained/backups"
+            if not base.is_absolute():
+                raise PreflightError("XDG_DATA_HOME must be absolute")
+            registered = registry.Registry(base / "migration-transactions")
+            query = lambda *a: checked(run, "systemctl", "--user", *a)
+            local = lambda *a: podman(run, *a)
+            system = lambda *a: checked(run, *a)
+            if args.command == "status":
+                result = migration_status.report(config, registered, query, local)
+                try:
+                    result["host"] = host(run)
+                except Exception as error:
+                    from lifecycle import migration_diagnostics as diagnostic
+                    result["host"] = None
+                    result["observation_errors"].append({"area":"host prerequisites","error":diagnostic.detail(error)})
+                    result["single_healthy_deployment"] = False
+                    result["next_action"] = "inspect"
+                transaction = result.get("transaction")
+                detached = base / "detached-installation.json"
+                if os.path.lexists(detached):
+                    try:
+                        from lifecycle import local_installation, maintenance
+                        accepted, context = maintenance.accepted(registered)
+                        snapshot = local_installation.read_snapshot(registered, accepted, context)
+                        actual = local_installation.pub.inspect(config)
+                        local_installation.allowed_mixture(actual, snapshot["configuration"])
+                        missing = sorted(rel for rel in local_installation.cfg.NEW if actual[rel] is None)
+                        result["local_installation"] = {"state": "detached" if len(missing) == len(local_installation.cfg.NEW) else "snapshot-retained",
+                            "missing_sources": missing, "data_retained": True}
+                        result["next_action"] = "reinstall"
+                    except Exception:
+                        result["local_installation"] = {"state": "unverified"}
+                        result["next_action"] = "inspect"
+                    result["single_healthy_deployment"] = False
+                elif transaction and transaction.get("activated") and not transaction.get("rolled_back") and "rollback" not in transaction:
+                    try:
+                        from lifecycle import maintenance
+                        accepted, _, actual, selected, previous = maintenance.baseline(config, registered)
+                        volumes = maintenance.effective_volumes(accepted, actual)
+                        result["selected_live_volumes"] = volumes
+                        baseline_selected = selected == accepted["candidate_images"]["execution"] and previous is None
+                        if volumes != accepted["source_volumes"]:
+                            result["data_selection"] = {"original_mapping_selected": False, "restore_original_command": "select-restore original --apply"}
+                        result["execution_selection"] = {"image_id": selected, "previous_image_id": previous,
+                            "rollback_command": "rollback-image", "migration_rollback_is_separate": True,
+                            "original_source_selected": baseline_selected}
+                        if volumes != accepted["source_volumes"]:
+                            result["next_action"] = "select-restore original"
+                        elif not baseline_selected:
+                            result["next_action"] = "rollback-image"
+                    except Exception:
+                        result["execution_selection"] = {"error": "Unable to verify selected configuration"}
+                        result["single_healthy_deployment"] = False
+                        result["next_action"] = "inspect"
+                print(json.dumps(result, indent=2, sort_keys=True))
+                return 0 if result["single_healthy_deployment"] else 1
+            if os.path.lexists(base / "detached-installation.json"):
+                raise PreflightError("Local installation detached; use reinstall before historical migration operations")
+            from lifecycle import migration_cli
+            return migration_cli.run(args.command, config, registered, base / "m3-adoption",
+                                     query, local, system, apply=args.apply,
+                                     interactive=sys.stdin.isatty(),
+                                     ask=lambda phrase: input("Type the exact approval phrase: "),
+                                     show=lambda data: print(json.dumps(data, indent=2, sort_keys=True), flush=True))
+        if args.command == "build-execution":
+            inspect_base = lambda ref: core_build.image_info(lambda *a: podman(run, *a), ref)
+            from lifecycle import artifacts
+            def show(data):
+                if data.get("kind") == "local-controlled-build-record":
+                    artifacts.publish(data, lambda *a: podman(run, *a))
+                print(json.dumps(data, indent=2, sort_keys=True), flush=True)
+            if args.dry_run:
+                plan, _, _ = execution_build.prepare(inspect_base)
+                show({"read_only": True, "acquisition_allowed": False, "plan": plan})
+                return 0
+            root = execution_build.cache_path()
+            if args.portable:
+                acquisition, _, _ = execution_build.prepare(inspect_base)
+                root = root.with_name(root.name + "-" + acquisition["plan_sha256"][:24])
+            if args.cached_plan:
+                plan, files, _ = execution_build.prepare(inspect_base)
+                execution_build.cache_root(root)
+                offline = execution_build.cached_plan(root, plan, files)
+                show({"read_only": True, "plan": offline, "approval_phrase": "BUILD " + offline["plan_sha256"]})
+                return 0
+            if not sys.stdin.isatty():
+                raise PreflightError("Interactive human approval required for Execution operations")
+            answer = lambda: input("Type the exact approval phrase: ")
+            if args.acquire:
+                execution_build.acquire(root, inspect_base, execution_build.execute_logged, answer, show)
+            else:
+                execution_build.build_cached(root, inspect_base, lambda name: exists(run, "image", name),
+                                             execution_build.execute_logged, answer, show)
+            return 0
+        if args.command == "build-core":
+            if not args.dry_run and not sys.stdin.isatty():
+                raise PreflightError("Interactive human approval required for Core builds")
+            components = core_build.CORE if args.component == "all" else (args.component,)
+            def inspect_base(ref):
+                return core_build.image_info(lambda *a: podman(run, *a), ref)
+            from lifecycle import artifacts
+            def show(data):
+                if data.get("kind") == "local-controlled-build-record":
+                    artifacts.publish(data, lambda *a: podman(run, *a))
+                print(json.dumps(data, indent=2, sort_keys=True), flush=True)
+            core_build.run_build(components, inspect_base, lambda name: exists(run, "image", name),
+                core_build.execute_podman, lambda: input("Type the exact BUILD phrase: "), show, args.dry_run)
+            return 0
+        if args.command in ("preview", "preflight"):
+            refs = {c: getattr(args, c + "_image") for c in configuration.COMPONENTS}
+            def inspect(ref):
+                fields = podman(run, "image", "inspect", "--format",
+                                "{{.Id}} {{.Os}} {{.Architecture}}", ref).split()
+                if len(fields) != 3:
+                    raise configuration.RenderError("Unexpected image inspection result")
+                return tuple(fields)
+            candidate = configuration.preview(refs, inspect, args.mode, config)
+            if args.command == "preview":
+                report["preview"] = candidate
+                print(json.dumps(report, indent=2, sort_keys=True))
+                return 0
+            inv = inventory(config, run)
+            blockers = fresh(inv, args.mode)["blockers"]
+            checks, errors = install_checks.checks(lambda *a: checked(run, *a),
+                lambda *a: podman(run, *a), args.mode, inv, config, candidate["files"])
+            blockers.extend(errors)
+            blockers.append("Portable reviewed build provenance not established")
+            if args.mode == "nvidia":
+                blockers.append("Disposable CUDA accessibility and discovery check pending")
+            report["preflight"] = {"mode": args.mode, "apply_allowed": False,
+                "preview_sha256": candidate["preview_sha256"],
+                "image_evidence": install_checks.image_evidence(candidate["images"]),
+                "checks": checks, "blockers": blockers}
+            print(json.dumps(report, indent=2, sort_keys=True))
+            return 1
+        inv = inventory(config, run)
+        report["inventory"] = inv
+        if args.command in ("adopt-stage-preview", "adopt-stage", "adopt-stage-status",
+                            "adopt-reverse-stage", "adopt-stage-verify-preview", "adopt-stage-verify",
+                            "adopt-staged-activation-preview", "adopt-rollback-preview", "adopt-rollback-rehearse",
+                            "adopt-activation-ready", "adopt-activate", "adopt-rollback", "adopt-revalidate-stage"):
+            root = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "ai-contained/backups/m3-adoption"
+            squery = lambda *a: checked(run, "systemctl", "--user", *a)
+            pquery = lambda *a: podman(run, *a)
+            def legacy_inventory():
+                host(run)
+                inv = inventory(config, run)
+                # Only exact new source paths may be present during staging;
+                # module separately checks bytes and modes. New Podman
+                # resources/other collisions remain blockers.
+                inv["reserved_name_collisions"] = [
+                    c for c in inv["reserved_name_collisions"] if c not in migration_config.NEW]
+                return adoption(config, inv, run)
+            def readonly_podman(*a):
+                if len(a) == 10 and a[:5] == ("unshare", "python3", "-B", "-c",
+                                                migration_activation_preview.vol.WORKER):
+                    if a[6] != "verify":
+                        raise PreflightError("Staging preview refuses archive mutations")
+                    result = subprocess.run(("podman", "--remote=false", *a),
+                        capture_output=True, text=True, timeout=600, check=False, stdin=subprocess.DEVNULL)
+                    if result.returncode:
+                        raise PreflightError("Checkpoint archive/source/restore verification failed")
+                    return result.stdout.strip()
+                return pquery(*a)
+            def command(*a):
+                # Staging and reversal can only reload the user manager.
+                if a != ("daemon-reload",):
+                    raise PreflightError("Unreviewed staging command")
+                return migration_commands.invoke(("systemctl", "--user", *a), root, 600)
+            show = lambda data: print(json.dumps(data, indent=2, sort_keys=True), flush=True)
+            if args.command == "adopt-revalidate-stage":
+                reviewed = migration_staged_activation.refresh_proposal(config, root, squery, pquery, legacy_inventory)
+                phrase = "REVALIDATE-STAGE " + reviewed["plan_sha256"]
+                original = migration_recovery.read_json(root / migration_stage.COMPLETE)["effective"]
+                show({"approval_phrase": phrase, "changed_generated_hashes": {
+                    unit: item["fragment_sha256"] for unit, item in reviewed["effective"]["units"].items()
+                    if item["fragment_sha256"] != original["units"][unit]["fragment_sha256"]},
+                    "all_other_effective_policy_matches": True, "journal": reviewed["journal"],
+                    "both_roles_blocked": True, "activation_authorized": False})
+                if not sys.stdin.isatty() or not sys.stdout.isatty():
+                    raise PreflightError("Interactive checkpoint revalidation approval required")
+                show(migration_staged_activation.finish_refresh(config, root, reviewed,
+                    input("Type the exact REVALIDATE-STAGE phrase: "), squery, pquery, legacy_inventory))
+                return 0
+            if args.command in ("adopt-activate", "adopt-rollback"):
+                host(run)
+                sysquery = lambda *a: checked(run, *a)
+                def live_command(*a):
+                    if a not in (("start", migration_transaction.NEW[0]), ("stop", *migration_transaction.NEW),
+                                  ("stop", *migration_transaction.OLD), ("start", "ai-contained-m2.target"),
+                                  ("daemon-reload",)):
+                        raise PreflightError("Unreviewed live lifecycle operation")
+                    return migration_commands.invoke(("systemctl", "--user", *a), root, 600)
+                if args.command == "adopt-rollback":
+                    reviewed = migration_switchback.proposal(config, root, squery, readonly_podman, sysquery)
+                    show({"rollback": reviewed, "approval_phrase": "ROLLBACK " + reviewed["plan_sha256"],
+                          "effects": ["Stop and fence M3; verify reserve; replace three exact legacy Quadlets",
+                                      "Reload fenced user manager; validate policy; start and validate M2 on reserve volumes",
+                                      "Original volumes, archives, images and M3 sources retained; no Fedora policy changes"]})
+                    if reviewed["blockers"]:
+                        return 1
+                    if not sys.stdin.isatty() or not sys.stdout.isatty():
+                        raise PreflightError("Interactive rollback approval required")
+                    show(migration_switchback.execute(config, root, reviewed, input("Type the exact ROLLBACK phrase: "),
+                        squery, readonly_podman, sysquery, live_command))
+                    return 0
+                def current():
+                    return migration_live.readiness(config, root, squery, readonly_podman, sysquery, legacy_inventory)
+                reviewed = current()
+                show({"activation": reviewed, "approval_phrase": "ACTIVATE " + reviewed["plan_sha256"],
+                      "effects": ["Publish new-only startup permit and start M3",
+                                  "M3 may write original application data; verified rollback reserve retained",
+                                  "Validate health, mounts, GPU access, local model inventory and authenticated execution",
+                                  "On failure fence both roles and stop M3; no automatic legacy start"]})
+                if reviewed["blockers"] or reviewed["implementation_blockers"]:
+                    return 1
+                if not sys.stdin.isatty() or not sys.stdout.isatty():
+                    raise PreflightError("Interactive activation approval required")
+                preparation, staged, state = migration_stage.read_stage(root)
+                def observe():
+                    return migration_quiescence.check(squery, pquery,
+                        allow_stopped=preparation["approved_stopped_external_ids"])
+                def stopped():
+                    migration_stage.stopped(config, root, preparation, staged, squery, pquery, legacy_inventory)
+                    return not install_checks.hardware(sysquery, staged["mode"])[1]
+                def validate():
+                    return migration_runtime.validate(config, root, "new",
+                        {k: v[0] for k, v in adoption_preview.REVIEWED.items()},
+                        adoption_preview.VOLUMES, squery, pquery, preparation)
+                show(migration_live.execute(config, root, reviewed, input("Type the exact ACTIVATE phrase: "),
+                    current, stopped, live_command, observe, validate))
+                return 0
+            if args.command == "adopt-activation-ready":
+                reviewed = migration_live.readiness(config, root, squery, readonly_podman,
+                    lambda *a: checked(run, *a), legacy_inventory)
+                show(reviewed)
+                return 1 if reviewed["blockers"] or reviewed["implementation_blockers"] else 0
+            if args.command == "adopt-rollback-rehearse":
+                review, rollback = migration_rollback.rehearsal_proposal(config, root, squery, readonly_podman,
+                    lambda *a: checked(run, *a), legacy_inventory)
+                phrase = "REHEARSE-ROLLBACK " + rollback["plan_sha256"]
+                show({"read_only": True, "rehearsal_only": True, "approval_phrase": phrase,
+                      "fresh_volumes": rollback["fresh_volumes"],
+                      "archive_logical_bytes": rollback["archive_logical_bytes"],
+                      "mapped_legacy_sources": {k: v["sha256"] for k, v in rollback["mapped_legacy_sources"].items()},
+                      "effects": ["Create four fresh named rollback volumes and restore verified archives",
+                                  "Verify restored inventories; retain private mapping and receipts",
+                                  "No installed configuration change, startup, SELinux or original volume writes"]})
+                if not sys.stdin.isatty() or not sys.stdout.isatty():
+                    raise PreflightError("Interactive human approval required for rollback rehearsal")
+                result = migration_rollback.rehearse(config, root, rollback, input("Type the exact REHEARSE-ROLLBACK phrase: "),
+                    squery, readonly_podman, lambda *a: checked(run, *a), legacy_inventory)
+                show(result)
+                return 0
+            if args.command == "adopt-rollback-preview":
+                review = migration_staged_activation.proposal(config, root, squery, readonly_podman,
+                    lambda *a: checked(run, *a), legacy_inventory)
+                preparation = migration_recovery.read_plan(root)
+                rollback = migration_rollback.plan(root, preparation, review)
+                existing = set(pquery("volume", "ls", "--format", "{{.Name}}").splitlines())
+                collisions = sorted(existing & set(rollback["fresh_volumes"].values()))
+                # Compact operator view; omit source content and repetitive evidence.
+                show({"read_only": True, "rehearsal_only": True,
+                      "activation_review_sha256": review["plan_sha256"],
+                      "rollback_plan_sha256": rollback["plan_sha256"],
+                      "fresh_volumes": rollback["fresh_volumes"],
+                      "mapped_legacy_sources": {k: v["sha256"] for k, v in rollback["mapped_legacy_sources"].items()},
+                      "archive_logical_bytes": rollback["archive_logical_bytes"],
+                      "target_collisions": collisions, "startup_blockers": review["blockers"],
+                      "originals_preserved": True, "restore_authorized": False,
+                      "legacy_start_authorized": False})
+                return 1 if collisions else 0
+            if args.command == "adopt-staged-activation-preview":
+                reviewed = migration_staged_activation.proposal(config, root, squery, readonly_podman,
+                    lambda *a: checked(run, *a), legacy_inventory)
+                show({"read_only": True, "staged_activation_review": reviewed})
+                return 1 if reviewed["blockers"] else 0
+            if args.command == "adopt-stage-status":
+                if not present(root / migration_stage.INTENT):
+                    plan = migration_recovery.read_plan(root)
+                    state = migration_transaction.Journal(root, plan["plan_sha256"]).read()
+                    show({"read_only": True, "stage_started": False,
+                          "journal": state, "activation_authorized": False,
+                          "quiescence": migration_quiescence.check(squery, pquery,
+                              allow_stopped=plan["approved_stopped_external_ids"]),
+                          "message": "No staging intent exists; inspect activation preview for preflight blockers"})
+                    return 0
+                plan, stage, state = migration_stage.read_stage(root)
+                report = {"read_only": True, "journal": state, "stage_sha256": stage["plan_sha256"],
+                          "activation_authorized": False,
+                          "stage_complete_record_present": present(root / migration_stage.COMPLETE),
+                          "reversal_intent_present": present(root / migration_stage.REVERSE_INTENT),
+                          "reversal_complete_present": present(root / migration_stage.REVERSE_COMPLETE)}
+                try:
+                    report["quiescence"] = migration_stage.stopped(
+                        config, root, plan, stage, squery, pquery, legacy_inventory)
+                    report["staged_files"] = migration_stage.inspect_files(config, stage)
+                    if report["stage_complete_record_present"] and not report["reversal_intent_present"]:
+                        report["effective"] = migration_stage.effective(config, stage, squery)
+                    report["inspection_passed"] = True
+                except (OSError, ValueError, RuntimeError, KeyError, TypeError) as error:
+                    report["inspection_passed"] = False
+                    report["blocker"] = str(error) if isinstance(error, core_build.BuildError) else type(error).__name__
+                show(report)
+                return 0 if report["inspection_passed"] else 1
+            if args.command in ("adopt-stage-verify-preview", "adopt-stage-verify"):
+                reviewed = migration_stage.verify_proposal(config, root, squery, pquery, legacy_inventory)
+                phrase = "VERIFY-STAGE " + reviewed["plan_sha256"]
+                show({"read_only": True, "verification": reviewed, "approval_phrase": phrase,
+                      "effects": ["Record verified effective configuration and complete pending journal step",
+                                  "No configuration reinstall, reload, startup or SELinux change"]})
+                if args.command == "adopt-stage-verify-preview":
+                    return 0
+                if not sys.stdin.isatty() or not sys.stdout.isatty():
+                    raise PreflightError("Interactive human approval required for stage verification")
+                result = migration_stage.finish_verification(config, root, reviewed,
+                    input("Type the exact VERIFY-STAGE phrase: "), squery, pquery, legacy_inventory)
+                show(result)
+                return 0
+            if args.command == "adopt-reverse-stage":
+                reviewed = migration_stage.reversal_plan(config, root, squery, pquery, legacy_inventory)
+                phrase = "REVERSE-STAGE " + reviewed["plan_sha256"]
+                show({"reversal": reviewed, "approval_phrase": phrase})
+                if not sys.stdin.isatty() or not sys.stdout.isatty():
+                    raise PreflightError("Interactive human approval required for reversal")
+                result = migration_stage.reverse(config, root, reviewed, input("Type the exact REVERSE-STAGE phrase: "),
+                    squery, pquery, legacy_inventory, command)
+                show(result)
+                return 0
+            def current():
+                return migration_stage.proposal(config, root, args.mode, squery, readonly_podman,
+                    lambda *a: checked(run, *a), legacy_inventory)
+            reviewed = current()
+            phrase = "STAGE " + reviewed["plan_sha256"]
+            show({"read_only": True, "staging": reviewed, "approval_phrase": phrase,
+                  "effects": ["Install six exact M3 user configuration files, retain legacy files",
+                              "Reload user manager and verify effective units",
+                              "Both deployments remain fenced; no container starts"]})
+            if args.command == "adopt-stage-preview":
+                return 0
+            if not sys.stdin.isatty() or not sys.stdout.isatty():
+                raise PreflightError("Interactive human approval required for staging")
+            result = migration_stage.execute(config, root, reviewed, input("Type the exact STAGE phrase: "),
+                current, squery, pquery, legacy_inventory, command)
+            show(result)
+            return 0
+        if args.command == "adopt-activation-preview":
+            root = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "ai-contained/backups/m3-adoption"
+            squery = lambda *a: checked(run, "systemctl", "--user", *a)
+            def legacy_inventory():
+                host(run)
+                return adoption(config, inventory(config, run), run)
+            def readonly_podman(*a):
+                if len(a) == 10 and a[:5] == ("unshare", "python3", "-B", "-c",
+                                                migration_activation_preview.vol.WORKER):
+                    if a[6] != "verify":
+                        raise PreflightError("Activation preview refuses archive mutations")
+                    result = subprocess.run(("podman", "--remote=false", *a),
+                        capture_output=True, text=True, timeout=600, check=False, stdin=subprocess.DEVNULL)
+                    if result.returncode:
+                        raise PreflightError("Checkpoint archive/source/restore verification failed")
+                    return result.stdout.strip()
+                return podman(run, *a)
+            reviewed = migration_activation_preview.proposal(config, root, args.mode, squery,
+                readonly_podman, lambda *a: checked(run, *a), legacy_inventory)
+            print(json.dumps({"read_only": True, "activation_review": reviewed},
+                             indent=2, sort_keys=True), flush=True)
+            return 1 if reviewed["blockers"] else 0
+        if args.command in ("adopt-backup-continue-preview", "adopt-backup-continue"):
+            root = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "ai-contained/backups/m3-adoption"
+            pquery = lambda *a: podman(run, *a)
+            squery = lambda *a: checked(run, "systemctl", "--user", *a)
+            def legacy_inventory():
+                host(run)
+                return adoption(config, inventory(config, run), run)
+            # Read-only worker may take longer than the metadata query limit.
+            # Use a bounded runner without writing diagnostics during preview.
+            def preview_podman(*a):
+                if len(a) == 10 and a[:5] == ("unshare", "python3", "-B", "-c",
+                                                migration_backup_continue.vol.WORKER):
+                    if a[6] not in ("verify", "inventory"):
+                        raise PreflightError("Read-only backup preview refuses mutation")
+                    result = subprocess.run(("podman", "--remote=false", *a),
+                        capture_output=True, text=True, timeout=600, check=False, stdin=subprocess.DEVNULL)
+                    if result.returncode:
+                        # Only known policy errors, no private file names.
+                        allowed = ("Unsupported symbolic link target syntax",
+                                   "Symbolic link escapes volume root",
+                                   "Symbolic link target missing from volume inventory",
+                                   "Cyclic or excessive symbolic link chain",
+                                   "Symbolic link traverses non-directory")
+                        last = result.stderr.strip().splitlines()[-1:] 
+                        for reason in allowed:
+                            if last and last[0].endswith(": " + reason):
+                                raise PreflightError(reason)
+                        raise PreflightError("Read-only archive/source verification failed")
+                    return result.stdout.strip()
+                return pquery(*a)
+            reviewed = migration_backup_continue.proposal(config, root, squery, preview_podman, legacy_inventory)
+            phrase = "FINISH-BACKUP " + reviewed["plan_sha256"]
+            print(json.dumps({"read_only": True, "backup_continuation": reviewed, "approval_phrase": phrase,
+                              "effects": ["Reverify existing archive pairs; create only missing archives",
+                                          "Verify all four archives and four disposable restorations",
+                                          "No deployment startup or host changes"]}, indent=2, sort_keys=True), flush=True)
+            if args.command == "adopt-backup-continue-preview":
+                return 0
+            if not sys.stdin.isatty() or not sys.stdout.isatty():
+                raise PreflightError("Interactive human approval required for backup continuation")
+            commands = migration_commands.Commands(root, pquery)
+            result = migration_backup_continue.execute(config, root, reviewed,
+                input("Type the exact FINISH-BACKUP phrase: "), squery, commands.systemd,
+                commands.podman, legacy_inventory)
+            print(json.dumps({"preparation_complete": True, "journal": result,
+                              "activation_authorized": False}, indent=2, sort_keys=True), flush=True)
+            return 0
+        if args.command in ("adopt-continue-preview", "adopt-continue"):
+            root = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "ai-contained/backups/m3-adoption"
+            pquery = lambda *a: podman(run, *a)
+            squery = lambda *a: checked(run, "systemctl", "--user", *a)
+            def legacy_inventory():
+                host(run)
+                return adoption(config, inventory(config, run), run)
+            reviewed = migration_continue.proposal(config, root, squery, pquery, legacy_inventory)
+            phrase = "CONTINUE " + reviewed["plan_sha256"]
+            print(json.dumps({"read_only": True, "continuation": reviewed, "approval_phrase": phrase,
+                              "effects": ["Record reviewed shutdown evidence; reset only legacy Execution failed state",
+                                          "Verify strict quiescence; finish backups and disposable restore",
+                                          "No M2 or M3 startup; retain original preparation plan"]},
+                             indent=2, sort_keys=True), flush=True)
+            if args.command == "adopt-continue-preview":
+                return 0
+            if not sys.stdin.isatty() or not sys.stdout.isatty():
+                raise PreflightError("Interactive human approval required for continuation")
+            commands = migration_commands.Commands(root, pquery)
+            result = migration_continue.execute(config, root, reviewed,
+                input("Type the exact CONTINUE phrase: "), squery, commands.systemd,
+                commands.podman, legacy_inventory)
+            print(json.dumps({"preparation_complete": True, "journal": result,
+                              "activation_authorized": False}, indent=2, sort_keys=True), flush=True)
+            return 0
+        if args.command in ("adopt-prepare-preview", "adopt-prepare",
+                            "adopt-recovery-status", "adopt-recover-legacy"):
+            pquery = lambda *a: podman(run, *a)
+            squery = lambda *a: checked(run, "systemctl", "--user", *a)
+            target = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "ai-contained/backups"
+            root = target / "m3-adoption"
+            commands = migration_commands.Commands(root, pquery)
+            show = lambda data: print(json.dumps(data, indent=2, sort_keys=True), flush=True)
+            if args.command in ("adopt-recovery-status", "adopt-recover-legacy"):
+                def legacy_inventory():
+                    host(run)
+                    return adoption(config, inventory(config, run), run)
+                if args.command == "adopt-recovery-status":
+                    # Even an interrupted recovery or malformed journal is
+                    # inspectable without attempting mutation.
+                    plan = migration_recovery.read_plan(root)
+                    result = {"read_only": True, "transaction_directory": str(root),
+                              "preparation_sha256": plan["plan_sha256"],
+                              "recovery_intent_present": present(root / "recovery-intent.json"),
+                              "recovery_complete_present": present(root / "recovery-complete.json")}
+                    try:
+                        result["journal"] = migration_recovery.journal_safe(root, plan)
+                        result["guard_observation"] = migration_recovery.partial_guards(config, plan)
+                        result["quiescence"] = migration_quiescence.check(squery, pquery,
+                            allow_stopped=plan["approved_stopped_external_ids"])
+                        result["recovery_plan"] = migration_recovery.recovery_plan(
+                            config, root, squery, pquery, legacy_inventory)
+                        result["recovery_eligible"] = True
+                    except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
+                        result["recovery_eligible"] = False
+                        result["blocker"] = (str(exc) if isinstance(exc, core_build.BuildError)
+                                             else type(exc).__name__)
+                    show(result)
+                    return 0 if result["recovery_eligible"] else 1
+                if not sys.stdin.isatty() or not sys.stdout.isatty():
+                    raise PreflightError("Interactive human approval required for recovery")
+                reviewed = migration_recovery.recovery_plan(config, root, squery, pquery, legacy_inventory)
+                phrase = "RECOVER " + reviewed["plan_sha256"]
+                show({"recovery": reviewed, "approval_phrase": phrase,
+                      "effects": ["Complete exact partial guards; reload user manager; fence both",
+                                  "Stop legacy; verify original data where archive receipts exist",
+                                  "Permit legacy only; start M2; retain all evidence",
+                                  "No M3 startup or original volume restoration"]})
+                def healthy():
+                    deadline = time.monotonic() + 180
+                    while time.monotonic() < deadline:
+                        services = status(run, inventory(config, run))
+                        if all(v == {"unit_state": "active", "container_health": "running healthy"}
+                               for v in services.values()):
+                            return True
+                        time.sleep(2)
+                    return False
+                result = migration_recovery.recover(config, root, reviewed,
+                    input("Type the exact RECOVER phrase: "), squery, commands.systemd,
+                    commands.podman, legacy_inventory, health=healthy)
+                show(result)
+                return 0
+
+            def current():
+                host(run)
+                now = inventory(config, run)
+                candidate = adoption_preview.proposal(config, args.mode, adoption(config, now, run), now,
+                    status(run, now), pquery, read_owned)
+                preflight = adoption_checks.run_checks(config, candidate, lambda *a: checked(run, *a),
+                                                      pquery, read_owned)
+                backup = backup_preview.proposal(candidate, preflight, pquery, target)
+                if backup["blockers"]:
+                    raise PreflightError("Preparation backup preview blocked")
+                storage_check = migration_storage.check(config, pquery, backup)
+                baseline = migration_quiescence.check(squery, pquery,
+                            allow_stopped=args.allow_stopped_bind_container)
+                prepared = migration_prepare.proposal(config, candidate, preflight, backup,
+                            storage_check, baseline, root, args.allow_stopped_bind_container)
+                return candidate, prepared, backup
+            candidate, prepared, backup = current()
+            show({"schema": 1, "read_only": True, "apply_allowed": False,
+                  "preparation": prepared, "capacity": backup["capacity"],
+                  "destination_exists": backup["destination"]["exists"],
+                  "approval_phrase": migration_prepare.approval_phrase(prepared),
+                  "notes": ["Preparation only: stop M2, install guards and create verified backups",
+                            "Retain original data, network, images and secrets",
+                            "M3 activation remains blocked"]})
+            if args.command == "adopt-prepare-preview":
+                return 0
+            if not sys.stdin.isatty() or not sys.stdout.isatty():
+                raise PreflightError("Interactive human approval required for preparation")
+            answer = input("Type the exact PREPARE phrase: ")
+            result = migration_prepare.execute(config, candidate, prepared, answer,
+                lambda: current()[1], squery, commands.systemd, commands.podman)
+            show({"preparation_complete": True, "journal": result, "activation_authorized": False,
+                  "transaction_directory": str(root), "next": "adopt-recovery-status or reviewed activation"})
+            return 0
+        if args.command in ("adopt-preview", "adopt-preflight", "adopt-backup-preview", "adopt-transaction-preview"):
+            proposal = adoption_preview.proposal(config, args.mode, adoption(config, inv, run), inv,
+                status(run, inv), lambda *a: podman(run, *a), read_owned)
+            if args.command in ("adopt-preflight", "adopt-backup-preview", "adopt-transaction-preview"):
+                report["preflight"] = adoption_checks.run_checks(config, proposal,
+                    lambda *a: checked(run, *a), lambda *a: podman(run, *a), read_owned)
+                code = 1 if report["preflight"]["blockers"] else 0
+                if args.command in ("adopt-backup-preview", "adopt-transaction-preview"):
+                    target = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "ai-contained/backups"
+                    report["backup"] = backup_preview.proposal(proposal, report["preflight"],
+                        lambda *a: podman(run, *a), target)
+                    code = 1 if report["backup"]["blockers"] else 0
+                    if args.command == "adopt-transaction-preview":
+                        report["transaction"] = migration_transaction.proposal(proposal, report["preflight"], report["backup"])
+                        if not report["transaction"]["preliminary_blockers"]:
+                            old, new = migration_config.snapshot(config, proposal)
+                            report["configuration_capture_check"] = {
+                                "legacy": migration_config.records(old),
+                                "staged": migration_config.records(new),
+                                "read_only": True, "bundle_created": False,
+                            }
+                            report["storage_and_guard_check"] = migration_storage.check(
+                                config, lambda *a: podman(run, *a), report["backup"])
+                            if report["storage_and_guard_check"]["blockers"]:
+                                code = 1
+            else:
+                report["plan"] = proposal
+                code = 1 if proposal["blockers"] else 0
+        elif args.command == "plan":
+            plan = adoption(config, inv, run) if args.operation == "adopt" else fresh(inv, args.mode)
+            report["plan"] = plan
+            code = 1 if plan["blockers"] else 0
+        elif args.command == "adopt-quiescence-preview":
+            report["quiescence_check"] = migration_quiescence.check(
+                lambda *a: checked(run, "systemctl", "--user", *a),
+                lambda *a: podman(run, *a), show_details=args.show_overlap_details,
+                allow_stopped=args.allow_stopped_bind_container)
+            code = 0 if report["quiescence_check"]["legacy_baseline_matches"] else 1
+        else:
+            report["classification"] = "legacy-footprint" if legacy_present(inv) else "no-legacy-footprint"
+            code = 1 if inv["reserved_name_collisions"] else 0
+        print(json.dumps(report, indent=2, sort_keys=True))
+        return code
+    except (Exception, KeyboardInterrupt) as error:
+        from lifecycle import migration_diagnostics as diagnostic
+        applying=args.command in ("migrate","rollback") and args.apply
+        label=(args.command.capitalize()+" apply failed" if applying else args.command+" failed")
+        message=(str(error) if isinstance(error,(PreflightError,configuration.RenderError,core_build.BuildError))
+                 else diagnostic.detail(error))
+        print(label+": "+"".join(c if c.isprintable() else "?" for c in message)[:1000],file=sys.stderr)
+        for note in diagnostic.notes(error):
+            print(note,file=sys.stderr)
+        if applying:
+            print("Run ./ai-contained status; inspect before retrying. No automatic recovery.",file=sys.stderr)
+        return 130 if isinstance(error,KeyboardInterrupt) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
