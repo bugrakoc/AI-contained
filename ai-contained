@@ -248,6 +248,13 @@ def parser():
     for component in configuration.COMPONENTS:
         install.add_argument("--"+component+"-image", required=True, metavar="IMAGE_ID")
     install.add_argument("--apply", action="store_true")
+    update = sub.add_parser("update", help="Select a reviewed local replacement image for a fresh installation")
+    update.add_argument("component", choices=configuration.COMPONENTS)
+    update.add_argument("image", metavar="IMAGE_ID")
+    update.add_argument("--apply", action="store_true")
+    remove = sub.add_parser("remove-image", help="Review removal of one obsolete locally built artifact")
+    remove.add_argument("image", metavar="IMAGE_ID")
+    remove.add_argument("--apply", action="store_true")
 
     for name in ("uninstall", "reinstall"):
         local_install = sub.add_parser(name, help="Review reversible local M3 application configuration "+name)
@@ -261,6 +268,8 @@ def parser():
             routine.add_argument("slot", metavar="SLOT_SHA256|base")
         elif name == "select-restore":
             routine.add_argument("slot", metavar="RESTORE_TOKEN|original")
+        elif name == "rollback-image":
+            routine.add_argument("--component", choices=configuration.COMPONENTS, default="execution")
         routine.add_argument("--apply", action="store_true", help="Explicitly approve the displayed operation")
     for name in ("migrate", "rollback"):
         lifecycle = sub.add_parser(name, help="Review controlled local "+name+"; explicit apply is experimental")
@@ -324,6 +333,7 @@ def parser():
     build.add_argument("--component", choices=("all", "inference", "webui"), default="all")
     build.add_argument("--dry-run", action="store_true", help="Show build plan without building")
     execution = sub.add_parser("build-execution", help="Plan, acquire or build Execution without deployment")
+    execution.add_argument("--portable", action="store_true", help="Use a separate cache slot for the current reviewed build inputs")
     actions = execution.add_mutually_exclusive_group(required=True)
     actions.add_argument("--dry-run", action="store_true", help="No acquisition or image build")
     actions.add_argument("--acquire", action="store_true", help="Authorize locked dependency acquisition only")
@@ -362,7 +372,7 @@ def main(argv=None):
     try:
         if not config.is_absolute():
             raise PreflightError("XDG_CONFIG_HOME must be absolute")
-        if args.command in ("pull-bases", "artifacts", "install", "start", "stop", "repair", "status"):
+        if args.command in ("pull-bases", "artifacts", "install", "start", "stop", "repair", "status", "backup", "update", "rollback-image", "remove-image"):
             from lifecycle import artifacts
             root = artifacts.root_path()
             local = lambda *a: podman(run, *a)
@@ -393,8 +403,16 @@ def main(argv=None):
                     ask,credentials,show,apply=args.apply,interactive=interactive)
             if os.path.lexists(root / "installation.json"):
                 from lifecycle import portable_install
+                if args.command == "remove-image":
+                    return portable_install.remove_image(root,config,args.image,query,local,
+                        lambda: host(run),ask,show,apply=args.apply,interactive=interactive)
                 return portable_install.routine(root,config,args.command,query,local,system,
-                    lambda: host(run),ask,show,apply=getattr(args,"apply",False),interactive=interactive)
+                    lambda: host(run),ask,show,component=getattr(args,"component",None),
+                    image=getattr(args,"image",None),apply=getattr(args,"apply",False),interactive=interactive)
+            if args.command in ("update", "remove-image"):
+                raise PreflightError("This command requires the portable installation manifest")
+            if args.command == "rollback-image" and args.component != "execution":
+                raise PreflightError("Migrated deployment supports Execution image rollback only")
         if args.command in ("uninstall", "reinstall"):
             from lifecycle import local_installation, migration_registry, package_operations
             base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
@@ -578,6 +596,9 @@ def main(argv=None):
                 show({"read_only": True, "acquisition_allowed": False, "plan": plan})
                 return 0
             root = execution_build.cache_path()
+            if args.portable:
+                acquisition, _, _ = execution_build.prepare(inspect_base)
+                root = root.with_name(root.name + "-" + acquisition["plan_sha256"][:24])
             if args.cached_plan:
                 plan, files, _ = execution_build.prepare(inspect_base)
                 execution_build.cache_root(root)
