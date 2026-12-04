@@ -192,5 +192,7 @@ def run(config, registry, name, podman, host_check, ask, show, *,
         if current() != (reviewed, manifest, approved_ids):
             raise Error("Backup changed after approval")
         result = restore(root, name, manifest, podman, approved_ids)
-        show(dict(result, operation="restore", outcome="passed", deployment_changes=False))
+        token = result["restored_volumes"]["workspace"].split("-")[-2]
+        show(dict(result, operation="restore", outcome="passed", deployment_changes=False,
+                  restore_token=token, select_command="./ai-contained select-restore " + token + " --apply"))
     return 0
