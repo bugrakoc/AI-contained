@@ -80,9 +80,12 @@ def report(root, legacy_root, observed, query, podman,
         result["blockers"].append("Reviewed base or deployment prerequisites could not be verified")
         return result
     result["deployment_state"] = state
-    result["transaction"] = observed["transaction"]["reference"]
+    if "installation" in observed:
+        result["installation"] = observed["installation"]
+    else:
+        result["transaction"] = observed["transaction"]["reference"]
     for slot in cache["slots"]:
-        if slot.get("build_record") != "verified":
+        if slot.get("build_record") != "verified" or slot.get("installation") != observed.get("installation"):
             continue
         row = {"slot": slot["id"], "ecosystem": slot["kind"],
                "image_id": slot["image_id"], "candidate": slot["candidate"],
