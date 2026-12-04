@@ -34,6 +34,30 @@ class PortableDataTests(unittest.TestCase):
             with self.assertRaises(d.Error):
                 d.validate_mapping(root,mixed)
 
+    def test_restored_volume_ownership_all_keys(self):
+        value=self.fixture(Path("/fixture/config"))
+        value["volumes"]=dict(p.VOLUMES,**TARGETS)
+        def query(*args):
+            if args[:2]==("secret","ls"):
+                return "\n".join(p.SECRETS)
+            if args[:2]==("volume","inspect"):
+                name=args[-1]
+                if name==p.VOLUMES["models"]:
+                    self.assertIn(p.LABEL,args[3])
+                    return value["identity"]
+                self.assertIn(name,TARGETS.values())
+                self.assertIn(d.restore.LABEL,args[3])
+                return TOKEN
+            self.fail("Unexpected query: "+str(args))
+        with patch.object(vol,"namespace_digest",return_value=value["namespace"]):
+            p.check_resources(query,value)
+            def wrong_label(*args):
+                if args[:2]==("volume","inspect") and args[-1]==TARGETS["ollama-state"]:
+                    return "wrong"
+                return query(*args)
+            with self.assertRaisesRegex(p.Error,"Volume ownership mismatch"):
+                p.check_resources(wrong_label,value)
+
     def test_detach_reinstall_exact_sources_and_permit(self):
         with tempfile.TemporaryDirectory() as tmp:
             config=Path(tmp)/"config"
