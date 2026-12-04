@@ -240,10 +240,15 @@ def parser():
     p = argparse.ArgumentParser(description=__doc__)
     sub = p.add_subparsers(dest="command", required=True)
     sub.add_parser("status", help="Inspect both deployment roles and migration state")
-    for name in ("start", "stop", "repair", "activate", "rollback-image", "backup"):
+    restore = sub.add_parser("restore", help="Restore a verified backup into fresh named volumes; no live data change")
+    restore.add_argument("backup", metavar="MANUAL_BACKUP_NAME")
+    restore.add_argument("--apply", action="store_true")
+    for name in ("start", "stop", "repair", "activate", "rollback-image", "backup", "select-restore"):
         routine = sub.add_parser(name, help="Review routine M3 "+name+"; explicit apply required")
         if name == "activate":
             routine.add_argument("slot", metavar="SLOT_SHA256|base")
+        elif name == "select-restore":
+            routine.add_argument("slot", metavar="RESTORE_TOKEN|original")
         routine.add_argument("--apply", action="store_true", help="Explicitly approve the displayed operation")
     for name in ("migrate", "rollback"):
         lifecycle = sub.add_parser(name, help="Review controlled local "+name+"; explicit apply is experimental")
@@ -345,7 +350,17 @@ def main(argv=None):
     try:
         if not config.is_absolute():
             raise PreflightError("XDG_CONFIG_HOME must be absolute")
-        if args.command in ("start", "stop", "repair", "activate", "rollback-image", "backup"):
+        if args.command == "restore":
+            from lifecycle import manual_restore, migration_registry
+            base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+            if not base.is_absolute():
+                raise PreflightError("XDG_DATA_HOME must be absolute")
+            registered = migration_registry.Registry(base / "ai-contained/backups/migration-transactions")
+            return manual_restore.run(config, registered, args.backup, lambda *a: podman(run, *a),
+                lambda: host(run), lambda phrase: input("Type "+phrase+" to approve: "),
+                lambda data: print(json.dumps(data, indent=2, sort_keys=True), flush=True),
+                apply=args.apply, interactive=sys.stdin.isatty() and sys.stdout.isatty() and sys.stderr.isatty())
+        if args.command in ("start", "stop", "repair", "activate", "rollback-image", "backup", "select-restore"):
             from lifecycle import maintenance, migration_registry, package_operations
             base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
             if not base.is_absolute():
@@ -451,12 +466,18 @@ def main(argv=None):
                 if transaction and transaction.get("activated") and not transaction.get("rolled_back") and "rollback" not in transaction:
                     try:
                         from lifecycle import maintenance
-                        accepted, _, _, selected, previous = maintenance.baseline(config, registered)
+                        accepted, _, actual, selected, previous = maintenance.baseline(config, registered)
+                        volumes = maintenance.effective_volumes(accepted, actual)
+                        result["selected_live_volumes"] = volumes
                         baseline_selected = selected == accepted["candidate_images"]["execution"] and previous is None
+                        if volumes != accepted["source_volumes"]:
+                            result["data_selection"] = {"original_mapping_selected": False, "restore_original_command": "select-restore original --apply"}
                         result["execution_selection"] = {"image_id": selected, "previous_image_id": previous,
                             "rollback_command": "rollback-image", "migration_rollback_is_separate": True,
                             "original_source_selected": baseline_selected}
-                        if not baseline_selected:
+                        if volumes != accepted["source_volumes"]:
+                            result["next_action"] = "select-restore original"
+                        elif not baseline_selected:
                             result["next_action"] = "rollback-image"
                     except Exception:
                         result["execution_selection"] = {"error": "Unable to verify selected configuration"}
