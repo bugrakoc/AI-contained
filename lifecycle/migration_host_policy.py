@@ -77,7 +77,8 @@ def native_verify(paths):
     return True
 
 
-def observe(config,expected,query,*,runtime=None,assert_check=stage.assert_loaded):
+def observe(config,expected,query,*,runtime=None,assert_check=stage.assert_loaded,
+            allow_inactive_network=False):
     """Verify all present sources, loaded assertions, drop-ins and dependencies.
 
     The independently regenerated comparison is done separately by verify().
@@ -103,7 +104,8 @@ def observe(config,expected,query,*,runtime=None,assert_check=stage.assert_loade
             if load!="not-found" or active!="inactive":
                 raise Error("Unexpected absent unit state: "+unit)
             continue
-        if load!="loaded" or active!=("active" if unit==tx.KEEP else "inactive"):
+        wanted = ({"active", "inactive"} if allow_inactive_network else {"active"}) if unit == tx.KEEP else {"inactive"}
+        if load!="loaded" or active not in wanted:
             raise Error("Unexpected fenced unit state: "+unit)
         fragment=Path(query("show",unit,"-p","FragmentPath","--value"))
         source=query("show",unit,"-p","SourcePath","--value") or str(fragment)
@@ -177,10 +179,12 @@ def match_generated(config,loaded,generate=switchback.generated_legacy,attempts=
 
 
 def verify(config,expected,query,*,check,runtime=None,assert_check=stage.assert_loaded,
-           generate=switchback.generated_legacy,native=native_verify,attempts=48):
+           generate=switchback.generated_legacy,native=native_verify,attempts=48,
+           allow_inactive_network=False):
     if check() is not True:
         raise Error("Effective policy verification requires quiescence")
-    first=observe(config,expected,query,runtime=runtime,assert_check=assert_check)
+    first=observe(config,expected,query,runtime=runtime,assert_check=assert_check,
+                  allow_inactive_network=allow_inactive_network)
     records,fragments=first
     if not fragments:
         raise Error("No generated services to verify")
@@ -188,7 +192,8 @@ def verify(config,expected,query,*,check,runtime=None,assert_check=stage.assert_
         raise Error("Independent generated comparison failed")
     if native([records[u]["fragment"] for u in sorted(records)]) is not True:
         raise Error("Native verification failed")
-    if check() is not True or observe(config,expected,query,runtime=runtime,assert_check=assert_check)!=first:
+    if check() is not True or observe(config,expected,query,runtime=runtime,assert_check=assert_check,
+                  allow_inactive_network=allow_inactive_network)!=first:
         raise Error("Effective unit policy changed during verification")
     return {"passed":True,"units":records,"generated_units":sorted(fragments),
             "configuration_sha256":cfg.core_build.canonical(expected),
