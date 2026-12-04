@@ -8,6 +8,7 @@ migration records are never rewritten. No recovery journal or auto-resume.
 import os
 from pathlib import Path
 import re
+import tempfile
 
 from lifecycle import candidate_qualification as qualification, core_build
 from lifecycle import migration_config as cfg, migration_registry as reg
@@ -196,7 +197,7 @@ def review(config, registry, operation, slot, cache_root, query, podman, system_
     elif operation == "start":
         if state != "stopped":
             raise Error("Start requires stopped deployment; use repair if degraded")
-    elif operation not in ("stop", "repair"):
+    elif operation not in ("stop", "repair", "backup"):
         raise Error("Unsupported maintenance operation")
     selected_image(podman, target, base)
     return ops.seal({"schema": 1, "operation": operation, "transaction": reg.reference(plan),
@@ -205,7 +206,27 @@ def review(config, registry, operation, slot, cache_root, query, podman, system_
                      "volumes": plan["source_volumes"], "mode": context["mode"],
                      "configuration_sha256": core_build.canonical(actual),
                      "candidate_smoke": smoke, "network_downloads": False,
-                     "persistent_data_deletion": False, "starts_deployment": operation != "stop"})
+                     "persistent_data_deletion": False, "starts_deployment": operation not in ("stop", "backup"),
+                     "backup_scope": list(vol.KEYS) if operation == "backup" else []})
+
+
+def create_backup(root, plan, context, actual, images, podman, stopped):
+    """One verified archive per writable volume; no restored duplicate."""
+    cfg.safe_dir(root, private=True)
+    directory = Path(tempfile.mkdtemp(prefix="manual-backup-", dir=root))
+    cfg.sync_dir(root)
+    try:
+        archive = storage.Storage(directory, plan, podman, stopped, context["namespace"])
+        if archive.create_archives() is not True:
+            raise Error("Backup verification failed")
+        reg.write(directory / "backup.json", {"schema": 1, "transaction": reg.reference(plan),
+            "volumes": plan["source_volumes"], "images": images, "mode": context["mode"],
+            "namespace": context["namespace"], "configuration": actual,
+            "archives": archive.backups.receipts, "models_and_secrets_archived": False})
+        return str(directory)
+    except BaseException as error:
+        diagnostic.note(error, "Incomplete backup retained: " + str(directory) + "; do not restore it")
+        raise
 
 
 def run(config, registry, operation, slot, cache_root, query, podman, system_query,
@@ -260,9 +281,13 @@ def run(config, registry, operation, slot, cache_root, query, podman, system_que
             manager.command("daemon-reload")
             if verify_policy(config, desired, query, check=stopped).get("passed") is not True:
                 raise Error("Effective unit policy verification failed")
+            backup_path = None
+            if operation == "backup":
+                backup_path = create_backup(root, plan, context, actual,
+                    dict(plan["candidate_images"], execution=image), podman, stopped)
             if manager.permit("new", stopped) is not True:
                 raise Error("New role permission not established")
-            if operation != "stop":
+            if operation not in ("stop", "backup"):
                 manager.command("start", tx.NEW[0])
                 images = dict(plan["candidate_images"], execution=target)
                 report = validate_runtime(config, root, "new", images, plan["source_volumes"],
@@ -272,6 +297,8 @@ def run(config, registry, operation, slot, cache_root, query, podman, system_que
                     raise Error("Runtime validation failed")
             else:
                 report = {"passed": True, "deployment_state": "stopped"}
+                if backup_path is not None:
+                    report["backup_path"] = backup_path
         except BaseException as error:
             # Abort, do not resume or auto-start a fallback. If safe, restore
             # only the original source; no data restore or resource deletion.
@@ -289,7 +316,7 @@ def run(config, registry, operation, slot, cache_root, query, podman, system_que
             raise
         show({"operation": operation, "outcome": "passed",
               "execution_image": target, "previous_image": reviewed["next_previous_image"],
-              "deployment_state": "stopped" if operation == "stop" else "active",
+              "deployment_state": "stopped" if operation in ("stop", "backup") else "active",
               "runtime": report, "persistent_data_preserved": True,
               "host_policy_changed": False})
         return 0
