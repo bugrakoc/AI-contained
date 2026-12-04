@@ -21,11 +21,8 @@ USER 1001:0
 
 
 def inputs():
-    result=common.inputs()
-    for path in ("lifecycle/package_apt.py","lifecycle/package_apt_operations.py",HELPER):
-        result[path]=preview.digest((ROOT/path).read_bytes())
-    result["apt_recipe"]=preview.digest(RECIPE)
-    return result
+    return {HELPER: preview.digest((ROOT / HELPER).read_bytes()),
+            "apt_recipe": preview.digest(RECIPE)}
 
 
 def acquisition_plan(value,evidence,observed,source=inputs):
@@ -56,7 +53,7 @@ def resolution_plan(value,evidence,observed,source=inputs):
             raise Error("Unsupported APT resolution selection")
     image,digest=adoption_preview.REVIEWED["execution"]
     component=evidence.get("components",{}).get("execution",{})
-    if (evidence.get("local_reviewed_build_evidence_matches") is not True or
+    if (evidence.get("local_execution_identity_matches") is not True or
             (component.get("image_id"),component.get("plan_sha256"),component.get("platform"))!=
             (image,digest,"linux/amd64")):
         raise Error("Reviewed Execution base evidence required")
