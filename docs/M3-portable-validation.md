@@ -98,3 +98,49 @@ Do not infer native success from the source regression suite. Record
 the exact revision, actual command results and any skipped checks.
 M3.6 is not accepted until the scoped final results are reviewed by
 the maintainer.
+
+## First clean-host run: dependency-lock refresh
+
+Fedora 45, Podman 6.2.1, systemd 262, Python 3.15.2, cgroup v2,
+rootless overlay storage, SELinux Enforcing. At 5059092 the host
+regression suite ran 516 tests with 2 skipped and no failures.
+All three pinned upstream bases were acquired successfully; the
+incorrect shortened BUILD approval was rejected, followed by
+successful approved offline Inference and WebUI builds and publication
+of their local receipts. Execution acquisition stopped at the exact
+APT simulation/lock comparison, before downloading package archives.
+
+The maintainer-supplied acquisition log showed 27 version changes
+in the LibreOffice/UNO/fonts family (25.2.3 -> 26.8.3.1 Debian
+revisions), three added dependencies and two no-longer-required
+dependencies. The reviewed retry lock changes only those rows
+(329 -> 330 total additions). Retain the same pinned base, Python
+wheel lock, signed-repository checks, exact APT simulation and
+offline inventory verification. This is a proposed new locked
+build, requiring fresh acquisition/build approval; it is not
+evidence of successful installation or a full upstream security
+review. Six already-installed base packages were reported upgradable
+(libssl3t64, libzstd1, login.defs, openssl-provider-legacy, openssl,
+passwd); these are not silently upgraded in this retry and remain
+a separate release security-review item.
+
+The live Debian repository drift is a reproducibility limitation.
+Consider a reviewed dated archive snapshot or distribution of
+verified build artifacts before release rather than silently
+refreshing locks during installation. The failed acquisition stage
+is retained in its previous plan-specific cache directory. A changed
+lock produces a fresh portable acquisition slot; no manual cache
+deletion, repeat base pull or repeat Core build is necessary.
+
+Retry only:
+
+```sh
+git pull --ff-only
+python3 -B -m unittest discover -s tests -q &&
+./ai-contained build-execution --portable --acquire &&
+./ai-contained build-execution --portable --build-cached &&
+bash scripts/m36-portable-validation.sh install
+```
+
+The new plan must match the exact approved lock, or stop again.
+The clean-host runtime and all later gates are still pending.
