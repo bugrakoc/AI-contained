@@ -40,6 +40,8 @@ def execution_source(original, image, previous=None):
 
 
 def selection(original, current):
+    if current is None:
+        raise Error("Execution source missing")
     data, _ = pub.unpack(current)
     match = IMAGE.findall(data)
     if len(match) != 1:
@@ -146,8 +148,9 @@ def review(config, registry, operation, slot, cache_root, query, podman, system_
     for component in ("inference", "webui"):
         if preview.normalize_id(podman("image", "inspect", "--format", "{{.Id}}", images[component])) != images[component]:
             raise Error("Retained Core image missing")
-    selected_image(podman, image, base)
     state = unit_snapshot(config, query, podman, actual, role, images)
+    if operation != "rollback-image" or state != "stopped":
+        selected_image(podman, image, base)
     target, prior, smoke = image, previous, None
     if operation == "activate":
         if state == "degraded":
@@ -186,6 +189,8 @@ def run(config, registry, operation, slot, cache_root, query, podman, system_que
         exists, host_check, ask, show, *, apply=False, interactive=False,
         lock=diagnostic.lock_runtime, manager_factory=policy.Manager,
         verify_policy=policy.verify, validate_runtime=runtime.validate):
+    if apply and not interactive:
+        raise Error("Interactive operator approval required")
     def current():
         host_check()
         return review(config, registry, operation, slot, cache_root, query, podman, system_query)
@@ -208,6 +213,8 @@ def run(config, registry, operation, slot, cache_root, query, podman, system_que
         if reviewed["candidate_smoke"] is not None:
             if qualification.smoke(reviewed["candidate_smoke"], podman, exists, show):
                 raise Error("Disposable candidate smoke failed; deployment unchanged")
+            if current() != reviewed:
+                raise Error("Maintenance plan changed during disposable smoke")
         root = registry.root.parent
         manager = manager_factory(root, config, query)
         ids = context["approved_ids"]
@@ -230,8 +237,10 @@ def run(config, registry, operation, slot, cache_root, query, podman, system_que
                 replace(actual, desired)
             # A fresh reload also handles an interrupted prior atomic selection.
             manager.command("daemon-reload")
-            verify_policy(config, desired, query, check=stopped)
-            manager.permit("new", stopped)
+            if verify_policy(config, desired, query, check=stopped).get("passed") is not True:
+                raise Error("Effective unit policy verification failed")
+            if manager.permit("new", stopped) is not True:
+                raise Error("New role permission not established")
             if operation != "stop":
                 manager.command("start", tx.NEW[0])
                 images = dict(plan["candidate_images"], execution=target)
@@ -247,7 +256,8 @@ def run(config, registry, operation, slot, cache_root, query, podman, system_que
             # only the original source; no data restore or resource deletion.
             try:
                 manager.fence_existing()
-                manager.stop_role(tx.NEW)
+                if any(query("show", u, "-p", "ActiveState", "--value") != "inactive" for u in tx.NEW):
+                    manager.stop_role(tx.NEW)
                 stopped()
                 if desired != actual and pub.inspect(config) == desired:
                     replace(desired, actual)
