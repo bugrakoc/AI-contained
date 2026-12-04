@@ -249,15 +249,19 @@ def continuation_checkpoint(root, status):
     """Validate the completed negative-test phases before continuing.
     No failed operation is resumed; only later independent tests run.
     """
-    require(len(status["slots"])==3 and len(status["operations"])==6
+    apt_slots=[r for r in status["slots"] if r["kind"]=="apt"]
+    require(len(apt_slots)<=1 and len(status["slots"])==3+len(apt_slots)
+            and len(status["operations"])==6+2*len(apt_slots)
             and not (status["blockers"] or status["unknown_entries"] or status["unverified_stages"])
-            and status["verified_archive_bytes"]==0
+            and status["verified_archive_bytes"]==(59392 if apt_slots else 0)
             and status["diagnostics"]["count"]==3
             and status["diagnostics"]["expired_count"]==0,
             "Unexpected continuation checkpoint")
     from lifecycle import cache_eviction
     phases=[]
     for item in status["slots"]:
+        if item["kind"]=="apt":
+            continue
         digest=item["id"]
         verified(status,digest,integrity="retired-verified-receipt",size=0)
         rec=inv.record(root/digest/"acquisition.json")
@@ -278,6 +282,33 @@ def continuation_checkpoint(root, status):
             "Continuation retirement/retry evidence differs")
     emit("PASS existing negative-test checkpoint",{"retired_slots":3,
          "failed_builds":3,"diagnostic_records":3,"archive_bytes":0})
+    if not apt_slots:
+        return None
+    digest=apt_slots[0]["id"]
+    kept=verified(status,digest,built=True,size=59392)
+    rec=inv.record(root/digest/"acquisition.json")
+    plan=rec["plan"]
+    require(plan["review"]["request"]==fixture("tree")["request"]
+            and plan["review"]["lock"]==fixture("tree")["lock"]
+            and plan.get("archive_lifecycle")=="managed-v1"
+            and kept["archive_policy"]=={"keep":True,"max_age_days":1,"max_archive_bytes":65536}
+            and podman_exists(kept["image_id"]),
+            "Existing APT keep-cache checkpoint differs")
+    rows=[r for r in status["operations"] if r["slot"]==digest]
+    acquisitions=[r for r in rows if r["kind"]=="apt-acquire"]
+    builds=[r for r in rows if r["kind"]=="apt-build"]
+    require(len(acquisitions)==len(builds)==1 and acquisitions[0]["phase"]=="published"
+            and acquisitions[0]["observation"]=="identity-matches"
+            and acquisitions[0]["stage_identity"]==own.identity(root/digest)
+            and acquisitions[0]["plan_sha256"]==digest
+            and builds[0]["phase"]=="published" and builds[0]["stage_cleanup"]=="done"
+            and builds[0]["observation"]=="stage-cleaned"
+            and builds[0]["image_id"]==kept["image_id"]
+            and builds[0]["candidate"]==kept["candidate"]
+            and builds[0]["plan_sha256"]==kept["build_plan_sha256"],
+            "APT ownership or build evidence differs")
+    emit("PASS existing APT keep-cache checkpoint",kept)
+    return plan
 
 
 def main():
@@ -324,13 +355,14 @@ def main():
     env = dict(baseline_env,XDG_CACHE_HOME=str(cache))
     print("Isolated validation directory:",directory,flush=True)
     print("Inspect with: XDG_CACHE_HOME="+shlex.quote(str(cache))+" "+shlex.quote(CLI)+" cache status",flush=True)
+    kept_plan=None
     if args.continue_from is None:
         cow, human, tree = (request_file(directory,name) for name in ("cowsay","humanize","tree"))
     else:
         cow, human = (str(directory/(name+".json")) for name in ("cowsay","humanize"))
         for name,path in (("cowsay",cow),("humanize",human)):
             require(ops.read_review(Path(path))==fixture(name),"Existing fixture differs")
-        continuation_checkpoint(root,read_cli(env,"cache","status"))
+        kept_plan=continuation_checkpoint(root,read_cli(env,"cache","status"))
         tree=request_file(directory,"tree","tree-reviewed.json",reuse=True)
     # XDG_CACHE_HOME also selects historical Execution build evidence.
     # Verify the real base first, then copy only that evidence and let the
@@ -432,10 +464,14 @@ def main():
                 "No-cache fresh generation unavailable")
 
     # 3. APT standalone exact hit and explicit keep-cache overrides.
-    p=acquire(tree)
-    exact_hit(tree)
-    run_cli(env,"packages","build",tree,"--keep-cache","--cache-max-age","1",
-            "--cache-max-size","65536",*allow)
+    if kept_plan is None:
+        p=acquire(tree)
+        exact_hit(tree)
+        run_cli(env,"packages","build",tree,"--keep-cache","--cache-max-age","1",
+                "--cache-max-size","65536",*allow)
+    else:
+        p=plan(tree)
+        require(p==kept_plan,"Current APT plan differs from kept checkpoint")
     kept=verified(status(),p["plan_sha256"],built=True,size=59392)
     require(kept["archive_policy"]=={"keep":True,"max_age_days":1,"max_archive_bytes":65536},
             "Keep policy not recorded")
@@ -443,6 +479,9 @@ def main():
     emit("PASS APT keep-cache",kept)
 
     # 4. Controlled time fixtures; no production timestamps or receipt bytes changed.
+    print("\nThe next test changes ONLY the modification timestamps of the isolated APT acquisition receipt\n"
+          "and one isolated diagnostic record to simulate expiry. The real cache is untouched.\n"
+          "Type AGE-ISOLATED-FIXTURES to authorize this test, or press Enter to cancel.",flush=True)
     require(input("Type AGE-ISOLATED-FIXTURES: ")=="AGE-ISOLATED-FIXTURES",
             "Timestamp fixture not approved")
     with migration_diagnostics.lock_runtime():

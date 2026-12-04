@@ -725,3 +725,34 @@ identity verification; no overwrite, even following declined approval.
 No acquisition, build or deployment changes authorized in failed
 continuation. Negative test evidence remains valid; retry only remaining
 independent phases.
+
+### Native APT keep-cache checkpoint passed
+
+Native run at 54e64b90c2c44cf12d4b4a6bacb764ec292715fd restored
+the negative checkpoint; prompt relay displayed both exact approval
+phrases after complete JSON and operator approved them. APT tree
+2.2.1-1 acquired with verified 59392-byte archive, SHA-256
+123f5e15790fee551c52f56bb930e3eadd77f74af0819c8bec243e26521e98f5.
+Acquisition slot 764af5e0e999e5a9f3551986d47f26b6fcbe8c8f6f22d45810921195e2540057,
+operation b8e6a96d7541d7f469f3046303ca340c, record
+1e8bcd06ff32105dea1f7e29a2714f96905e3008405ef540912facad4b0ac037.
+Standalone repeat cache_hit=true, download_required=false, unchanged
+inventory. Offline build plan
+2d520fd22ada82c67687ebdb3e1d9d4fca98c839351c984797ad652ea07af0ee,
+operation 58600736da75bf0653cfcfc31b208793, candidate
+localhost/ai-contained-execution:apt-v1-b3a4fb50f5bc3ab6e02d0697,
+image 49c8b49d621c0c7ad38ad726d48f6a0f13eeafaa64afdaa07e549abda672fc3e.
+Approval digests cbf91509f0926f60c7beb4eff1dbe3aba7e730f9581d83ae7df9dcc27da6c1f8
+and 9fd7dd133e4107a8acf26f6e49421e7d0357d229e584e2b0a21c12c19b51a6b2
+independently recalculated and match. Policy keep=true, max_age_days=1,
+max_archive_bytes=65536 bound in approval and receipt. Automatic
+remove-stage completed, archive retained verified, candidate present,
+no activation or runtime attestation. Timestamp fixture was not
+approved; helper stopped before timestamp mutation. Extend continuation
+to verify kept APT receipt and published ownership journals and skip
+already-completed APT acquisition/build, recheck current plan.
+CI run 47403437338: 443/444 passed, one helper test assertion failed
+because the command echo contained the prompt literal before actual
+output; correct to match actual last prompt occurrence. Real native
+prompt display already passed. No production code changes. Expiry
+and successful no-cache Python build remain open.

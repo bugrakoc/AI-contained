@@ -33,7 +33,9 @@ class FinalHelperTests(unittest.TestCase):
         text = output.getvalue().decode().replace("\r","")
         wrapper.detach()
         self.assertIn("Type the exact approval phrase: \nCopy this approval phrase:\n"+phrase+"\nApproval: ",text)
-        self.assertLess(text.index('"package": "tree"'),text.index("Type the exact approval phrase:"))
+        # The echoed shell command itself contains the prompt literal.
+        # Match the actual emitted prompt (the final occurrence).
+        self.assertLess(text.index('"package": "tree"'),text.rindex("Type the exact approval phrase:"))
         self.assertEqual(text.count("Copy this approval phrase:"),1)
 
     def test_reviewed_fixture_reused_without_overwrite(self):
