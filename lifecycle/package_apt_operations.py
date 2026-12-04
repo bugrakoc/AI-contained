@@ -154,6 +154,10 @@ def cached(root,plan):
 
 def build_plan(root,plan):
     _,evidence=cached(root,plan)
+    return build_plan_from_evidence(plan,evidence)
+
+
+def build_plan_from_evidence(plan,evidence):
     body={"schema":1,"operation":"offline-apt-derivative-v1","acquisition":plan,
           "bundle":evidence,"network":"none","pull":"never",
           "activation_authorized":False,"maintainer_scripts":"May execute as container root during offline build"}
@@ -288,6 +292,9 @@ def build(root,review,ask,show,query,exists,*,interactive,runner=common.execute,
                 raise Error("APT build inputs changed during build")
             record={"schema":1,"kind":"local-package-build-record","plan":plan,"output_image_id":image,
                     "runtime_validated":False,"independent_attestation":False,"activation_authorized":False}
+            if acquisition.get("archive_lifecycle")=="managed-v1":
+                from lifecycle import cache_retention
+                record["archive_policy"]=cache_retention.policy_from_scope(cleanup_scope)
             old.write_json(slot/"build.json",record)
             common.fsync_dir(slot)
             operation.published(image)

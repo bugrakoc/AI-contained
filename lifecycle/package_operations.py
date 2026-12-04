@@ -72,7 +72,8 @@ def inputs():
     for path in ("lifecycle/package_operations.py", "lifecycle/package_cli.py",
                  "lifecycle/migration_status.py", "lifecycle/package_state.py",
                  "lifecycle/cache_ownership.py", "lifecycle/cache_cleanup.py",
-                 "lifecycle/cache_reuse.py", INSTALL):
+                 "lifecycle/cache_reuse.py", "lifecycle/cache_retention.py",
+                 "lifecycle/cache_inventory.py", INSTALL):
         result[path] = preview.digest((ROOT / path).read_bytes())
     result["recipe"] = preview.digest(RECIPE)
     return result
@@ -155,6 +156,10 @@ def cached(root, plan):
 
 def build_plan(root, plan):
     _, evidence = cached(root, plan)
+    return build_plan_from_evidence(plan, evidence)
+
+
+def build_plan_from_evidence(plan, evidence):
     body = {"schema": 1, "operation": "offline-python-derivative-v1",
             "acquisition": plan, "bundle": evidence,
             "network": "none", "pull": "never", "activation_authorized": False,
@@ -368,6 +373,9 @@ def build(root, review, ask, show, query, exists, *, interactive,
             record = {"schema": 1, "kind": "local-package-build-record", "plan": plan,
                       "output_image_id": image, "runtime_validated": False,
                       "independent_attestation": False, "activation_authorized": False}
+            if acquisition.get("archive_lifecycle") == "managed-v1":
+                from lifecycle import cache_retention
+                record["archive_policy"] = cache_retention.policy_from_scope(cleanup_scope)
             old.write_json(slot / "build.json", record)
             fsync_dir(slot)
             operation.published(image)

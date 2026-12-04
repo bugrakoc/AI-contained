@@ -345,3 +345,26 @@ APT equivalent native path not yet tested; synthetic CI tests passed.
 Successful archive retention currently intentional pending next checkpoint.
 Keep all historical artifacts and this new evidence. No repeat Python
 acquisition/build needed at this revision. M3.5 remains open.
+
+### Checkpoint 5a — successful archive disposal, durable evidence and keep policy
+
+New CLI acquisition plans carry archive_lifecycle=managed-v1. Older plans
+(including the native 2026-12-04 Python validation) stay protected; no
+retroactive adoption. New managed build receipts carry the archive policy
+from the explicit build approval. Default success removes only the
+verified bundle directory after the owned build context is cleaned,
+with the same consumer and filesystem checks, preserving acquisition
+and build receipts and journals. Intent and completion receipts bind
+their exact hashes and operation IDs; incomplete disposal is reported
+and retained, not silently reconciled. Inventory explicitly distinguishes
+disposed-verified-receipt from byte-verified archives. No image removal.
+`packages build --keep-cache` retains successful archives within age
+(default 7 days; optional --cache-max-age DAYS, 1–365) and size
+(default 2 GiB; optional --cache-max-size BYTES, 1–2147483648) limits.
+Limits without keep-cache, or on another command, are refused.
+Explicit cache clean previews eligible successful managed archive removal;
+a subsequent approved clean is needed when a keep limit expires.
+Failure retention/count, fresh reacquisition after expiry, --no-cache,
+aggregate cache limits, diagnostics and failed candidate/builder cleanup
+remain open. These limits are not filesystem quotas. No legacy receipts
+or historical source inputs changed.

@@ -9,12 +9,18 @@ from lifecycle import package_apt_operations as apt_ops
 
 
 def run(operation, path, config, *, host_check, query, podman, exists,
-        interactive, ask, show, allow_stopped=(), container_exists=None):
+        interactive, ask, show, allow_stopped=(), container_exists=None,
+        keep_cache=False, cache_max_age=None, cache_max_size=None):
     if operation not in ("request", "resolve-plan", "resolve", "plan", "acquire", "build-plan", "build"):
         raise ops.Error("Unsupported package operation")
     if operation in ("resolve", "acquire", "build") and not interactive:
         raise ops.Error("Interactive operator approval required")
-    from lifecycle import cache_cleanup, cache_reuse, migration_quiescence
+    from lifecycle import cache_cleanup, cache_reuse, cache_retention, migration_quiescence
+    if (keep_cache or cache_max_age is not None or cache_max_size is not None) and operation != "build":
+        raise ops.Error("Archive retention options apply to packages build only")
+    if (cache_max_age is not None or cache_max_size is not None) and not keep_cache:
+        raise ops.Error("Retention limits require --keep-cache")
+    archive_policy = cache_retention.policy(keep_cache, cache_max_age, cache_max_size)
     approved = sorted(migration_quiescence.approved_ids(allow_stopped))
     if approved and operation not in ("resolve", "acquire", "build"):
         raise ops.Error("Stopped container exceptions apply only to mutating package operations")
@@ -45,6 +51,9 @@ def run(operation, path, config, *, host_check, query, podman, exists,
         image = plan["base"]["image_id"] if resolving else plan["review"]["base"]["image_id"]
         if package_state.verify(observed, query, podman, image) != plan["deployment_state"]:
             raise ops.Error("Package deployment observation changed")
+        if not resolving:
+            plan = ops.seal(dict({k:v for k,v in plan.items() if k != "plan_sha256"},
+                                 archive_lifecycle=cache_retention.MANAGED))
         return plan
 
     if operation in ("plan", "resolve-plan"):
@@ -53,7 +62,9 @@ def run(operation, path, config, *, host_check, query, podman, exists,
     root = ops.cache_path()
     cleanup_scope = {"scope": "newly-owned-disposable-resources-of-this-operation-only",
                      "stopped_external_container_ids": approved,
-                     "archive_deletion_authorized": False, "image_deletion_authorized": False}
+                     "archive_deletion_authorized": operation == "build", "image_deletion_authorized": False}
+    if operation == "build":
+        cleanup_scope["archive_policy"] = archive_policy
     def cleanup(operation):
         host_check()
         if container_exists is None:

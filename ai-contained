@@ -312,6 +312,9 @@ def parser():
     packages.add_argument("file", type=Path, help="Operator-selected JSON request or reviewed lock")
     packages.add_argument("--allow-stopped-container", action="append", default=[], metavar="FULL_ID",
                           help="Permit this stopped external consumer for newly-owned disposable cleanup only")
+    packages.add_argument("--keep-cache", action="store_true", help="Keep successful build archives within retention limits")
+    packages.add_argument("--cache-max-age", type=int, metavar="DAYS", help="With --keep-cache: retention days (1–365)")
+    packages.add_argument("--cache-max-size", type=int, metavar="BYTES", help="With --keep-cache: archive bytes (1–2147483648)")
     cache = sub.add_parser("cache", help="Inspect or explicitly clean installer-owned disposable resources")
     cache.add_argument("operation", choices=("status", "clean"))
     cache.add_argument("--dry-run", action="store_true", help="Preview cleanup without mutation")
@@ -354,6 +357,7 @@ def main(argv=None):
                 exists=lambda name: exists(run, "image", name),
                 container_exists=lambda name: exists(run, "container", name),
                 allow_stopped=args.allow_stopped_container,
+                keep_cache=args.keep_cache, cache_max_age=args.cache_max_age, cache_max_size=args.cache_max_size,
                 interactive=sys.stdin.isatty() and sys.stdout.isatty() and sys.stderr.isatty(),
                 ask=lambda phrase: input("Type the exact approval phrase: "),
                 show=lambda data: print(json.dumps(data, indent=2, sort_keys=True), flush=True))

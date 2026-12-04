@@ -337,6 +337,23 @@ def plan(root, query, exists, allow_stopped=(), only_operation=None):
                 body["retained"].append(dict(action, reason=reason))
         except (OSError, Error, ValueError, TypeError, KeyError, RuntimeError):
             body["retained"].append(dict(action, reason="Stage safety or consumer verification failed"))
+    # Archive disposal is a separate action after stage cleanup. Never
+    # predict a future stage cleanup postcondition in the same plan.
+    from lifecycle import cache_retention
+    for row in rows:
+        try:
+            archive, reason = cache_retention.action(root, row, query, approved)
+            if archive:
+                body["actions"].append(dict(archive, operation_id=row["id"],
+                                            record_sha256=row["record_sha256"]))
+                body["archive_deletion_authorized"] = True
+            elif reason:
+                body["retained"].append({"operation_id":row["id"],
+                                         "record_sha256":row["record_sha256"], "reason":reason})
+        except (OSError, Error, ValueError, TypeError, KeyError, RuntimeError):
+            body["retained"].append({"operation_id":row["id"],
+                                     "record_sha256":row["record_sha256"],
+                                     "reason":"Archive disposal verification failed"})
     return ops.seal(body)
 
 
@@ -411,6 +428,10 @@ def apply_actions(root, reviewed, query, exists, approved):
             query("container", "rm", cid)
             if exists("container", cid):
                 raise Error("Container removal not verified")
+        elif action["action"] == "remove-archive-bundle":
+            from lifecycle import cache_retention
+            cache_retention.apply(root, row, {k:v for k,v in action.items()
+                                             if k not in ("operation_id","record_sha256")}, query, approved)
         else:
             apply_stage(root, row, action, query, exists, approved)
         completed.append({"operation_id": row["id"], "action": action["action"]})
@@ -428,6 +449,11 @@ def finish_new(root, operation, query, exists, show, allow_stopped=()):
     reviewed = plan(root, query, exists, approved, only_operation=operation_id)
     completed = apply_actions(root, reviewed, query, exists, approved)
     remaining = plan(root, query, exists, approved, only_operation=operation_id)
+    # Stage removal is a prerequisite for archive disposal, which is
+    # covered by the same managed-build approval, not another operation.
+    if remaining["actions"] and all(a["action"] == "remove-archive-bundle" for a in remaining["actions"]):
+        completed.extend(apply_actions(root, remaining, query, exists, approved))
+        remaining = plan(root, query, exists, approved, only_operation=operation_id)
     complete = not (remaining["actions"] or remaining["retained"] or remaining["blockers"])
     show({"operation": "automatic-disposable-cleanup", "operation_id": operation_id,
           "completed": completed, "cleanup_complete": complete,

@@ -70,18 +70,34 @@ def acquisition(slot):
     if plan.get("operation") != {"python":"python-wheel-acquisition-v1","apt":"apt-acquisition-v1"}[kind]:
         raise Error("Unrecognized acquisition operation")
     backend = {"python": python_ops, "apt": apt_ops}[kind]
-    expected = backend.build_plan(slot.parent, plan)
-    if rec["bundle"] != expected["bundle"]:
-        raise Error("Archive inventory mismatch")
-    out = {"id": slot.name, "kind": kind, "archive_bytes": expected["bundle"]["archive_bytes"],
-           "archive_count": len(expected["bundle"]["debs" if kind == "apt" else "wheels"]),
-           "bundle_integrity": "verified", "retention": "protected-v1",
+    managed = plan.get("archive_lifecycle") == "managed-v1"
+    disposed = os.path.lexists(slot / "archive-disposal.json")
+    pending = os.path.lexists(slot / "archive-disposal-intent.json")
+    if disposed or pending:
+        if not managed or not disposed or not pending:
+            raise Error("Unfinished or unowned archive disposal; retain evidence")
+        from lifecycle import cache_retention
+        cache_retention.verify_disposed(slot, rec)
+        expected = backend.build_plan_from_evidence(plan, rec["bundle"])
+    else:
+        expected = backend.build_plan(slot.parent, plan)
+        if rec["bundle"] != expected["bundle"]:
+            raise Error("Archive inventory mismatch")
+    out = {"id": slot.name, "kind": kind, "archive_bytes": 0 if disposed else expected["bundle"]["archive_bytes"],
+           "archive_count": 0 if disposed else len(expected["bundle"]["debs" if kind == "apt" else "wheels"]),
+           "bundle_integrity": "disposed-verified-receipt" if disposed else "verified",
+           "retention": "managed-v1" if managed else "protected-v1",
            "cleanup_eligible": False, "build_record": "absent"}
     build_path = slot / "build.json"
     if os.path.lexists(build_path):
         build = record(build_path)
-        if (set(build) != {"schema","kind","plan","output_image_id","runtime_validated",
-                           "independent_attestation","activation_authorized"}
+        fields = {"schema","kind","plan","output_image_id","runtime_validated",
+                  "independent_attestation","activation_authorized"}
+        if managed:
+            from lifecycle import cache_retention
+            fields.add("archive_policy")
+            cache_retention.validate_policy(build.get("archive_policy"))
+        if (set(build) != fields
                 or type(build["schema"]) is not int or build["schema"] != 1
                 or build["kind"] != "local-package-build-record"
                 or build["plan"] != expected
@@ -92,6 +108,10 @@ def acquisition(slot):
             raise Error("Invalid retained build receipt")
         out.update(build_record="verified", image_id=build["output_image_id"],
                    candidate=expected["candidate"], build_plan_sha256=expected["plan_sha256"])
+        if managed:
+            out["archive_policy"] = build["archive_policy"]
+    elif disposed:
+        raise Error("Disposed archive has no completed build receipt")
     return out
 
 
@@ -196,7 +216,7 @@ def inventory(root, legacy_root):
                 continue  # Already blocked by invalid resolution receipt.
         else:
             receipt = slots.get(operation["slot"])
-            if receipt is not None and receipt["bundle_integrity"] != "verified":
+            if receipt is not None and receipt["bundle_integrity"] not in ("verified", "disposed-verified-receipt"):
                 continue  # Already blocked by invalid acquisition receipt.
             matches = receipt is not None and receipt["kind"] == kind.split("-")[0]
             if matches and kind.endswith("-build"):
