@@ -56,6 +56,33 @@ class SourceTests(unittest.TestCase):
                             podman, {}, "new", {})
 
 
+class PrerequisiteTests(unittest.TestCase):
+    def test_offline_operations_do_not_require_gpu(self):
+        context = {"namespace": "a"*64, "mode": "nvidia"}
+        with patch.object(m.vol, "namespace_digest", return_value=context["namespace"]), \
+             patch.object(m.install_checks, "hardware", side_effect=AssertionError("GPU query")):
+            for operation in ("backup", "stop"):
+                m.check_prerequisites(context, operation, Mock(), Mock())
+
+    def test_namespace_mismatch_blocks_even_offline_operations(self):
+        context = {"namespace": "a"*64, "mode": "nvidia"}
+        with patch.object(m.vol, "namespace_digest", return_value="b"*64):
+            for operation in ("backup", "stop", "start", "activate", "repair", "rollback-image"):
+                with self.subTest(operation=operation), self.assertRaisesRegex(m.Error, "UID/GID namespace"):
+                    m.check_prerequisites(context, operation, Mock(), Mock())
+
+    def test_startup_checks_report_failed_hardware_field(self):
+        context = {"namespace": "a"*64, "mode": "nvidia"}
+        with patch.object(m.vol, "namespace_digest", return_value=context["namespace"]), \
+             patch.object(m.install_checks, "hardware", return_value=(
+                 {"cdi_all": True, "host_gpu_detected": True,
+                  "temporary_xserver_permission_on": False,
+                  "broad_devices_permission_off": True}, ["NVIDIA host prerequisites not satisfied"])):
+            for operation in ("start", "activate", "repair", "rollback-image"):
+                with self.subTest(operation=operation), self.assertRaisesRegex(m.Error, "temporary_xserver_permission_on"):
+                    m.check_prerequisites(context, operation, Mock(), Mock())
+
+
 class BackupTests(unittest.TestCase):
     def test_single_verified_backup_and_no_restore_copy(self):
         with tempfile.TemporaryDirectory() as tmp:
