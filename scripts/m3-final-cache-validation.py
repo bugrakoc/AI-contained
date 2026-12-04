@@ -59,12 +59,13 @@ def read_cli(env, *args):
 
 def run_cli(env, *args, expect_failure=False):
     print("\n$ " + shlex.join((CLI, *args)), flush=True)
-    # Preserve the child's real interactive stdin and stderr. Give stdout
-    # a PTY so the CLI's own interactive guard and exact approval remain.
-    # Echo the exact generated phrase next to its prompt; never supply input.
+    # Keep the child's real interactive stdin. Merge stdout and stderr
+    # on the SAME PTY: Python input/readline can emit its prompt on stderr.
+    # This preserves terminal checks and the order of plan/prompt output.
+    # Echo the exact generated phrase beside the prompt; never supply input.
     master, slave = pty.openpty()
     try:
-        process = subprocess.Popen((CLI, *args), env=env, stdout=slave)
+        process = subprocess.Popen((CLI, *args), env=env, stdout=slave, stderr=slave)
     finally:
         os.close(slave)
     pending = b""
@@ -199,9 +200,12 @@ def fixture(name):
     return data
 
 
-def request_file(directory, name, filename=None):
+def request_file(directory, name, filename=None, *, reuse=False):
     data = fixture(name)
     path = directory / (filename or name+".json")
+    if reuse and os.path.lexists(path):
+        require(ops.read_review(path)==data,"Existing reviewed fixture differs")
+        return str(path)
     fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "w") as stream:
         json.dump(data,stream)
@@ -327,7 +331,7 @@ def main():
         for name,path in (("cowsay",cow),("humanize",human)):
             require(ops.read_review(Path(path))==fixture(name),"Existing fixture differs")
         continuation_checkpoint(root,read_cli(env,"cache","status"))
-        tree=request_file(directory,"tree","tree-reviewed.json")
+        tree=request_file(directory,"tree","tree-reviewed.json",reuse=True)
     # XDG_CACHE_HOME also selects historical Execution build evidence.
     # Verify the real base first, then copy only that evidence and let the
     # ordinary package planner independently revalidate the copy.

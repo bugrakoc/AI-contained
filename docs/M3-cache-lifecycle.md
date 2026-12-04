@@ -710,3 +710,18 @@ Remaining native APT keep/expiry, successful no-cache and diagnostic
 rotation/expiry. Normal-cache equality compares before/after continuation;
 historical inventory baseline also checked against previously observed
 five receipts, 326822 bytes and two diagnostics. No production code changed.
+
+Native continuation revalidated the complete negative checkpoint and
+corrected APT plan (slot 764af5e0e999e5a9f3551986d47f26b6fcbe8c8f6f22d45810921195e2540057).
+No APT approval was given; prompt appeared amid JSON, and operator
+cancelled/expired it after 600s. The helper forwarded stdout through
+a PTY but stderr directly; Python input/readline emitted the prompt
+on stderr, so the display-only phrase duplication never triggered.
+Merge both child output streams into the same PTY, keep actual
+interactive stdin unchanged, never write approval input. Add real
+subprocess regression for split-stream prompt and a fixture reuse
+regression. Existing tree-reviewed.json may be reused only after strict
+identity verification; no overwrite, even following declined approval.
+No acquisition, build or deployment changes authorized in failed
+continuation. Negative test evidence remains valid; retry only remaining
+independent phases.
