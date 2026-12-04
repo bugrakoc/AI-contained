@@ -146,19 +146,24 @@ def request_report(value):
             "build_authorized": False, "activation_authorized": False}
 
 
-def plan_report(value, evidence, *, inputs=lambda: {}):
-    requested, locked = parse_review(value)
-    expected_image, expected_plan = adoption_preview.REVIEWED["execution"]
+def evidence_base(evidence, expected=None):
+    expected_image, expected_plan = adoption_preview.REVIEWED["execution"] if expected is None else (expected["image_id"],expected["plan_sha256"])
     if not isinstance(evidence, dict) or evidence.get("local_execution_identity_matches") is not True:
         fail("Accepted local Execution identity required")
     component = evidence.get("components", {}).get("execution", {})
     if (component.get("image_id"), component.get("plan_sha256"), component.get("platform")) != (
             expected_image, expected_plan, "linux/amd64"):
         fail("Execution base differs from reviewed identity")
+    return {"image_id":expected_image,"plan_sha256":expected_plan,"platform":"linux/amd64"}
+
+
+def plan_report(value, evidence, *, inputs=lambda: {}, expected_base=None):
+    requested, locked = parse_review(value)
+    base=evidence_base(evidence,expected_base)
     plan = {
         "schema": 1, "operation": "package-lock-review",
         "request": requested, "lock": locked,
-        "base": {"image_id": expected_image, "plan_sha256": expected_plan, "platform": "linux/amd64"},
+        "base": base,
         "base_evidence_sha256": core_build.canonical(evidence),
         "inputs": inputs(), "source_policy": SOURCES[requested["ecosystem"]],
         "dependency_resolution_verified": False, "artifact_bytes_verified": False,
