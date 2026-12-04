@@ -412,3 +412,82 @@ Keep these distinctions in the final validation record. No additional
 happy-path repetition is required before continuing implementation.
 Portable fresh installation, upstream update and image retention
 remain open, along with remaining native package and application gates.
+
+## M3.6 — Clean-host installation and explicit local image maintenance
+
+The fresh-install path no longer requires M1/M2 data or historical Git
+reconstruction. It uses one private local installation.json and local
+offline-build receipts. The existing migrated deployment keeps its
+previously validated path. This is a clean-host experimental path, not
+a portable release bundle or independently attested supply chain.
+
+On a separate clean Fedora host or disposable Fedora VM, as the normal
+unprivileged deployment owner, with rootless Podman, Quadlet and SELinux
+Enforcing already available:
+
+```sh
+./ai-contained pull-bases
+./ai-contained pull-bases --apply
+./ai-contained build-core
+./ai-contained build-execution --portable --acquire
+./ai-contained build-execution --portable --build-cached
+./ai-contained artifacts
+./ai-contained install --mode cpu --inference-image INFERENCE_ID \
+  --webui-image WEBUI_ID --execution-image EXECUTION_ID
+# Repeat install with --apply after reviewing, enter INSTALL and credentials.
+./ai-contained start --apply
+./ai-contained status
+```
+
+Base pulls use the currently reviewed pinned references and a separate
+approval. Build commands retain their existing approved acquisition
+and offline build semantics; successful new local builds save receipts
+automatically. Existing historical build records are not rewritten.
+The optional portable Execution cache slot is keyed by the current
+acquisition plan rather than the historical single slot. Builds require
+the pinned bases already present; install and runtime never download.
+Administrator credentials go directly to the local Podman secret store
+via stdin, signing and execution keys are generated, and no credentials
+are printed. Installation initializes an empty read-only model store,
+creates standard private local resources and reviewed Quadlets, verifies
+the generated units, and leaves the deployment stopped. Startup reuses
+the existing runtime security and authenticated WebUI/Execution checks;
+an empty model inventory is permitted on a clean installation. No real
+inference is tested by these checks.
+
+The fresh manifest supports status, start, stop, repair and writable
+volume backup, and explicit image selection:
+
+```sh
+./ai-contained update COMPONENT NEW_IMAGE_ID --apply
+./ai-contained rollback-image --component COMPONENT --apply
+./ai-contained remove-image OBSOLETE_IMAGE_ID --apply
+```
+
+An update is an explicit switch to a newly built local artifact, not a
+network lookup, unattended update or change to the upstream version
+pins. A future reviewed pin/lock revision must be acquired and built
+before selection. Each switch backs up writable data, stops the stack,
+changes only one image directive, validates startup and retains one
+previous image per component. An image rollback is not a database
+rollback. Failure attempts to stop and reverse the source without
+automatically starting a fallback. No live data is overwritten by
+the installer. Interrupted publication may leave a source/manifest
+mismatch that fails closed and requires inspection; no recovery journal
+is introduced. Obsolete image removal is opt-in, only for one exact
+local recorded build with its expected sole tag and no container
+consumers; current, previous and backup-associated images are protected.
+No forced removal, global prune or historical artifact deletion.
+
+Limitations: native clean-host testing is required before acceptance.
+Fresh-install restore/volume selection, package management, uninstall
+and reinstall are not yet connected to the portable manifest. The
+existing migrated deployment retains those validated local workflows,
+but general Core image switching and retirement are not exposed for it.
+Do not run a fresh install on the existing migrated host. Updates do
+not yet upgrade templates or lockfile versions automatically. A failed
+fresh installation may retain partial newly created resources and
+requires inspection; it does not delete existing data to retry. The
+retirement command does not impose automatic retention quotas. Backups
+protect writable data but exclude model content and secrets. No host
+package installation, policy modification, release or acceptance.
