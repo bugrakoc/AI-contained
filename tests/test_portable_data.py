@@ -14,7 +14,7 @@ class PortableDataTests(unittest.TestCase):
     def fixture(self,config):
         return {"schema":1,"identity":"e"*32,"namespace":"f"*64,"mode":"cpu",
                 "images":dict(IMAGES),"previous":{k:None for k in IMAGES},
-                "volumes":dict(p.VOLUMES),"files":p.render(config,IMAGES,"cpu")}
+                "volumes":dict(p.VOLUMES),"package_slots":{},"files":p.render(config,IMAGES,"cpu")}
 
     def test_mapping_selection_roundtrip(self):
         with tempfile.TemporaryDirectory() as tmp:
