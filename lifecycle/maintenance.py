@@ -275,7 +275,7 @@ def run(config, registry, operation, slot, cache_root, query, podman, system_que
         manager = manager_factory(root, config, query)
         ids = context["approved_ids"]
         def stopped():
-            return storage.stopped(config, query, podman, plan, ids)
+            return storage.stopped(config, query, podman, plan, ids, allow_inactive_network=True)
         def replace(before, after):
             if pub.inspect(config) != before or stopped() is not True:
                 raise Error("Source changed or deployment not stopped")
@@ -293,7 +293,7 @@ def run(config, registry, operation, slot, cache_root, query, podman, system_que
                 replace(actual, desired)
             # A fresh reload also handles an interrupted prior atomic selection.
             manager.command("daemon-reload")
-            if verify_policy(config, desired, query, check=stopped).get("passed") is not True:
+            if verify_policy(config, desired, query, check=stopped, allow_inactive_network=True).get("passed") is not True:
                 raise Error("Effective unit policy verification failed")
             backup_path = None
             if operation == "backup":
