@@ -40,7 +40,9 @@ class QualificationTests(unittest.TestCase):
                 "Config": {"Labels": {q.LABEL: ID}, "User": "1001:0"},
                 "Mounts": [{"Type": "tmpfs", "Destination": "/home/user"}],
                 "HostConfig": {"NetworkMode": "none", "Privileged": False,
-                               "ReadonlyRootfs": True, "SecurityOpt": ["no-new-privileges"]},
+                               "ReadonlyRootfs": True, "SecurityOpt": ["no-new-privileges"],
+                               "Memory": 2 * 1024**3, "MemorySwap": 2 * 1024**3,
+                               "PidsLimit": 128, "RestartPolicy": {"Name": "no"}},
                 "ProcessLabel": "system_u:system_r:container_t:s0:c1,c2",
                 "EffectiveCaps": [], "BoundingCaps": [],
                 "State": {"Status": "exited" if self.started else "configured",
@@ -163,6 +165,17 @@ class QualificationTests(unittest.TestCase):
         with self.assertRaises(q.Error):
             self.run_q()
         self.assertEqual(self.calls, [])
+
+    def test_terminal_history_checks_identity_and_digest(self):
+        self.assertEqual(self.run_q(), 0)
+        q.verify_history(self.root, lambda _: False)
+        with self.assertRaises(q.Error):
+            q.verify_history(self.root, lambda _: True)
+        path = self.root / ID / "terminal.json"
+        old = self.terminal()
+        registry.replace(path, old, dict(old, outcome="failed"))
+        with self.assertRaises(q.Error):
+            q.verify_history(self.root, lambda _: False)
 
     def test_failed_removal_does_not_publish_receipt(self):
         original = self.podman
