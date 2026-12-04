@@ -43,6 +43,9 @@ class CandidateTests(unittest.TestCase):
 
     def query(self,*args):
         if args[:2]==("image","inspect"):
+            self.assertEqual(args[2:-1], ("--format",
+                '{"id":{{json .ID}},"tags":{{json .RepoTags}},'
+                '"digests":{{json .RepoDigests}},"labels":{{json .Config.Labels}}}'))
             return json.dumps(self.data)
         if args[0]=="ps":
             return "\n".join(sorted(self.containers))
@@ -62,6 +65,13 @@ class CandidateTests(unittest.TestCase):
     def run_clean(self,ask=lambda p:p):
         return clean.run(self.root,self.query,self.exists,Mock(),ask,self.show,
                          interactive=True,lock=lock)
+
+    def test_native_image_inspection_template_and_identity(self):
+        query = Mock(return_value=json.dumps(self.data))
+        self.assertEqual(images.inspect(query,IMAGE)["id"], IMAGE)
+        query.assert_called_once_with("image","inspect","--format",
+            '{"id":{{json .ID}},"tags":{{json .RepoTags}},'
+            '"digests":{{json .RepoDigests}},"labels":{{json .Config.Labels}}}',IMAGE)
 
     def test_manual_exact_candidate_then_separate_stage_approval(self):
         self.assertEqual([a["action"] for a in self.preview()["actions"]],["remove-failed-candidate"])

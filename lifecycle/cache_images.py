@@ -14,7 +14,8 @@ from lifecycle import adoption_preview, package_review
 
 Error = core_build.BuildError
 MAX_CONTAINERS = 1024
-FORMAT = ('{"id":{{json .Id}},"tags":{{json .RepoTags}},'
+# Native Go struct uses ID, while ordinary JSON serializes it as Id.
+FORMAT = ('{"id":{{json .ID}},"tags":{{json .RepoTags}},'
           '"digests":{{json .RepoDigests}},'
           '"labels":{{json .Config.Labels}}}')
 

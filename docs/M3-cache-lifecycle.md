@@ -568,3 +568,18 @@ Native default Python and APT managed disposal now demonstrated.
 No-cache, keep override, native diagnostic rotation, isolated failed
 candidate probe, explicit retirement/fresh generation and real
 failed-build retry remain open. No repeat default build needed.
+
+### Native failed-candidate probe: template compatibility correction
+
+The isolated FROM-only probe created unpublished candidate
+localhost/ai-contained-execution:pkg-v1-f10a9823e09bb3805f613071,
+image 23ceabe71b887480c9c08317f5dabe13c326f51c0702b687f6c9632c2ceb0888,
+operation ec9271961b635f3e716283e79d6b9f99, phase returned.
+Native read-only cleanup preview refused removal; direct read-only
+verification identified Podman exit 125 evaluating the Go-template
+field .Id inside json. Native .ID is the documented template field
+(ordinary JSON uses Id). Correct only the template and require exact
+inspection arguments in the mock, including a dedicated regression.
+No changes to ownership, image consumer, immutable identity or removal
+approval checks. Existing probe can be reused; no new image necessary.
+Native removal is not yet validated.
