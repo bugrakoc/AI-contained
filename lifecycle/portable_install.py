@@ -10,7 +10,6 @@ from pathlib import Path
 import secrets
 import subprocess
 import tempfile
-import time
 
 from lifecycle import artifacts, preview, core_build, install_checks
 from lifecycle import migration_config as cfg, migration_registry as reg
@@ -55,7 +54,7 @@ def render(config, images, mode):
 def validate_manifest(root, value, podman):
     if (not isinstance(value, dict)
             or set(value) != {"schema", "identity", "mode", "images", "previous", "files", "namespace"}
-            or value["schema"] != 1 or not reg.ID.fullmatch(value["identity"])
+            or value["schema"] != 1 or not isinstance(value["identity"], str) or not reg.ID.fullmatch(value["identity"])
             or value["mode"] not in ("cpu", "nvidia")
             or set(value["images"]) != set(NAMES) or set(value["previous"]) != set(NAMES)
             or set(value["files"]) != PATHS or not reg.valid_digest(value["namespace"])):
@@ -141,7 +140,7 @@ def install(root, config, reviewed, podman, query, email, password, *,
             run=commands.invoke, secret_create=create_secret, nonce=secrets.token_hex):
     if not email or "@" not in email or any(c.isspace() for c in email) or len(email)>254:
         raise Error("Valid administrator email required")
-    if len(password)<12 or len(password.encode())>72 or any(c in password for c in ("\x00","\r","\n")):
+    if len(password.encode())<12 or len(password.encode())>72 or any(c in password for c in ("\x00","\r","\n")):
         raise Error("Administrator password must be 12–72 UTF-8 bytes, no line breaks")
     artifacts.private_directory(root)
     identity = nonce(16)
@@ -244,7 +243,8 @@ def check_resources(podman, value):
 def snapshot(podman, query, value):
     if any(query("show",unit,"-p","ActiveState","--value") != "inactive" for unit in tx.OLD):
         raise Error("Legacy role active")
-    if quiet.jobs(query("list-jobs","--no-legend","--no-pager","--plain")):
+    jobs = query("list-jobs","--no-legend","--no-pager","--plain")
+    if quiet.jobs(jobs) or any(line.split()[1] == NETWORK_UNIT for line in jobs.splitlines()):
         raise Error("Project systemd jobs queued")
     known = quiet.names(podman("ps","--all","--format","{{.Names}}")) & quiet.KNOWN
     if known-set(NAMES.values()):
@@ -268,6 +268,8 @@ def stopped(podman, query, value):
         raise Error("Deployment not fully stopped")
     check_resources(podman,value)
     rollback.no_target_consumers(podman,set(VOLUMES.values()),[])
+    if query("show", NETWORK_UNIT, "-p", "ActiveState", "--value") not in ("active","inactive"):
+        raise Error("Network service transitioning or failed")
     return True
 
 
@@ -302,7 +304,7 @@ def read_installation(root, config, podman):
 
 
 def routine(root,config,operation,query,podman,system_query,host_check,ask,show, *,
-            apply=False,interactive=False,lock=diagnostic.lock_runtime,run=commands.invoke):
+            component=None,image=None,apply=False,interactive=False,lock=diagnostic.lock_runtime,run=commands.invoke):
     if apply and not interactive:
         raise Error("Interactive operator approval required")
     def current():
@@ -312,38 +314,128 @@ def routine(root,config,operation,query,podman,system_query,host_check,ask,show,
         state=snapshot(podman,query,value)
         if operation=="start" and state!="stopped":
             raise Error("Start requires a stopped deployment; use repair")
-        if operation in ("start","repair") and install_checks.hardware(system_query,value["mode"])[1]:
+        if operation in ("start","repair","update","rollback-image") and install_checks.hardware(system_query,value["mode"])[1]:
             raise Error("Startup hardware prerequisites not satisfied")
+        desired = value
+        if operation in ("update","rollback-image"):
+            if state != "active" and operation == "update":
+                raise Error("Update requires a healthy current deployment")
+            desired = replace_image(root,value,component,image,operation,podman)
         return ops.seal({"schema":1,"operation":operation,"deployment_state":state,
-                         "images":value["images"],"configuration_sha256":core_build.canonical(value),
-                         "persistent_data_deletion":False,"network_downloads":False}),value
+                         "images":value["images"],"target_images":desired["images"],
+                         "previous_images":desired["previous"],
+                         "configuration_sha256":core_build.canonical(value),
+                         "backup_before_switch":operation in ("update","rollback-image"),
+                         "persistent_data_deletion":False,"network_downloads":False}),value,desired
     with lock():
-        reviewed,value=current()
+        reviewed,value,desired=current()
     if operation=="status" or not apply:
         show(reviewed)
         return 0
     ops.approve(reviewed,operation.upper(),ask,show,interactive=interactive)
     with lock():
-        if current()!=(reviewed,value):
+        if current()!=(reviewed,value,desired):
             raise Error("Operation plan changed")
         if reviewed["deployment_state"]!="stopped":
             run(("systemctl","--user","stop",*tx.NEW),root,600)
         stopped(podman,query,value)
-        if operation=="stop":
+        backup = None
+        if operation in ("backup","update","rollback-image"):
+            backup = create_backup(root,value,podman,query,run)
+        if operation in ("stop","backup"):
             report={"passed":True,"deployment_state":"stopped"}
         else:
-            verify_loaded(config,value,query)
+            changed = desired != value
             try:
+                if changed:
+                    switch_source(config,value,desired)
+                    run(("systemctl","--user","daemon-reload"),root,60)
+                verify_loaded(config,desired,query)
                 run(("systemctl","--user","start",tx.NEW[0]),root,600)
-                report=live(root,config,value,query,podman,run=run)
+                report=live(root,config,desired,query,podman,run=run)
+                if changed:
+                    reg.replace(root/MANIFEST,value,desired)
             except BaseException as error:
                 try:
-                    verify_loaded(config,value,query)
-                    run(("systemctl","--user","stop",*tx.NEW),root,600)
-                    stopped(podman,query,value)
+                    observed = sources(config)
+                    if observed == desired["files"]:
+                        verify_loaded(config,desired,query)
+                        run(("systemctl","--user","stop",*tx.NEW),root,600)
+                        stopped(podman,query,desired)
+                        if changed and reg.read(root/MANIFEST)==value:
+                            switch_source(config,desired,value)
+                            run(("systemctl","--user","daemon-reload"),root,60)
+                    elif observed == value["files"]:
+                        stopped(podman,query,value)
+                    else:
+                        raise Error("Unexpected source bytes")
+                    diagnostic.note(error,"Deployment stopped; no fallback started. Data may have changed during startup; backup retained.")
                 except BaseException as failure:
-                    diagnostic.note(error,"Stopped state unverified: "+diagnostic.detail(failure))
+                    diagnostic.note(error,"Stopped state or source reversal unverified: "+diagnostic.detail(failure))
                 raise
         show({"operation":operation,"outcome":"passed","runtime":report,
+              "backup":backup,"images":desired["images"],"previous_images":desired["previous"],
               "persistent_data_preserved":True})
     return 0
+
+
+def replace_image(root, value, component, image, operation, podman):
+    if component not in NAMES:
+        raise Error("Select an explicit component")
+    if operation == "rollback-image":
+        image = value["previous"][component]
+    if image is None or image == value["images"][component]:
+        raise Error("No different image selected")
+    artifacts.read(root,image,component,podman)
+    rel = path_for_unit(NAMES[component]+".service")
+    raw, mode = pub.unpack(value["files"][rel])
+    old = ("Image="+value["images"][component]+"\n").encode()
+    if raw.count(old)!=1:
+        raise Error("Ambiguous image directive")
+    files = dict(value["files"], **{rel:pub.record(raw.replace(old,("Image="+image+"\n").encode()),mode)})
+    previous = None if operation=="rollback-image" else value["images"][component]
+    return dict(value,images=dict(value["images"],**{component:image}),
+                previous=dict(value["previous"],**{component:previous}),files=files)
+
+
+def switch_source(config,before,after):
+    if sources(config)!=before["files"]:
+        raise Error("Source changed before image switch")
+    changed = [rel for rel in PATHS if before["files"][rel]!=after["files"][rel]]
+    if len(changed)!=1 or changed[0] not in {path_for_unit(n+".service") for n in NAMES.values()}:
+        raise Error("Only one component image can be switched")
+    rel=changed[0]
+    raw,mode=pub.unpack(before["files"][rel])
+    data,new_mode=pub.unpack(after["files"][rel])
+    if new_mode!=mode:
+        raise Error("Source mode changed")
+    switchback.replace_exact(config/rel,raw,mode,data)
+
+
+def create_backup(root,value,podman,query,run):
+    directory=Path(tempfile.mkdtemp(prefix="portable-backup-",dir=root))
+    cfg.sync_dir(root)
+    def check():
+        return stopped(podman,query,value)
+    def scoped(*args):
+        if args[:5]==("unshare","python3","-B","-c",vol.WORKER):
+            if len(args)!=10 or args[5]!=str(vol.ROOT) or args[6] not in ("create","verify"):
+                raise Error("Unexpected archive invocation")
+            key=Path(args[8]).stem
+            if key not in vol.KEYS or Path(args[8])!=directory/"archives"/(key+".tar"):
+                raise Error("Unexpected archive path")
+            check()
+            if Path(args[7])!=vol.path_for(podman,VOLUMES[key])[0]:
+                raise Error("Unexpected archive source")
+            return run(("podman","--remote=false",*args),root,1800)
+        return podman(*args)
+    class LocalBackups(vol.Backups):
+        def source(self,key):
+            return vol.path_for(self.podman,VOLUMES[key])
+    worker=LocalBackups(directory,scoped,check,value["namespace"],core_build.canonical(value))
+    worker.create()
+    if worker.verify() is not True:
+        raise Error("Backup verification failed")
+    reg.write(directory/"backup.json",{"schema":1,"installation":value,"archives":worker.receipts,
+                                        "models_and_secrets_archived":False})
+    return directory.name
