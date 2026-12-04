@@ -170,3 +170,23 @@ Next native gate: individually approved disposable smoke of the managed
 Python slot 6c005d64d6a89d741f748053c6e240ea8ed5b531e04c6bd361388a5008c7b5f0
 and APT slot a497fa0cd273ac9f9c3a160d3356302a7404023b34b8f2600283bd81a0cd2cb9.
 Stop on any failure; retain attempt evidence. No live deployment startup.
+
+### Native disposable qualification checkpoint (2026-12-04)
+
+At de07697652841ceed2e52b9be80234174d3633ec, the maintainer reported
+successful individually approved Python and APT smoke tests on Fedora
+with the deployment stopped. Both used managed candidates with disposed
+archive receipts, passed the fixed probe, and reported exact disposable
+container removal.
+
+| Candidate | Package | Attempt | Terminal receipt SHA-256 |
+|---|---|---|---|
+| 152c898693f35ff3f3b5f029e8e9dcd27f3676de36043854f457823f57a4b0ea | humanize 4.17.0 | 4e1d06677eff0c9a6a3683e6e61670df | 086175db5b0b904ae68afbcb92da7acae147f1509d508b107d120ae81e33c41a |
+| 4fc6cab66baaa8448f89af6cb6c5b4d56daa886ea93c941358025a7d727d507e | tree 2.2.1-1 | 2d678aa7686bcf4599d6c894fc9d7af2 | 24ab0c906e1162e5526cb5b1254a8496edd798d76ff8381b13c6b60780b26f1b |
+
+Both receipts report outcome passed, container_removed true,
+activation_authorized false, runtime_validated false, and
+independent_attestation false. This closes the native happy-path smoke
+gate for the two selected candidates, not interrupted-operation recovery,
+full runtime validation or activation. Evidence is from maintainer-provided
+terminal output, not direct host access.
