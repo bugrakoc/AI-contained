@@ -21,18 +21,19 @@ TOKEN = re.compile(r"[0-9a-f]{24}")
 NAME = re.compile(r"[a-zA-Z0-9_-]{1,128}")
 
 
-def checked(mapping):
+def checked(mapping, *, portable=False):
+    standard = {k: 'ai-contained-' + k for k in KEYS} if portable else adoption.VOLUMES
     if not isinstance(mapping, dict) or set(mapping) != KEYS:
         raise Error("Incomplete named volume mapping")
     if any(not isinstance(v, str) or not NAME.fullmatch(v) for v in mapping.values()):
         raise Error("Invalid named volume identity")
     if len(set(mapping.values())) != len(KEYS):
         raise Error("Aliased named volume mapping")
-    if mapping["models"] != adoption.VOLUMES["models"]:
+    if mapping["models"] != standard["models"]:
         raise Error("Read-only model identity changed")
     for key in WRITABLE:
         name = mapping[key]
-        if name == adoption.VOLUMES[key]:
+        if name == standard[key]:
             continue
         if not any(name.startswith(prefix) and name.endswith("-" + key)
                    and TOKEN.fullmatch(name[len(prefix):-(len(key)+1)]) for prefix in PREFIXES):
@@ -40,7 +41,7 @@ def checked(mapping):
     return dict(mapping)
 
 
-def source_mapping(files, role):
+def source_mapping(files, role, *, portable=False):
     """Recognize exact volume directives for the three supported Quadlets.
 
     Reject unknown volume lines, duplicate destinations, continuation lines,
@@ -92,7 +93,7 @@ def source_mapping(files, role):
             if opts != wanted:
                 raise Error("Unexpected volume access mode: " + key)
             mapping[key] = name
-    return checked(mapping)
+    return checked(mapping, portable=portable)
 
 
 def read_sources(config, role):
@@ -143,10 +144,10 @@ def verify_live(podman, mapping, role):
     return mapping
 
 
-def remap(files, role, original, target):
+def remap(files, role, original, target, *, portable=False):
     """Replace only complete reviewed volume directives, preserving all else."""
-    original,target = checked(original),checked(target)
-    if source_mapping(files,role) != original:
+    original,target = checked(original, portable=portable),checked(target, portable=portable)
+    if source_mapping(files,role,portable=portable) != original:
         raise Error("Source mapping changed before remap")
     result = {}
     for rel,text in files.items():
@@ -159,7 +160,7 @@ def remap(files, role, original, target):
                     break
             lines.append(line)
         result[rel] = "".join(lines)
-    if source_mapping(result,role) != target:
+    if source_mapping(result,role,portable=portable) != target:
         raise Error("Resulting source mapping mismatch")
     return result
 
