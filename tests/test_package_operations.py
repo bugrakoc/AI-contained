@@ -32,7 +32,7 @@ def locked():
 
 def evidence():
     image, digest = adoption_preview.REVIEWED["execution"]
-    return {"local_reviewed_build_evidence_matches": True, "components": {
+    return {"local_execution_identity_matches": True, "components": {
         "execution": {"image_id": image, "plan_sha256": digest, "platform": "linux/amd64"}}}
 
 
@@ -184,15 +184,17 @@ class OperationsTests(unittest.TestCase):
         runner.assert_not_called()
         self.assertFalse(self.root.exists())
 
-    def test_expiry_and_replay(self):
+    def test_expiry_and_cancelled_confirmation(self):
         with self.assertRaises(ops.Error):
             ops.approve(self.plan, "ACQUIRE-PACKAGES", lambda p: p, self.show,
-                        interactive=True, nonce=lambda _: "first",
-                        clock=Mock(side_effect=[0, 601]))
+                        interactive=True, clock=Mock(side_effect=[0, 601]))
         old_phrase = "ACQUIRE-PACKAGES " + self.plan["plan_sha256"] + " first"
         with self.assertRaises(ops.Error):
             ops.approve(self.plan, "ACQUIRE-PACKAGES", lambda _: old_phrase, self.show,
-                        interactive=True, nonce=lambda _: "second")
+                        interactive=True)
+        ops.approve(self.plan, "ACQUIRE-PACKAGES", lambda p: p, self.show, interactive=True)
+        self.assertEqual(self.show.call_args.args[0]["approval_phrase"], "ACQUIRE-PACKAGES")
+        self.assertEqual(self.show.call_args.args[0]["plan"], self.plan)
 
     def test_drift_under_lock(self):
         runner = Mock()
