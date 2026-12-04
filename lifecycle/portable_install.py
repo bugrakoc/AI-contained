@@ -297,14 +297,16 @@ def live(root, config, value, query, podman, *, run=commands.invoke):
 def read_installation(root, config, podman):
     cfg.safe_dir(root,private=True)
     value=validate_manifest(root,reg.read(root/MANIFEST),podman)
-    if sources(config)!=value["files"]:
-        raise Error("Installed configuration differs from manifest; inspect before mutation")
+    if sources(config)!=value["files"] or render(config,value["images"],value["mode"])!=value["files"]:
+        raise Error("Installed configuration differs from reviewed templates or manifest; inspect before mutation")
     check_resources(podman,value)
     return value
 
 
 def routine(root,config,operation,query,podman,system_query,host_check,ask,show, *,
             component=None,image=None,apply=False,interactive=False,lock=diagnostic.lock_runtime,run=commands.invoke):
+    if operation not in ("status","start","stop","repair","backup","update","rollback-image"):
+        raise Error("Unsupported portable lifecycle operation")
     if apply and not interactive:
         raise Error("Interactive operator approval required")
     def current():
@@ -439,3 +441,62 @@ def create_backup(root,value,podman,query,run):
     reg.write(directory/"backup.json",{"schema":1,"installation":value,"archives":worker.receipts,
                                         "models_and_secrets_archived":False})
     return directory.name
+
+
+def retention_plan(root, config, image, query, podman):
+    value=read_installation(root,config,podman)
+    verify_loaded(config,value,query)
+    snapshot(podman,query,value)
+    if not reg.valid_digest(image):
+        raise Error("Select a full immutable image ID")
+    protected=set(value["images"].values()) | {i for i in value["previous"].values() if i}
+    # Backups may require their original image versions. Retain those too.
+    for directory in sorted(root.glob("portable-backup-*")):
+        cfg.safe_dir(directory,private=True)
+        if not os.path.lexists(directory/"backup.json"):
+            raise Error("Incomplete backup retained; inspect before image removal")
+        record=reg.read(directory/"backup.json")
+        protected.update(record["installation"]["images"].values())
+        protected.update(i for i in record["installation"]["previous"].values() if i)
+    if image in protected:
+        raise Error("Image protected by current, previous or backup configuration")
+    if os.path.lexists(root/"backups/migration-transactions"):
+        raise Error("Historical migration image retention is separate")
+    candidates=[r for r in artifacts.list_records(root,podman) if r["image_id"]==image]
+    if len(candidates)!=1:
+        raise Error("Image lacks exact local build receipt")
+    row=candidates[0]
+    receipt=artifacts.read(root,image,row["component"],podman)
+    tag=receipt["plan"]["candidate"]
+    tags=json.loads(podman("image","inspect","--format","{{json .RepoTags}}",image))
+    if tags != [tag] or not tag.startswith("localhost/ai-contained-"+row["component"]+":m3-"):
+        raise Error("Image has unexpected or additional tags; retain it")
+    if preview.normalize_id(podman("image","inspect","--format","{{.Id}}",tag))!=image:
+        raise Error("Owned tag identity changed")
+    if podman("ps","--all","--filter","ancestor="+image,"--format","{{.Names}}"):
+        raise Error("Image has container consumers")
+    return ops.seal({"schema":1,"operation":"remove-image","image":image,"tag":tag,
+                     "component":row["component"],"protected_images":sorted(protected),
+                     "force":False,"prune_parents":False,"persistent_data_deletion":False})
+
+
+def remove_image(root,config,image,query,podman,host_check,ask,show,*,
+                 apply=False,interactive=False,lock=diagnostic.lock_runtime,run=commands.invoke):
+    if apply and not interactive:
+        raise Error("Interactive operator approval required")
+    def current():
+        host_check()
+        return retention_plan(root,config,image,query,podman)
+    with lock():
+        reviewed=current()
+    if not apply:
+        show(reviewed)
+        return 0
+    ops.approve(reviewed,"REMOVE-IMAGE",ask,show,interactive=interactive)
+    with lock():
+        if current()!=reviewed:
+            raise Error("Image retirement plan changed")
+        # No force, global prune, container removal or parent-image pruning.
+        run(("podman","--remote=false","image","rm","--no-prune",image),root,120)
+        show({"operation":"remove-image","outcome":"passed","image":image,"receipt_retained":True})
+    return 0
