@@ -332,3 +332,61 @@ CI [47419507173](https://github.com/bugrakoc/AI-contained/actions/runs/474195071
 passed. This is a successful first functional batch, not full M3.6
 acceptance. No additional native rerun of these happy paths is needed
 before implementing the remaining functionality.
+
+## M3.6 — Local restore and reversible application removal
+
+Implemented on the accepted migrated installation (not a portable fresh
+installer). A verified local backup is restored into a newly named and
+labeled set of four writable volumes. The model volume and existing
+secret names are reused, not restored from archives. Archive size/digest,
+member safety, namespace, empty targets, ownership and restored inventory
+are checked. Restore does not stop or remap the current deployment.
+A failed restore retains only any newly created partial volumes for
+inspection; no successful selection receipt is published and a fresh
+attempt is possible without replaying the failed operation.
+
+```sh
+./ai-contained restore manual-backup-0yjqci2a --apply
+# Use the restore_token or select_command printed on success:
+./ai-contained select-restore RESTORE_TOKEN --apply
+./ai-contained select-restore original --apply
+```
+
+Selection is explicit, stops/fences both roles, verifies the local
+complete volume set and ownership, changes only the exact writable
+volume directives, and validates the restarted runtime. The original
+volumes are preserved. Previously selected data can contain newer
+writes, so selection does not re-extract its backup or require it to
+remain byte-identical to the initial archive. A handled startup failure
+attempts exact source reversal without automatically starting a
+fallback. Power loss during multi-file source replacement can leave a
+mixed configuration that fails closed; no generalized recovery journal
+or automatic repair is introduced. Backups use the currently selected
+mapping; the historical migration registry is unchanged. Historical
+migration rollback requires returning to its original mapping and
+Execution selection first.
+
+```sh
+./ai-contained uninstall --apply
+./ai-contained reinstall --apply
+./ai-contained start --apply
+```
+
+Local uninstall is deliberately reversible: stop and fence the
+deployment, preserve a single private snapshot of its reviewed sources,
+remove only the six M3 application source files, and reload the user
+manager. Retain the legacy configuration, bridge, startup fences,
+persistent volumes, secrets, local images, installer cache, and backups.
+Reinstall publishes only absent reviewed files, refuses foreign bytes,
+verifies effective policy, permits the new role, and leaves it stopped.
+This is not a complete historical footprint removal or a data purge.
+Status reports the detached installation and directs the operator to
+reinstall; historical migrate/rollback is blocked while the snapshot
+exists. No deletion of data, credentials, or images is implemented.
+
+Source regression CI: 499/499 at 021fa05618a6d18e4c3ef749ea1c8ac9afb5176e
+([run 47421836372](https://github.com/bugrakoc/AI-contained/actions/runs/47421836372),
+16.371s). New native restore, selection, uninstall and reinstall checks
+remain pending. Portable fresh installation, upstream update and image
+retention remain open, as do the final native APT activation and fresh
+package acquisition/build gates. No release or milestone acceptance.
