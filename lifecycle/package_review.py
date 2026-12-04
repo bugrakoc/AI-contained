@@ -1,8 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """M3.4 v1 package request/lock review; deliberately no mutation authority."""
-import hashlib
 import json
-from pathlib import Path
 import re
 
 from lifecycle import adoption_preview, core_build
@@ -148,18 +146,11 @@ def request_report(value):
             "build_authorized": False, "activation_authorized": False}
 
 
-def source_hashes():
-    root = Path(__file__).resolve().parent.parent
-    return {path: hashlib.sha256((root / path).read_bytes()).hexdigest()
-            for path in ("ai-contained", "lifecycle/package_review.py",
-                         "lifecycle/build_evidence.py", "lifecycle/core_build.py")}
-
-
-def plan_report(value, evidence, *, inputs=source_hashes):
+def plan_report(value, evidence, *, inputs=lambda: {}):
     requested, locked = parse_review(value)
     expected_image, expected_plan = adoption_preview.REVIEWED["execution"]
-    if not isinstance(evidence, dict) or evidence.get("local_reviewed_build_evidence_matches") is not True:
-        fail("Reviewed local Execution evidence required")
+    if not isinstance(evidence, dict) or evidence.get("local_execution_identity_matches") is not True:
+        fail("Accepted local Execution identity required")
     component = evidence.get("components", {}).get("execution", {})
     if (component.get("image_id"), component.get("plan_sha256"), component.get("platform")) != (
             expected_image, expected_plan, "linux/amd64"):
