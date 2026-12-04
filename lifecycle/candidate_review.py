@@ -65,7 +65,7 @@ def reviewed_base(podman):
 
 
 def report(root, legacy_root, observed, query, podman,
-           *, inventory=cache_inventory.inventory, base_review=reviewed_base):
+           *, inventory=cache_inventory.inventory, base_review=reviewed_base, active_image=None):
     cache = inventory(root, legacy_root)
     result = {"schema": 1, "operation": "candidate-review",
               "read_only": True, "activation_authorized": False,
@@ -75,7 +75,7 @@ def report(root, legacy_root, observed, query, podman,
               "candidates": [], "blockers": list(cache["blockers"])}
     try:
         base, base_config = base_review(podman)
-        state = package_state.verify(observed, query, podman, base)
+        state = package_state.verify(observed, query, podman, base if active_image is None else active_image(base))
     except Exception:
         result["blockers"].append("Reviewed base or deployment prerequisites could not be verified")
         return result
