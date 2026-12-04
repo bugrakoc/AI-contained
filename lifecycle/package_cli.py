@@ -60,8 +60,13 @@ def run(operation, path, config, *, host_check, query, podman, exists,
         plan = (apt_ops.resolution_plan(value, evidence, observed) if resolving
                 else backend.acquisition_plan(value, evidence, observed))
         image = plan["base"]["image_id"] if resolving else plan["review"]["base"]["image_id"]
-        if package_state.verify(observed, query, podman, image) != plan["deployment_state"]:
+        from lifecycle import maintenance
+        running = maintenance.package_image(config, registry, observed, image, podman)
+        if package_state.verify(observed, query, podman, running) != plan["deployment_state"]:
             raise ops.Error("Package deployment observation changed")
+        if running != image:
+            plan = ops.seal(dict({k:v for k,v in plan.items() if k != "plan_sha256"},
+                                 running_execution_image=running))
         if not resolving:
             plan = ops.seal(dict({k:v for k,v in plan.items() if k != "plan_sha256"},
                                  archive_lifecycle=cache_retention.MANAGED))
