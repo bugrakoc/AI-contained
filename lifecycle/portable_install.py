@@ -92,17 +92,25 @@ def permit(config):
 
 def validate_manifest(root, value, podman):
     if (not isinstance(value, dict)
-            or set(value) != {"schema", "identity", "mode", "images", "previous", "files", "namespace", "volumes"}
+            or set(value) != {"schema", "identity", "mode", "images", "previous", "files", "namespace", "volumes", "package_slots"}
             or value["schema"] != 1 or not isinstance(value["identity"], str) or not reg.ID.fullmatch(value["identity"])
             or value["mode"] not in ("cpu", "nvidia")
             or set(value["images"]) != set(NAMES) or set(value["previous"]) != set(NAMES)
             or set(value["files"]) != PATHS or not reg.valid_digest(value["namespace"])):
         raise Error("Invalid portable installation manifest")
+    if (not isinstance(value["package_slots"],dict)
+            or not set(value["package_slots"]) <= {value["images"]["execution"],value["previous"]["execution"]}
+            or any(not reg.valid_digest(k) or not reg.valid_digest(v) for k,v in value["package_slots"].items())):
+        raise Error("Invalid selected package slot references")
     mapping.checked(value["volumes"], portable=True)
     from lifecycle import portable_data
     portable_data.validate_mapping(root, value)
     for component, image in value["images"].items():
-        artifacts.read(root, image, component, podman)
+        if component=="execution" and image in value["package_slots"]:
+            from lifecycle import portable_packages
+            portable_packages.image_base(root,value,image,podman)
+        else:
+            artifacts.read(root, image, component, podman)
         previous = value["previous"][component]
         if previous is not None:
             if previous == image or not reg.valid_digest(previous):
@@ -190,7 +198,7 @@ def install(root, config, reviewed, podman, query, email, password, *,
         raise Error("Invalid installation identity")
     value = {"schema": 1, "identity": identity, "mode": reviewed["mode"], "images": reviewed["images"],
              "previous": {k: None for k in NAMES}, "files": reviewed["files"], "namespace": reviewed["namespace"],
-             "volumes": dict(VOLUMES)}
+             "volumes": dict(VOLUMES), "package_slots": {}}
     try:
         for name in VOLUMES.values():
             if name in quiet.names(podman("volume", "ls", "--format", "{{.Name}}")):
@@ -378,8 +386,8 @@ def read_installation(root, config, podman, *, allow_detached=False):
 
 
 def routine(root,config,operation,query,podman,system_query,host_check,ask,show, *,
-            component=None,image=None,slot=None,apply=False,interactive=False,lock=diagnostic.lock_runtime,run=commands.invoke):
-    if operation not in ("status","start","stop","repair","backup","update","rollback-image","select-restore"):
+            component=None,image=None,slot=None,container_exists=None,apply=False,interactive=False,lock=diagnostic.lock_runtime,run=commands.invoke):
+    if operation not in ("status","start","stop","repair","backup","update","rollback-image","select-restore","activate"):
         raise Error("Unsupported portable lifecycle operation")
     if apply and not interactive:
         raise Error("Interactive operator approval required")
@@ -396,12 +404,20 @@ def routine(root,config,operation,query,podman,system_query,host_check,ask,show,
         if operation in ("start","repair","update","rollback-image","select-restore") and install_checks.hardware(system_query,value["mode"])[1]:
             raise Error("Startup hardware prerequisites not satisfied")
         desired = value
+        smoke = None
         if operation in ("update","rollback-image"):
             if state != "active" and operation == "update":
                 raise Error("Update requires a healthy current deployment")
             desired = replace_image(root,value,component,image,operation,podman)
         elif operation=="select-restore":
             desired=portable_data.selection(root,config,value,slot,podman)
+        elif operation=="activate":
+            if state not in ("active","stopped"):
+                raise Error("Repair degraded deployment before package activation")
+            from lifecycle import portable_packages
+            selected,smoke=portable_packages.activation(root,value,slot,podman)
+            desired=replace_image(root,value,"execution",selected,"activate",podman,
+                                  package_slot=slot if smoke else None)
         return ops.seal({"schema":1,"operation":operation,"deployment_state":state,
                          "images":value["images"],"target_images":desired["images"],
                          "configuration_state":configuration_state,"startup_permitted":permit_state(config),
@@ -409,6 +425,7 @@ def routine(root,config,operation,query,podman,system_query,host_check,ask,show,
                          "previous_images":desired["previous"],
                          "configuration_sha256":core_build.canonical(value),
                          "backup_before_switch":operation in ("update","rollback-image"),
+                         "candidate_smoke":smoke,
                          "persistent_data_deletion":False,"network_downloads":False}),value,desired
     with lock():
         reviewed,value,desired=current()
@@ -419,6 +436,14 @@ def routine(root,config,operation,query,podman,system_query,host_check,ask,show,
     with lock():
         if current()!=(reviewed,value,desired):
             raise Error("Operation plan changed")
+        if reviewed["candidate_smoke"] is not None:
+            from lifecycle import candidate_qualification
+            if container_exists is None:
+                raise Error("Disposable container existence adapter required")
+            if candidate_qualification.smoke(reviewed["candidate_smoke"],podman,container_exists,show):
+                raise Error("Candidate smoke failed; deployment unchanged")
+            if current()!=(reviewed,value,desired):
+                raise Error("Activation plan changed during qualification")
         fence(config)
         if reviewed["deployment_state"]!="stopped":
             run(("systemctl","--user","stop",*tx.NEW),root,600)
@@ -479,14 +504,24 @@ def routine(root,config,operation,query,podman,system_query,host_check,ask,show,
     return 0
 
 
-def replace_image(root, value, component, image, operation, podman):
+def replace_image(root, value, component, image, operation, podman, *, package_slot=None):
     if component not in NAMES:
         raise Error("Select an explicit component")
     if operation == "rollback-image":
         image = value["previous"][component]
     if image is None or image == value["images"][component]:
         raise Error("No different image selected")
-    artifacts.read(root,image,component,podman)
+    slots=dict(value["package_slots"])
+    if component=="execution" and operation=="rollback-image" and image in slots:
+        from lifecycle import portable_packages
+        portable_packages.image_base(root,value,image,podman)
+    elif package_slot is not None and operation=="activate" and component=="execution":
+        # Only the reviewed activation caller supplies the already verified slot.
+        slots[image]=package_slot
+    else:
+        artifacts.read(root,image,component,podman)
+        if component=="execution":
+            slots.pop(image,None)
     rel = path_for_unit(NAMES[component]+".service")
     raw, mode = pub.unpack(value["files"][rel])
     old = ("Image="+value["images"][component]+"\n").encode()
@@ -494,8 +529,10 @@ def replace_image(root, value, component, image, operation, podman):
         raise Error("Ambiguous image directive")
     files = dict(value["files"], **{rel:pub.record(raw.replace(old,("Image="+image+"\n").encode()),mode)})
     previous = None if operation=="rollback-image" else value["images"][component]
-    return dict(value,images=dict(value["images"],**{component:image}),
-                previous=dict(value["previous"],**{component:previous}),files=files)
+    images=dict(value["images"],**{component:image})
+    previous_images=dict(value["previous"],**{component:previous})
+    slots={k:v for k,v in slots.items() if k in (images["execution"],previous_images["execution"])}
+    return dict(value,images=images,previous=previous_images,package_slots=slots,files=files)
 
 
 def switch_source(config,before,after):
@@ -556,8 +593,13 @@ def retention_plan(root, config, image, query, podman):
         record=reg.read(directory/"backup.json")
         protected.update(record["installation"]["images"].values())
         protected.update(i for i in record["installation"]["previous"].values() if i)
+    from lifecycle import cache_inventory
+    cache=cache_inventory.inventory(ops.cache_path(),root/"unused-historical-cache")
+    if cache["blockers"]:
+        raise Error("Package cache evidence requires inspection before image retirement")
+    protected.update(row["installation"]["base"]["image_id"] for row in cache["slots"] if "installation" in row)
     if image in protected:
-        raise Error("Image protected by current, previous or backup configuration")
+        raise Error("Image protected by current, previous, package or backup configuration")
     if os.path.lexists(root/"backups/migration-transactions"):
         raise Error("Historical migration image retention is separate")
     candidates=[r for r in artifacts.list_records(root,podman) if r["image_id"]==image]
