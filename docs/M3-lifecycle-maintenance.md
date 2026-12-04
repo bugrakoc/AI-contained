@@ -219,3 +219,27 @@ Native test evidence before simplification: 469/469 and two successful
 disposable qualification receipts (above). The simplified implementation
 requires a consolidated native gate. It has not activated any candidate,
 modified persistent volumes, or completed M3.6.
+
+### M3.6-S — Consolidated native gate (2026-12-04)
+
+Maintainer terminal output at b3d44f98f2a0a4da904443e3edfd60f56f6ebef8:
+471/471 tests twice (10.347s and 10.315s), all five existing candidates
+verified, zero candidate-review blockers, deployment stopped. An incorrect
+QUALIFT confirmation was rejected; fresh retry with QUALIFY passed.
+Both managed candidates (humanize 4.17.0 and tree 2.2.1-1) returned
+outcome passed and container_removed true, activation_authorized false.
+No new qualification journal or recovery operation was needed. This
+validates the simplified disposable happy path and approval rejection,
+not native interruption cleanup or fresh package acquisition/build after
+the plan identity change. Those package paths remain in the next
+consolidated functional lifecycle gate. Implementation CI
+[47415658327](https://github.com/bugrakoc/AI-contained/actions/runs/47415658327)
+passed 471/471; tested documentation revision CI
+[47415763273](https://github.com/bugrakoc/AI-contained/actions/runs/47415763273)
+also passed. Evidence is operator-provided, not direct host observation.
+
+Simplification implementation and planned native gate complete; recommend
+ending this pass and proceeding to functional lifecycle management.
+Existing historical evidence retained, no candidate activation or full
+M3.6 acceptance. No further generalized recovery work required for
+disposable qualification.
