@@ -10,12 +10,15 @@ from lifecycle import package_apt_operations as apt_ops
 
 def run(operation, path, config, *, host_check, query, podman, exists,
         interactive, ask, show, allow_stopped=(), container_exists=None,
-        keep_cache=False, cache_max_age=None, cache_max_size=None):
+        keep_cache=False, cache_max_age=None, cache_max_size=None, no_cache=False):
     if operation not in ("request", "resolve-plan", "resolve", "plan", "acquire", "build-plan", "build"):
         raise ops.Error("Unsupported package operation")
     if operation in ("resolve", "acquire", "build") and not interactive:
         raise ops.Error("Interactive operator approval required")
-    from lifecycle import cache_cleanup, cache_reuse, cache_retention, migration_quiescence
+    from lifecycle import cache_cleanup, cache_reuse, cache_retention, cache_eviction, migration_quiescence
+    if no_cache and (keep_cache or cache_max_age is not None or cache_max_size is not None
+                     or operation not in ("plan","acquire","build-plan","build")):
+        raise ops.Error("--no-cache conflicts with retention overrides and applies to acquisition/build operations only")
     if (keep_cache or cache_max_age is not None or cache_max_size is not None) and operation != "build":
         raise ops.Error("Archive retention options apply to packages build only")
     if (cache_max_age is not None or cache_max_size is not None) and not keep_cache:
@@ -54,6 +57,9 @@ def run(operation, path, config, *, host_check, query, podman, exists,
         if not resolving:
             plan = ops.seal(dict({k:v for k,v in plan.items() if k != "plan_sha256"},
                                  archive_lifecycle=cache_retention.MANAGED))
+            if no_cache:
+                plan = ops.seal(dict({k:v for k,v in plan.items() if k != "plan_sha256"},archive_reuse=False))
+            plan = cache_eviction.current_plan(ops.cache_path(),plan)
         return plan
 
     if operation in ("plan", "resolve-plan"):
@@ -65,6 +71,7 @@ def run(operation, path, config, *, host_check, query, podman, exists,
                      "archive_deletion_authorized": operation == "build", "image_deletion_authorized": False}
     if operation == "build":
         cleanup_scope["archive_policy"] = archive_policy
+        cleanup_scope["retire_unbuilt_on_failure"] = no_cache
     def cleanup(operation):
         host_check()
         if container_exists is None:

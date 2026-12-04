@@ -73,7 +73,7 @@ def inputs():
                  "lifecycle/migration_status.py", "lifecycle/package_state.py",
                  "lifecycle/cache_ownership.py", "lifecycle/cache_cleanup.py",
                  "lifecycle/cache_reuse.py", "lifecycle/cache_retention.py",
-                 "lifecycle/cache_inventory.py", INSTALL):
+                 "lifecycle/cache_inventory.py", "lifecycle/cache_eviction.py", INSTALL):
         result[path] = preview.digest((ROOT / path).read_bytes())
     result["recipe"] = preview.digest(RECIPE)
     return result

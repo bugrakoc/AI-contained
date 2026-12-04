@@ -298,14 +298,22 @@ def stage_action(root, row, query, exists, removable, allow_stopped=()):
                 approved_stopped_consumers=observed["approved_stopped_consumers"]), None
 
 
-def plan(root, query, exists, allow_stopped=(), only_operation=None):
+def plan(root, query, exists, allow_stopped=(), only_operation=None, discard=()):
     approved = sorted(quiet.approved_ids(allow_stopped))
+    discard = tuple(discard)
+    if len(set(discard)) != len(discard) or any(not own.HASH.fullmatch(x) for x in discard):
+        raise Error("Archive discard requires unique full acquisition plan digests")
+    if only_operation is not None and discard:
+        raise Error("Explicit archive discard cannot be automatic")
     body = {"schema": 1, "operation": "scoped-cache-clean-v1",
             "actions": [], "retained": [], "blockers": [],
             "requested_stopped_container_ids": approved,
+            "requested_discard_slots": sorted(discard),
             "persistent_data_deletion_authorized": False,
             "archive_deletion_authorized": False, "activation_authorized": False}
     if not os.path.lexists(root):
+        if discard:
+            raise Error("Requested discard slot unavailable")
         return ops.seal(body)
     ops.private_root(root)
     rows, blockers = own.records(root)
@@ -354,6 +362,28 @@ def plan(root, query, exists, allow_stopped=(), only_operation=None):
             body["retained"].append({"operation_id":row["id"],
                                      "record_sha256":row["record_sha256"],
                                      "reason":"Archive disposal verification failed"})
+    from lifecycle import cache_eviction
+    items = cache_eviction.candidates(root, exists)
+    reasons = cache_eviction.reasons(items, discard)
+    if set(discard) - set(reasons):
+        raise Error("Requested discard is not a verified unbuilt managed slot")
+    for item in items:
+        owner = item["owner"]
+        reason = reasons.get(owner["slot"])
+        if not reason:
+            continue
+        # Automatic cleanup may retire only this no-cache failed build's
+        # own acquisition. Older slots and retention victims need review.
+        if only_operation is not None and (reason != "no-cache" or
+                only_operation not in {r["id"] for r in item["builds"]}):
+            continue
+        action, blocked = cache_eviction.action(root,item,reason,query,approved)
+        bound = {"operation_id":owner["id"],"record_sha256":owner["record_sha256"]}
+        if action:
+            body["actions"].append(dict(action,**bound))
+            body["archive_deletion_authorized"] = True
+        elif blocked:
+            body["retained"].append(dict(bound,reason=blocked))
     return ops.seal(body)
 
 
@@ -387,13 +417,13 @@ def apply_stage(root, row, action, query, exists, allow_stopped=()):
 
 
 def run(root, query, exists, host_check, ask, show, *, interactive, dry_run=False,
-        lock=migration_diagnostics.lock_runtime, allow_stopped=()):
+        lock=migration_diagnostics.lock_runtime, allow_stopped=(), discard=()):
     approved = sorted(quiet.approved_ids(allow_stopped))
     if not dry_run and not interactive:
         raise Error("Interactive operator approval required")
     with lock():
         host_check()
-        reviewed = plan(root, query, exists, approved)
+        reviewed = plan(root, query, exists, approved, discard=discard)
     if dry_run or not reviewed["actions"]:
         complete = not reviewed["blockers"] and not reviewed["retained"]
         show(dict(reviewed, read_only=True, cleanup_complete=complete))
@@ -401,7 +431,7 @@ def run(root, query, exists, host_check, ask, show, *, interactive, dry_run=Fals
     ops.approve(reviewed, "CLEAN-CACHE", ask, show, interactive=interactive)
     with lock():
         host_check()
-        if plan(root, query, exists, approved) != reviewed:
+        if plan(root, query, exists, approved, discard=discard) != reviewed:
             raise Error("Cache cleanup plan changed after approval")
         completed = apply_actions(root, reviewed, query, exists, approved)
         remaining = plan(root, query, exists, approved)
@@ -428,6 +458,11 @@ def apply_actions(root, reviewed, query, exists, approved):
             query("container", "rm", cid)
             if exists("container", cid):
                 raise Error("Container removal not verified")
+        elif action["action"] == "retire-archive-bundle":
+            from lifecycle import cache_eviction
+            cache_eviction.apply(root, {k:v for k,v in action.items()
+                                        if k not in ("operation_id","record_sha256")}, query, exists, approved,
+                                 reviewed["requested_discard_slots"])
         elif action["action"] == "remove-archive-bundle":
             from lifecycle import cache_retention
             cache_retention.apply(root, row, {k:v for k,v in action.items()
@@ -451,7 +486,7 @@ def finish_new(root, operation, query, exists, show, allow_stopped=()):
     remaining = plan(root, query, exists, approved, only_operation=operation_id)
     # Stage removal is a prerequisite for archive disposal, which is
     # covered by the same managed-build approval, not another operation.
-    if remaining["actions"] and all(a["action"] == "remove-archive-bundle" for a in remaining["actions"]):
+    if remaining["actions"] and all(a["action"] in ("remove-archive-bundle","retire-archive-bundle") for a in remaining["actions"]):
         completed.extend(apply_actions(root, remaining, query, exists, approved))
         remaining = plan(root, query, exists, approved, only_operation=operation_id)
     complete = not (remaining["actions"] or remaining["retained"] or remaining["blockers"])

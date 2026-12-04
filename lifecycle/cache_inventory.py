@@ -73,7 +73,15 @@ def acquisition(slot):
     managed = plan.get("archive_lifecycle") == "managed-v1"
     disposed = os.path.lexists(slot / "archive-disposal.json")
     pending = os.path.lexists(slot / "archive-disposal-intent.json")
-    if disposed or pending:
+    retired = os.path.lexists(slot / "archive-retirement.json")
+    retiring = os.path.lexists(slot / "archive-retirement-intent.json")
+    if retired or retiring:
+        if not managed or not retired or not retiring or disposed or pending:
+            raise Error("Unfinished or unowned archive retirement; retain evidence")
+        from lifecycle import cache_eviction
+        cache_eviction.verify_retired(slot, rec)
+        expected = backend.build_plan_from_evidence(plan, rec["bundle"])
+    elif disposed or pending:
         if not managed or not disposed or not pending:
             raise Error("Unfinished or unowned archive disposal; retain evidence")
         from lifecycle import cache_retention
@@ -83,9 +91,10 @@ def acquisition(slot):
         expected = backend.build_plan(slot.parent, plan)
         if rec["bundle"] != expected["bundle"]:
             raise Error("Archive inventory mismatch")
-    out = {"id": slot.name, "kind": kind, "archive_bytes": 0 if disposed else expected["bundle"]["archive_bytes"],
-           "archive_count": 0 if disposed else len(expected["bundle"]["debs" if kind == "apt" else "wheels"]),
-           "bundle_integrity": "disposed-verified-receipt" if disposed else "verified",
+    out = {"id": slot.name, "kind": kind, "archive_bytes": 0 if disposed or retired else expected["bundle"]["archive_bytes"],
+           "archive_count": 0 if disposed or retired else len(expected["bundle"]["debs" if kind == "apt" else "wheels"]),
+           "bundle_integrity": ("retired-verified-receipt" if retired else
+                                "disposed-verified-receipt" if disposed else "verified"),
            "retention": "managed-v1" if managed else "protected-v1",
            "cleanup_eligible": False, "build_record": "absent"}
     build_path = slot / "build.json"
@@ -216,7 +225,7 @@ def inventory(root, legacy_root):
                 continue  # Already blocked by invalid resolution receipt.
         else:
             receipt = slots.get(operation["slot"])
-            if receipt is not None and receipt["bundle_integrity"] not in ("verified", "disposed-verified-receipt"):
+            if receipt is not None and receipt["bundle_integrity"] not in ("verified", "disposed-verified-receipt", "retired-verified-receipt"):
                 continue  # Already blocked by invalid acquisition receipt.
             matches = receipt is not None and receipt["kind"] == kind.split("-")[0]
             if matches and kind.endswith("-build"):

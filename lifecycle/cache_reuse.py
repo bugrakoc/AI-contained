@@ -31,6 +31,8 @@ def verified(root, plan, backend, *, clock=time.time):
     if len(owners) != 1 or own.identity(slot) != owners[0]["stage_identity"]:
         raise Error("No unique completed acquisition ownership; historical or interrupted slot retained")
     for row in rows:
+        if (plan.get("archive_reuse") is False and row["slot"] == slot.name and row["kind"].endswith("-build")):
+            raise Error("No-cache build already attempted; retire bundle before a fresh acquisition")
         if (row["slot"] == slot.name and row["kind"].endswith("-build")
                 and row["phase"] != "published" and row.get("stage_cleanup") != "done"):
             raise Error("Prior build resources unresolved; use cache clean --dry-run before retry")
@@ -53,4 +55,6 @@ def existing(root, plan, backend):
     """Read-only exact hit or miss; invalid existing slots never overwritten."""
     if not os.path.lexists(ops.slot_path(root, plan)):
         return None
+    if plan.get("archive_reuse") is False:
+        raise Error("No-cache acquisition already exists; use cache clean --discard-slot "+plan["plan_sha256"]+" before retry")
     return verified(root, plan, backend)
