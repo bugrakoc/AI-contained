@@ -357,9 +357,9 @@ def main(argv=None):
                     observed = migration_status.report(config, registered, query, local)
                     return candidate_qualification.plan(args.slot, package_operations.cache_path(),
                         execution_build.cache_path(), observed, query, local)
-                return candidate_qualification.run(current, base / "ai-contained/backups/qualifications-v1",
+                return candidate_qualification.run(current,
                     local, lambda name: exists(run, "container", name),
-                    lambda phrase: input("Type the exact approval phrase: "),
+                    lambda phrase: input("Type QUALIFY to approve this disposable smoke test: "),
                     lambda data: print(json.dumps(data, indent=2, sort_keys=True), flush=True),
                     apply=args.apply, interactive=sys.stdin.isatty() and sys.stdout.isatty() and sys.stderr.isatty())
             with migration_diagnostics.lock_runtime():
