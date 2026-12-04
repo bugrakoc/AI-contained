@@ -71,7 +71,7 @@ def remapped_sources(files, before, after):
                           for rel, text in changes.items()})
 
 
-def baseline(config, registry):
+def accepted(registry):
     view = registry.inspect()
     if (not view or view["activation"] is None or view["terminal"] is not None
             or view["journal"]["completed"] != list(tx.STEPS)
@@ -86,9 +86,12 @@ def baseline(config, registry):
     if (reg.read(root / pub.MANIFEST) != context["manifest"]
             or view["activation"]["live_volumes"] != plan["source_volumes"]):
         raise Error("Retained deployment configuration or volume mapping differs")
+    return plan, context
+
+
+def validate_config(registry, plan, context, actual):
     original = context["manifest"]["after"]
-    actual = pub.inspect(config)
-    if any(actual[rel] is None for rel in cfg.NEW):
+    if set(actual) != pub.PATHS or any(actual[rel] is None for rel in cfg.NEW):
         raise Error("M3 configuration absent or incomplete")
     volumes = effective_volumes(plan, actual)
     if volumes != plan["source_volumes"]:
@@ -97,7 +100,13 @@ def baseline(config, registry):
     original = remapped_sources(original, plan["source_volumes"], volumes)
     if any(actual[rel] != original[rel] for rel in pub.PATHS if rel != EXEC):
         raise Error("Deployment sources differ outside Execution image selection")
-    image, previous = selection(original[EXEC], actual[EXEC])
+    return selection(original[EXEC], actual[EXEC])
+
+
+def baseline(config, registry):
+    plan, context = accepted(registry)
+    actual = pub.inspect(config)
+    image, previous = validate_config(registry, plan, context, actual)
     return plan, context, actual, image, previous
 
 
