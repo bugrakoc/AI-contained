@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 import tempfile
+from contextlib import nullcontext
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -86,3 +87,48 @@ class RestoreTests(unittest.TestCase):
                     r.restore(root, name, manifest, query, run=runner, nonce=lambda _: TOKEN)
             self.assertFalse((root/("manual-restore-"+TOKEN+".json")).exists())
             self.assertEqual(runner.call_count, 1)
+
+    def test_selection_switches_all_sources_and_validates_live_mapping(self):
+        config = Path("/fixture/config")
+        images = {k: {"id": "a"*64} for k in adoption.NAMES}
+        original = adoption.mapped_files(images, "cpu", config)
+        actual = dict(original)
+        plan = dict(PLAN, candidate_images={k: v["id"] for k,v in images.items()})
+        context = dict(CONTEXT, mode="cpu", manifest={"after": original})
+        reviewed = {"target_image": "a"*64, "next_previous_image": None,
+                    "target_volumes": MAPPING, "restore_record": self.record(),
+                    "candidate_smoke": None, "deployment_state": "active"}
+        registry = Mock(root=Path("/fixture/backups/migration-transactions"))
+        manager = Mock()
+        manager.permit.return_value = True
+        runtime = Mock(return_value={"passed": True})
+
+        def replace(path, before, mode, after):
+            rel = str(path.relative_to(config))
+            self.assertEqual(pub.unpack(actual[rel]), (before, mode))
+            actual[rel] = pub.record(after, mode)
+
+        with patch.object(m, "review", return_value=reviewed), \
+             patch.object(m, "baseline", return_value=(plan, context, original, "a"*64, None)), \
+             patch.object(pub, "inspect", side_effect=lambda _: dict(actual)), \
+             patch.object(m.storage, "stopped", return_value=True), \
+             patch.object(m.storage, "protected_names", return_value=set(MAPPING.values())), \
+             patch.object(m.migration_switchback, "replace_exact", side_effect=replace), \
+             patch.object(r, "verify_selection") as verify:
+            args = (config, registry, "select-restore", TOKEN, Path("/fixture/cache"),
+                    Mock(return_value="inactive"), Mock(), Mock(), Mock(), Mock(),
+                    lambda _: "SELECT-RESTORE", Mock())
+            kw = dict(apply=True, interactive=True, lock=nullcontext,
+                      manager_factory=lambda *_: manager,
+                      verify_policy=Mock(return_value={"passed": True}), validate_runtime=runtime)
+            self.assertEqual(m.run(*args, **kw), 0)
+            self.assertEqual(m.effective_volumes(plan, actual), MAPPING)
+            self.assertEqual(runtime.call_args.args[4], MAPPING)
+            verify.assert_called_once()
+            # A failed activation restores the exact preceding configuration.
+            actual.clear()
+            actual.update(original)
+            runtime.side_effect = m.Error("failed startup")
+            with self.assertRaises(m.Error):
+                m.run(*args, **kw)
+            self.assertEqual(actual, original)
