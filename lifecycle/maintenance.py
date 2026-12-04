@@ -102,7 +102,10 @@ def package_image(config, registry, observed, base, podman):
                                           runtime.names_for("new")["execution"]))
     if running == base:
         return base
-    _, _, _, selected, _ = baseline(config, registry)
+    try:
+        _, _, _, selected, _ = baseline(config, registry)
+    except OSError:
+        raise Error("Selected Execution configuration unavailable") from None
     if selected != running:
         raise Error("Running Execution differs from selected image")
     selected_image(podman, selected, base)
