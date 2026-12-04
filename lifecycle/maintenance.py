@@ -1,0 +1,264 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Routine maintenance of the accepted local M3 installation.
+
+Containers are replaceable. Only the Execution Image directive and one
+previous-image comment may change. Data, secrets, other images and
+migration records are never rewritten. No recovery journal or auto-resume.
+"""
+import os
+from pathlib import Path
+import re
+
+from lifecycle import candidate_qualification as qualification, core_build
+from lifecycle import migration_config as cfg, migration_registry as reg
+from lifecycle import migration_publication as pub, migration_host_coordinator as coordinator
+from lifecycle import migration_host_policy as policy, migration_host_preflight as preflight
+from lifecycle import migration_host_storage as storage, migration_runtime as runtime
+from lifecycle import migration_guard as guard, migration_transaction as tx
+from lifecycle import migration_quiescence as quiet, migration_diagnostics as diagnostic
+from lifecycle import migration_switchback, migration_volume_backup as vol
+from lifecycle import package_operations as ops, preview, install_checks, adoption_checks
+
+Error = cfg.Error
+EXEC = "containers/systemd/ai-contained-execution.container"
+MARK = b"# AI-contained previous Execution image: "
+IMAGE = re.compile(rb"(?m)^Image=(sha256:)?([0-9a-f]{64})$")
+
+
+def execution_source(original, image, previous=None):
+    """Only replace an immutable image directive; keep all runtime policy."""
+    if not reg.valid_digest(image) or (previous is not None and
+            (not reg.valid_digest(previous) or previous == image)):
+        raise Error("Invalid Execution image selection")
+    data, mode = pub.unpack(original)
+    if len(IMAGE.findall(data)) != 1 or MARK in data or not data.endswith(b"\n"):
+        raise Error("Unexpected accepted Execution source")
+    updated = IMAGE.sub(lambda m: b"Image=" + (m[1] or b"") + image.encode(), data)
+    if previous is not None:
+        updated += MARK + previous.encode() + b"\n"
+    return pub.record(updated, mode)
+
+
+def selection(original, current):
+    data, _ = pub.unpack(current)
+    match = IMAGE.findall(data)
+    if len(match) != 1:
+        raise Error("Execution image directive missing or ambiguous")
+    image = match[0][1].decode()
+    previous = None
+    if MARK in data:
+        tail = data.splitlines()[-1]
+        if not tail.startswith(MARK):
+            raise Error("Unexpected previous-image metadata")
+        previous = tail[len(MARK):].decode()
+    if execution_source(original, image, previous) != current:
+        raise Error("Execution configuration differs beyond the reviewed image selection")
+    return image, previous
+
+
+def baseline(config, registry):
+    view = registry.inspect()
+    if (not view or view["activation"] is None or view["terminal"] is not None
+            or view["journal"]["completed"] != list(tx.STEPS)
+            or view["journal"]["pending"] is not None):
+        raise Error("Completed M3 migration required")
+    ref = view["reference"]
+    root = registry.directory(ref)
+    if os.path.lexists(root / "rollback-journal.json"):
+        raise Error("Migration rollback in progress; use migration tools")
+    plan = view["plan"]
+    context = coordinator.validate_context(plan, reg.read(root / coordinator.CONTEXT))
+    if (reg.read(root / pub.MANIFEST) != context["manifest"]
+            or view["activation"]["live_volumes"] != plan["source_volumes"]):
+        raise Error("Retained deployment configuration or volume mapping differs")
+    original = context["manifest"]["after"]
+    actual = pub.inspect(config)
+    if any(actual[rel] != original[rel] for rel in pub.PATHS if rel != EXEC):
+        raise Error("Deployment sources differ outside Execution image selection")
+    image, previous = selection(original[EXEC], actual[EXEC])
+    return plan, context, actual, image, previous
+
+
+def selected_image(podman, image, base):
+    info = core_build.image_info(podman, image)
+    if (preview.normalize_id(info["id"]), info["os"], info["arch"]) != (image, "linux", "amd64"):
+        raise Error("Selected Execution image unavailable")
+    config, labels = ops.image_config(podman, image)
+    if config != ops.image_config(podman, base)[0] or labels.get("io.ai-contained.component") != "execution":
+        raise Error("Selected Execution image configuration differs")
+    if image != base and not reg.valid_digest(labels.get("io.ai-contained.package-plan")):
+        raise Error("Selected image is not an Execution package derivative")
+
+
+def unit_snapshot(config, query, podman, actual, role, images):
+    states = {u: query("show", u, "-p", "ActiveState", "--value") for u in tx.OLD + tx.NEW}
+    known = quiet.names(podman("ps", "--all", "--format", "{{.Names}}")) & quiet.KNOWN
+    if (any(states[u] != "inactive" for u in tx.OLD) or known - quiet.NEW_CONTAINERS
+            or quiet.jobs(query("list-jobs", "--no-legend", "--no-pager", "--plain"))):
+        raise Error("Legacy role, foreign project containers or queued jobs block maintenance")
+    if any(states[u] not in ("active", "inactive", "failed") for u in tx.NEW):
+        raise Error("Deployment is transitioning; retry after it settles")
+    if not known and all(states[u] == "inactive" for u in tx.NEW):
+        return "stopped"
+    # Before stopping anything, verify exact loaded source, guard and stop scope.
+    guard.verify_loaded(config, query, tx.NEW)
+    for unit in tx.NEW:
+        rel = policy.source_path(unit)
+        if actual[rel] is None:
+            raise Error("Missing expected project unit source")
+        if (query("show", unit, "-p", "SourcePath", "--value") or
+                query("show", unit, "-p", "FragmentPath", "--value")) != str(config / rel):
+            raise Error("Unexpected loaded project source")
+        preflight.live_assert(config, unit, "new", permitted=role)
+        drops = query("show", unit, "-p", "DropInPaths", "--value").split()
+        own = str(guard.guard_path(config, unit))
+        if drops.count(own) != 1:
+            raise Error("Missing exact startup guard")
+        drops.remove(own)
+        if any(not d["reviewed_policy_matches"] for d in adoption_checks.dropin_summary(" ".join(drops))):
+            raise Error("Unreviewed loaded drop-in")
+        policy.stop_scope(unit, query)
+    for component, name in runtime.names_for("new").items():
+        if name in known and preview.normalize_id(podman("container", "inspect", "--format", "{{.Image}}", name)) != images[component]:
+            raise Error("Running project image differs from selected image")
+    if (role == "new" and known == quiet.NEW_CONTAINERS and
+            all(states[u] == "active" for u in tx.NEW) and
+            all(podman("container", "inspect", "--format", "{{.State.Status}} {{.State.Health.Status}}", n)
+                == "running healthy" for n in known)):
+        return "active"
+    return "degraded"
+
+
+def review(config, registry, operation, slot, cache_root, query, podman, system_query):
+    plan, context, actual, image, previous = baseline(config, registry)
+    role = guard.verify(config)
+    if role not in ("new", None):
+        raise Error("Legacy role permitted; use migration tools")
+    if (vol.namespace_digest(podman) != context["namespace"]
+            or install_checks.hardware(system_query, context["mode"])[1]):
+        raise Error("Host namespace or hardware prerequisites changed")
+    if not set(context["secret_names"]) <= quiet.names(podman("secret", "ls", "--format", "{{.Name}}")):
+        raise Error("Retained secret identities missing")
+    if not set(plan["source_volumes"].values()) <= quiet.names(podman("volume", "ls", "--format", "{{.Name}}")):
+        raise Error("Retained volume identities missing")
+    base = plan["candidate_images"]["execution"]
+    images = dict(plan["candidate_images"], execution=image)
+    for component in ("inference", "webui"):
+        if preview.normalize_id(podman("image", "inspect", "--format", "{{.Id}}", images[component])) != images[component]:
+            raise Error("Retained Core image missing")
+    selected_image(podman, image, base)
+    state = unit_snapshot(config, query, podman, actual, role, images)
+    target, prior, smoke = image, previous, None
+    if operation == "activate":
+        if state == "degraded":
+            raise Error("Stop or repair degraded deployment before activation")
+        if state == "stopped" and image != base:
+            raise Error("Start and validate the current derivative before replacing it")
+        if slot == "base":
+            target = base
+        else:
+            smoke = qualification.plan(slot, cache_root, podman)
+            target = smoke["candidate"]["image_id"]
+        if target == image:
+            raise Error("Image already selected; use start or repair")
+        prior = image
+    elif operation == "rollback-image":
+        target = previous or base
+        if target == image:
+            raise Error("No previous Execution image to restore")
+        prior = None
+    elif operation == "start":
+        if state != "stopped":
+            raise Error("Start requires stopped deployment; use repair if degraded")
+    elif operation not in ("stop", "repair"):
+        raise Error("Unsupported maintenance operation")
+    selected_image(podman, target, base)
+    return ops.seal({"schema": 1, "operation": operation, "transaction": reg.reference(plan),
+                     "deployment_state": state, "permitted_role": role, "current_image": image,
+                     "previous_image": previous, "target_image": target, "next_previous_image": prior,
+                     "volumes": plan["source_volumes"], "mode": context["mode"],
+                     "configuration_sha256": core_build.canonical(actual),
+                     "candidate_smoke": smoke, "network_downloads": False,
+                     "persistent_data_deletion": False, "starts_deployment": operation != "stop"})
+
+
+def run(config, registry, operation, slot, cache_root, query, podman, system_query,
+        exists, host_check, ask, show, *, apply=False, interactive=False,
+        lock=diagnostic.lock_runtime, manager_factory=policy.Manager,
+        verify_policy=policy.verify, validate_runtime=runtime.validate):
+    def current():
+        host_check()
+        return review(config, registry, operation, slot, cache_root, query, podman, system_query)
+    with lock():
+        reviewed = current()
+    if not apply:
+        show(reviewed)
+        return 0
+    ops.approve(reviewed, operation.upper(), ask, show, interactive=interactive)
+    with lock():
+        if current() != reviewed:
+            raise Error("Maintenance plan changed after approval")
+        plan, context, actual, image, previous = baseline(config, registry)
+        base = plan["candidate_images"]["execution"]
+        original = context["manifest"]["after"][EXEC]
+        target = reviewed["target_image"]
+        desired = dict(actual)
+        if target != image:
+            desired[EXEC] = execution_source(original, target, reviewed["next_previous_image"])
+        if reviewed["candidate_smoke"] is not None:
+            if qualification.smoke(reviewed["candidate_smoke"], podman, exists, show):
+                raise Error("Disposable candidate smoke failed; deployment unchanged")
+        root = registry.root.parent
+        manager = manager_factory(root, config, query)
+        ids = context["approved_ids"]
+        def stopped():
+            return storage.stopped(config, query, podman, plan, ids)
+        def replace(before, after):
+            if pub.inspect(config) != before or stopped() is not True:
+                raise Error("Source changed or deployment not stopped")
+            raw, mode = pub.unpack(before[EXEC])
+            data, new_mode = pub.unpack(after[EXEC])
+            if new_mode != mode:
+                raise Error("Unexpected source mode change")
+            migration_switchback.replace_exact(config / EXEC, raw, mode, data)
+        try:
+            manager.fence_existing()
+            if reviewed["deployment_state"] != "stopped":
+                manager.stop_role(tx.NEW)
+            stopped()
+            if desired != actual:
+                replace(actual, desired)
+            # A fresh reload also handles an interrupted prior atomic selection.
+            manager.command("daemon-reload")
+            verify_policy(config, desired, query, check=stopped)
+            manager.permit("new", stopped)
+            if operation != "stop":
+                manager.command("start", tx.NEW[0])
+                images = dict(plan["candidate_images"], execution=target)
+                report = validate_runtime(config, root, "new", images, plan["source_volumes"],
+                    query, podman, {"approved_stopped_external_ids": ids},
+                    protected_volumes=storage.protected_names(podman, plan), mode=context["mode"])
+                if report.get("passed") is not True or pub.inspect(config) != desired:
+                    raise Error("Runtime validation failed")
+            else:
+                report = {"passed": True, "deployment_state": "stopped"}
+        except BaseException as error:
+            # Abort, do not resume or auto-start a fallback. If safe, restore
+            # only the original source; no data restore or resource deletion.
+            try:
+                manager.fence_existing()
+                manager.stop_role(tx.NEW)
+                stopped()
+                if desired != actual and pub.inspect(config) == desired:
+                    replace(desired, actual)
+                    manager.command("daemon-reload")
+                diagnostic.note(error, "Deployment stopped and fenced; persistent data retained. Retry with start or rollback-image.")
+            except BaseException as failure:
+                diagnostic.note(error, "Containment incomplete: " + diagnostic.detail(failure))
+            raise
+        show({"operation": operation, "outcome": "passed",
+              "execution_image": target, "previous_image": reviewed["next_previous_image"],
+              "deployment_state": "stopped" if operation == "stop" else "active",
+              "runtime": report, "persistent_data_preserved": True,
+              "host_policy_changed": False})
+        return 0
