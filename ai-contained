@@ -372,7 +372,7 @@ def main(argv=None):
     try:
         if not config.is_absolute():
             raise PreflightError("XDG_CONFIG_HOME must be absolute")
-        if args.command in ("pull-bases", "artifacts", "install", "start", "stop", "repair", "status", "backup", "update", "rollback-image", "remove-image"):
+        if args.command in ("pull-bases", "artifacts", "install", "start", "stop", "repair", "status", "backup", "update", "rollback-image", "remove-image", "uninstall", "reinstall", "restore", "select-restore"):
             from lifecycle import artifacts
             root = artifacts.root_path()
             local = lambda *a: podman(run, *a)
@@ -403,12 +403,21 @@ def main(argv=None):
                     ask,credentials,show,apply=args.apply,interactive=interactive)
             if os.path.lexists(root / "installation.json"):
                 from lifecycle import portable_install
+                if args.command in ("uninstall", "reinstall"):
+                    from lifecycle import portable_data
+                    return portable_data.run_detach(root,config,args.command,query,local,
+                        lambda: host(run),ask,show,apply=args.apply,interactive=interactive)
+                if args.command == "restore":
+                    from lifecycle import portable_data
+                    return portable_data.run_restore(root,config,args.backup,local,
+                        lambda: host(run),ask,show,apply=args.apply,interactive=interactive)
                 if args.command == "remove-image":
                     return portable_install.remove_image(root,config,args.image,query,local,
                         lambda: host(run),ask,show,apply=args.apply,interactive=interactive)
                 return portable_install.routine(root,config,args.command,query,local,system,
                     lambda: host(run),ask,show,component=getattr(args,"component",None),
-                    image=getattr(args,"image",None),apply=getattr(args,"apply",False),interactive=interactive)
+                    image=getattr(args,"image",None),slot=getattr(args,"slot",None),
+                    apply=getattr(args,"apply",False),interactive=interactive)
             if args.command in ("update", "remove-image"):
                 raise PreflightError("This command requires the portable installation manifest")
             if args.command == "rollback-image" and args.component != "execution":
