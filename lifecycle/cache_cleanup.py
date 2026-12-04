@@ -279,6 +279,11 @@ def stage_action(root, row, query, exists, removable, allow_stopped=()):
                 return None, "Published build receipt differs; preserve context"
         elif os.path.lexists(slot / "build.json") or exists("image", row["candidate"]):
             return None, "Build receipt or candidate exists; preserve evidence and context"
+        elif cleanup == "none" and row["observation"] == "identity-matches":
+            from lifecycle import cache_images
+            image = cache_images.retained_identity(stage)
+            if image and exists("image",image):
+                return None, "Untagged or renamed output image remains; preserve evidence"
     if row["container"]:
         cid = row["container_id"]
         if exists("container", row["container"]) and not removable:

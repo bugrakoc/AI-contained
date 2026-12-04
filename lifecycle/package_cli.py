@@ -89,6 +89,18 @@ def run(operation, path, config, *, host_check, query, podman, exists,
             except Exception:
                 show({"operation":"diagnostic-retention","recorded":False,
                       "reason":"Diagnostic ownership or rotation could not be verified"})
+    # Subsequent mutating invocations surface older eligible bundles,
+    # without silently deleting anything under a new package approval.
+    if operation in ("resolve","acquire","build") and os.path.lexists(root):
+        from lifecycle import migration_diagnostics
+        with migration_diagnostics.lock_runtime():
+            host_check()
+            items=cache_eviction.candidates(root,lambda kind,ref: exists(ref) if kind=="image" else True)
+            pending=cache_eviction.reasons(items)
+            if pending:
+                show({"operation":"cache-retention-advisory","read_only":True,
+                      "retirement_candidates":[{"slot":k,"reason":v} for k,v in sorted(pending.items())],
+                      "next_action":"cache clean --dry-run","deletion_authorized":False})
     if operation == "resolve":
         apt_ops.resolve(root, inspect, ask, show, interactive=interactive,
                         cleanup=cleanup, cleanup_scope=cleanup_scope)

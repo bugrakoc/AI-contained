@@ -50,6 +50,17 @@ def container_images(query):
     return result
 
 
+def retained_identity(stage):
+    path=stage/"image-id"
+    if not os.path.lexists(path):
+        return None
+    image=old.regular(path,256).decode("ascii").strip().removeprefix("sha256:")
+    if not own.HASH.fullmatch(image):
+        raise Error("Invalid retained image ID")
+    own.image_identity(stage,image)
+    return image
+
+
 def action(root,row,query,exists):
     from lifecycle import cache_cleanup as clean, cache_inventory as inv
     if not row["kind"].endswith("-build") or row["phase"] == "published":
@@ -64,10 +75,9 @@ def action(root,row,query,exists):
     stage = root / row["stage"]
     if os.path.lexists(root / row["slot"] / "build.json"):
         return None,"Completed or partial build receipt protected"
-    image = old.regular(stage / "image-id",256).decode("ascii").strip().removeprefix("sha256:")
-    if not own.HASH.fullmatch(image):
-        raise Error("Missing exact failed candidate image identity")
-    own.image_identity(stage,image)
+    image = retained_identity(stage)
+    if image is None:
+        return None,"Missing exact failed candidate image identity"
     # Preserve all reviewed base IDs and any published candidate receipt.
     if image in {v[0] for v in adoption_preview.REVIEWED.values()}:
         raise Error("Reviewed base image is protected")

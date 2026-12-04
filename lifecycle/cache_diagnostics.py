@@ -31,8 +31,10 @@ def records(root):
             if len(result)>=MAX_COUNT or not entry.name.endswith(".json") or not own.IDENTITY.fullmatch(entry.name[:-5]):
                 raise Error("Unknown or excess diagnostic entries; preserve")
             path=directory/entry.name
-            value=inv.record(path)
             info=path.lstat()
+            if not stat.S_ISREG(info.st_mode) or info.st_size>MAX_RECORD:
+                raise Error("Invalid diagnostic file size or type")
+            value=inv.record(path)
             fields={"schema","operation_id","kind","phase","plan_sha256","cleanup_complete","record_sha256"}
             if (set(value)!=fields or type(value["schema"]) is not int or value["schema"]!=1
                     or value["operation_id"]!=entry.name[:-5]
@@ -43,6 +45,9 @@ def records(root):
                     or not stat.S_ISREG(info.st_mode) or info.st_nlink!=1
                     or info.st_uid!=os.getuid() or info.st_mode&0o077 or info.st_size>MAX_RECORD):
                 raise Error("Unsafe or invalid diagnostic record")
+            journal=own.read(root/own.DIRECTORY/entry.name,value["operation_id"])
+            if any(value[k]!=journal[k] for k in ("kind","phase","plan_sha256")):
+                raise Error("Diagnostic ownership differs")
             result.append((path,value,info))
     return sorted(result,key=lambda v:(v[2].st_mtime_ns,v[0].name))
 
@@ -62,6 +67,8 @@ def write(root,operation,complete,*,clock=time.time):
     directory=root/DIRECTORY
     old.private(directory,create=True)
     own.fsync_dir(root)
+    from lifecycle import cache_cleanup
+    cache_cleanup.tree(directory,own.identity(directory))
     row=own.read(operation.path,operation.record["id"])
     value=own.seal({"schema":1,"operation_id":row["id"],"kind":row["kind"],
                     "phase":row["phase"],"plan_sha256":row["plan_sha256"],
@@ -84,7 +91,6 @@ def write(root,operation,complete,*,clock=time.time):
         path.unlink()
     own.fsync_dir(directory)
     old.write_json(target,value)
-    os.chmod(target,0o600)
     own.fsync_dir(directory)
     if report(root)["bytes"]>MAX_BYTES:
         raise Error("Diagnostic byte limit exceeded")
