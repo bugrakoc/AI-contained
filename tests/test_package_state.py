@@ -89,7 +89,7 @@ class StoppedMaintenanceTests(unittest.TestCase):
             path=Path(tmp)/"request.json"
             path.write_text(json.dumps(value()["request"]))
             show=Mock()
-            with patch.object(package_cli.build_evidence,"check",return_value=evidence()), \
+            with patch.object(package_cli, "local_evidence",return_value=evidence()), \
                  patch.object(package_cli.migration_status,"report",return_value=stopped()):
                 package_cli.run("resolve-plan",path,Path(tmp),host_check=Mock(),
                     query=query,podman=Mock(return_value=""),exists=Mock(),
