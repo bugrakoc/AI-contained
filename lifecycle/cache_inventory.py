@@ -154,7 +154,7 @@ def inventory(root, legacy_root):
               "policy_provisional":POLICY.copy(), "verified_archive_bytes":0,
               "slots":[], "unknown_entries":0, "unverified_stages":[], "resolution_records":[],
               "legacy_build_evidence":"absent", "blockers":[], "operations":[],
-              "scope":"Retained local records and archive bytes only; no image attestation or deletion authority"}
+              "scope":"Retained local records and present archive bytes; disposed/retired receipts are metadata evidence only, not image attestation or deletion authority"}
     if os.path.lexists(legacy_root):
         try:
             if legacy_root.resolve() != legacy_root:

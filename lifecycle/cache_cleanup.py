@@ -363,7 +363,12 @@ def plan(root, query, exists, allow_stopped=(), only_operation=None, discard=())
                                      "record_sha256":row["record_sha256"],
                                      "reason":"Archive disposal verification failed"})
     from lifecycle import cache_eviction
-    items = cache_eviction.candidates(root, exists)
+    if only_operation is None:
+        items = cache_eviction.candidates(root, exists)
+    elif rows[0]["kind"].endswith("-build") and rows[0]["phase"] != "published" and rows[0].get("stage_cleanup") == "done":
+        items = cache_eviction.candidates(root, exists, only_slot=rows[0]["slot"])
+    else:
+        items = []
     reasons = cache_eviction.reasons(items, discard)
     if set(discard) - set(reasons):
         raise Error("Requested discard is not a verified unbuilt managed slot")
@@ -377,13 +382,16 @@ def plan(root, query, exists, allow_stopped=(), only_operation=None, discard=())
         if only_operation is not None and (reason != "no-cache" or
                 only_operation not in {r["id"] for r in item["builds"]}):
             continue
-        action, blocked = cache_eviction.action(root,item,reason,query,approved)
         bound = {"operation_id":owner["id"],"record_sha256":owner["record_sha256"]}
-        if action:
-            body["actions"].append(dict(action,**bound))
-            body["archive_deletion_authorized"] = True
-        elif blocked:
-            body["retained"].append(dict(bound,reason=blocked))
+        try:
+            action, blocked = cache_eviction.action(root,item,reason,query,approved)
+            if action:
+                body["actions"].append(dict(action,**bound))
+                body["archive_deletion_authorized"] = True
+            elif blocked:
+                body["retained"].append(dict(bound,reason=blocked))
+        except (OSError, Error, ValueError, TypeError, KeyError, RuntimeError):
+            body["retained"].append(dict(bound,reason="Archive retirement safety verification failed"))
     return ops.seal(body)
 
 

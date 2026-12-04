@@ -88,13 +88,14 @@ def current_plan(root, base):
     raise Error("Acquisition generation limit reached; preserve evidence")
 
 
-def candidates(root, exists, *, clock=time.time):
+def candidates(root, exists, *, clock=time.time, only_slot=None):
     """Verified unbuilt managed slots, never unknown or live build resources."""
     from lifecycle import cache_inventory as inv
     rows, _ = own.records(root)
     result = []
     for row in rows:
-        if row["phase"] != "published" or not row["kind"].endswith("-acquire"):
+        if (row["phase"] != "published" or not row["kind"].endswith("-acquire")
+                or only_slot is not None and row["slot"] != only_slot):
             continue
         slot = root / row["slot"]
         try:
@@ -134,10 +135,10 @@ def reasons(items, discard=()):
         slot = v["owner"]["slot"]
         if slot in discard:
             result[slot] = "explicit-discard"
-        elif v["age"] > MAX_AGE or v["archive_bytes"] > MAX_BYTES:
-            result[slot] = "expired"
         elif v["builds"] and v["rec"]["plan"].get("archive_reuse") is False:
             result[slot] = "no-cache"
+        elif v["age"] > MAX_AGE or v["archive_bytes"] > MAX_BYTES:
+            result[slot] = "expired"
     for v in failed:
         slot = v["owner"]["slot"]
         if slot in result:
