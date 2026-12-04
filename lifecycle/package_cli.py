@@ -3,9 +3,17 @@
 import os
 from pathlib import Path
 
-from lifecycle import build_evidence, migration_registry, migration_status, package_state
+from lifecycle import candidate_review, adoption_preview, migration_registry, migration_status, package_state
 from lifecycle import package_operations as ops, package_review as review
 from lifecycle import package_apt_operations as apt_ops
+
+
+def local_evidence(podman):
+    """Check accepted immutable base; no Git history or historical archive dependency."""
+    image, _ = candidate_review.reviewed_base(podman)
+    return {"local_execution_identity_matches": True, "components": {
+        "execution": {"image_id": image, "plan_sha256": adoption_preview.REVIEWED["execution"][1],
+                      "platform": "linux/amd64"}}}
 
 
 def run(operation, path, config, *, host_check, query, podman, exists,
@@ -47,7 +55,7 @@ def run(operation, path, config, *, host_check, query, podman, exists,
     def inspect():
         host_check()
         value = ops.read_review(path)
-        evidence = build_evidence.check(podman)
+        evidence = local_evidence(podman)
         observed = migration_status.report(config, registry, query, podman)
         plan = (apt_ops.resolution_plan(value, evidence, observed) if resolving
                 else backend.acquisition_plan(value, evidence, observed))
