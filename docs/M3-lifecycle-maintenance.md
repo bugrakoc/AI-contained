@@ -297,3 +297,38 @@ Restore to fresh volumes, portable installation, explicit upstream
 update, image retention and data-preserving uninstall remain to be
 implemented. Native compatibility and live data-preservation tests
 are pending; no production mutation performed by CI.
+
+### First functional batch — native validation (2026-12-04)
+
+Maintainer-provided Fedora terminal output at
+175e19ae8909fd2c56b9dba41e91abc9edb27354 reports 490/490 regression
+tests (10.820s), a verified writable-volume backup from a cold stopped
+and fenced deployment, successful disposable qualification and removal,
+activation of Python humanize 4.17.0 (functional import printed 12,345),
+repair, previous-image rollback, stop and start. Every applied operation
+reported passed. Final status: three healthy M3 components, legacy
+inactive, original Execution source selected, previous image null,
+rootless Podman, SELinux Enforcing, verified guard/transaction integrity,
+no observation errors. All reported volume mappings were unchanged.
+The original configuration digest was restored after image rollback.
+Runtime validation reported authenticated WebUI-to-Execution access,
+mount, network/security, NVIDIA health and model inventory checks passed;
+actual model generation was not tested. Backup verification does not
+establish restoration success or independently compare application data
+before and after all operations.
+
+The reboot exposed two inherited migration prerequisites inappropriate
+for routine maintenance: GPU readiness for offline backup/stop and an
+active retained network service while stopped. Both were corrected;
+migration defaults remain strict. The operator explicitly restored the
+temporary container_use_xserver_devices boolean for NVIDIA startup;
+container_use_devices remained off. No permanent SELinux change.
+
+Retain manual-backup-0yjqci2a for the restore test. Fresh package
+acquisition/build under simplified plan identities, APT production
+activation, restore, portable install, upstream update, image retention
+and data-preserving uninstall remain unvalidated or unimplemented.
+CI [47419507173](https://github.com/bugrakoc/AI-contained/actions/runs/47419507173)
+passed. This is a successful first functional batch, not full M3.6
+acceptance. No additional native rerun of these happy paths is needed
+before implementing the remaining functionality.
