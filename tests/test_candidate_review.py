@@ -33,6 +33,23 @@ class CandidateReviewTests(unittest.TestCase):
     def inspect(self, row=ROW, ops=(OP,), podman=None):
         return review.inspect_candidate(row, ops, podman or self.podman, CONFIG)
 
+    def test_accepted_base_checks_exact_id_and_labels_without_git(self):
+        with patch.dict(review.adoption_preview.REVIEWED, execution=(BASE, PLAN)):
+            def base_query(*args):
+                if args[-2] == "{{json .Config}}":
+                    return json.dumps(dict(CONFIG, Labels={"io.ai-contained.component": "execution",
+                                                            "io.ai-contained.build-plan": PLAN}))
+                return self.podman(*args)
+            self.assertEqual(review.reviewed_base(base_query), (BASE, CONFIG))
+            with self.assertRaises(review.Error):
+                review.reviewed_base(self.podman)
+            def wrong_image(*args):
+                if args[-2] == "{{json .Config}}":
+                    return base_query(*args)
+                return IMAGE + " linux amd64 []"
+            with self.assertRaises(review.Error):
+                review.reviewed_base(wrong_image)
+
     def test_verified_candidate(self):
         self.assertEqual(self.inspect(), "published-journal")
 
@@ -83,10 +100,8 @@ class CandidateReviewTests(unittest.TestCase):
     def report(self, blockers=(), ops=(OP,), slots=(ROW,)):
         observed = {"transaction": {"reference": {"id": "fixture"}}}
         inventory = lambda *_: {"blockers": blockers, "slots": slots, "operations": ops}
-        evidence = lambda _: {"local_reviewed_build_evidence_matches": True,
-                              "components": {"execution": {"image_id": BASE}}}
         return review.report(None, None, observed, None, self.podman,
-                             inventory=inventory, evidence=evidence)
+                             inventory=inventory, base_review=lambda _: (BASE, CONFIG))
 
     @patch.object(review.package_state, "verify", return_value="stopped")
     def test_report_never_authorizes_and_preserves_blockers(self, verify):
