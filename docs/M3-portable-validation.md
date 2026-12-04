@@ -174,3 +174,42 @@ commit; the preceding lock refresh and matching build inputs establish
 the test context. Continue with lifecycle and package batches without
 rebuilding. GHCR distribution remains a proposed release direction,
 not implemented or published. No milestone acceptance.
+
+## Portable lifecycle and package validation progress
+
+The native repair, cold backup (portable-backup-1nbioog2) and restart
+passed. Four verified fresh restore volumes were published under
+token 3d4c8a9c027129d23dfa5fcc, with original data still selected.
+Selection initially rejected the restored ollama-state volume due
+to a hyphen-sensitive ownership-token parser. a5d485c fixes exact
+suffix parsing without weakening the label check; 2cb2c6f adds a
+regression. Running the suite on an installed host exposed six
+test failures/errors from live XDG installation discovery in mocked
+CLI tests; 795cb46 isolates the affected fixtures. The next supplied
+transcript starts in the Python build output, so the intervening
+lifecycle results and native test count are not independently
+established by that transcript.
+
+Portable Python humanize 4.17.0 acquisition and build passed:
+slot e1a69507cede6d6e841ea7ec2db2e1ce85b788ce09e5f0629527ed1c93f0b33f,
+image 1b7a023ae61ca9f331ea3c00235317e817cc0ea654c63c57498704a23c14941e.
+The disposable qualification passed and its container was removed.
+Activation passed all runtime probes, actual humanize functionality
+passed, and rollback to the original Execution image passed with
+backup portable-backup-jy3p59_r. Both Python and APT archive bundles
+were disposed with verified receipts retained, no cleanup blockers.
+APT tree 2.2.1-1 acquisition, offline build and candidate review
+passed: slot d51e0debd4c0f089911b299a67226b590462f5cc01e2976565a63bf8e22fcb9c,
+image aa8f8f9f7c09c939d0dbafc49028747bfb8d8b1f30ca04cad6d419fc39a82488.
+The operator inadvertently entered the Python slot again at the APT
+prompt. Python qualification and activation again passed; the tree
+executable was absent as expected for that image. This is not
+evidence of failed APT image construction. The active image is
+the Python derivative with the original Execution image as previous.
+Resume with rollback, exact APT slot activation, actual tree/version
+checks, rollback and final status; no reacquisition or rebuild.
+803abfb changes the validation helper to derive the candidate slot
+from the reviewed acquisition plan and check its ecosystem and
+verified identity before prompting for activation approval.
+Actual APT runtime, final data persistence, lifecycle transcript and
+remaining native gates are still pending.
