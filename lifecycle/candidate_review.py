@@ -6,7 +6,7 @@ attestation, runtime confinement proof or permission to replace a deployment.
 Caller holds the canonical lifecycle lock for the entire observation.
 """
 from lifecycle import cache_inventory, cache_ownership, core_build, preview
-from lifecycle import package_operations, package_state, build_evidence
+from lifecycle import package_operations, package_state, adoption_preview
 
 Error = core_build.BuildError
 
@@ -52,8 +52,20 @@ def inspect_candidate(slot, operations, podman, base_config):
     return "published-journal" if owner is not None else "historical-receipt-only"
 
 
+def reviewed_base(podman):
+    """Use the accepted immutable local Execution ID, not historical Git reconstruction."""
+    image, plan = adoption_preview.REVIEWED["execution"]
+    info = core_build.image_info(podman, image)
+    config, labels = package_operations.image_config(podman, image)
+    if ((preview.normalize_id(info["id"]), info["os"], info["arch"]) != (image, "linux", "amd64")
+            or labels.get("io.ai-contained.component") != "execution"
+            or labels.get("io.ai-contained.build-plan") != plan):
+        raise Error("Accepted Execution base identity or labels differ")
+    return image, config
+
+
 def report(root, legacy_root, observed, query, podman,
-           *, inventory=cache_inventory.inventory, evidence=build_evidence.check):
+           *, inventory=cache_inventory.inventory, base_review=reviewed_base):
     cache = inventory(root, legacy_root)
     result = {"schema": 1, "operation": "candidate-review",
               "read_only": True, "activation_authorized": False,
@@ -62,12 +74,8 @@ def report(root, legacy_root, observed, query, podman,
               "deployment_state": None, "transaction": None,
               "candidates": [], "blockers": list(cache["blockers"])}
     try:
-        reviewed = evidence(podman)
-        if reviewed["local_reviewed_build_evidence_matches"] is not True:
-            raise Error("Reviewed base evidence unavailable")
-        base = reviewed["components"]["execution"]["image_id"]
+        base, base_config = base_review(podman)
         state = package_state.verify(observed, query, podman, base)
-        base_config, _ = package_operations.image_config(podman, base)
     except Exception:
         result["blockers"].append("Reviewed base or deployment prerequisites could not be verified")
         return result
