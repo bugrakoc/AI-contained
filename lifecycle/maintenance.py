@@ -169,22 +169,25 @@ def review(config, registry, operation, slot, cache_root, query, podman, system_
         if preview.normalize_id(podman("image", "inspect", "--format", "{{.Id}}", images[component])) != images[component]:
             raise Error("Retained Core image missing")
     state = unit_snapshot(config, query, podman, actual, role, images)
-    if operation != "rollback-image" or state != "stopped":
+    fallback = operation == "rollback-image" or (operation == "activate" and slot == "base")
+    if not fallback or state != "stopped":
         selected_image(podman, image, base)
     target, prior, smoke = image, previous, None
     if operation == "activate":
         if state == "degraded":
             raise Error("Stop or repair degraded deployment before activation")
-        if state == "stopped" and image != base:
+        if state == "stopped" and image != base and slot != "base":
             raise Error("Start and validate the current derivative before replacing it")
         if slot == "base":
             target = base
         else:
             smoke = qualification.plan(slot, cache_root, podman)
             target = smoke["candidate"]["image_id"]
-        if target == image:
+        if target == image and not (slot == "base" and previous is not None):
             raise Error("Image already selected; use start or repair")
-        prior = image
+        # Explicit base reset restores the original source and clears the
+        # selection pointer; it never deletes the derivative image.
+        prior = None if slot == "base" else image
     elif operation == "rollback-image":
         target = previous or base
         if target == image:
@@ -224,12 +227,10 @@ def run(config, registry, operation, slot, cache_root, query, podman, system_que
         if current() != reviewed:
             raise Error("Maintenance plan changed after approval")
         plan, context, actual, image, previous = baseline(config, registry)
-        base = plan["candidate_images"]["execution"]
         original = context["manifest"]["after"][EXEC]
         target = reviewed["target_image"]
         desired = dict(actual)
-        if target != image:
-            desired[EXEC] = execution_source(original, target, reviewed["next_previous_image"])
+        desired[EXEC] = execution_source(original, target, reviewed["next_previous_image"])
         if reviewed["candidate_smoke"] is not None:
             if qualification.smoke(reviewed["candidate_smoke"], podman, exists, show):
                 raise Error("Disposable candidate smoke failed; deployment unchanged")
