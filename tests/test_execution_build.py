@@ -31,7 +31,7 @@ class ExecutionBuildTests(unittest.TestCase):
     def test_pinned_plan(self):
         plan, files, context = m.prepare(self.inspect)
         self.assertEqual(plan, m.prepare(self.inspect)[0])
-        self.assertEqual(plan["debian_packages"], 329)
+        self.assertEqual(plan["debian_packages"], 330)
         self.assertEqual(plan["python_wheels"], 12)
         self.assertEqual(plan["pull"], "never")
         self.assertEqual(plan["installation_network"], "none")
