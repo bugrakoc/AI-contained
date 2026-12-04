@@ -196,6 +196,10 @@ def review(config, registry, operation, slot, cache_root, query, podman, system_
     if not set(context["secret_names"]) <= quiet.names(podman("secret", "ls", "--format", "{{.Name}}")):
         raise Error("Retained secret identities missing")
     volumes = effective_volumes(plan, actual)
+    if volumes != plan["source_volumes"]:
+        from lifecycle import manual_restore
+        current_token = volumes["workspace"].split("-")[-2]
+        manual_restore.review_selection(registry.root.parent, current_token, plan, context, podman)
     if not set(volumes.values()) <= quiet.names(podman("volume", "ls", "--format", "{{.Name}}")):
         raise Error("Retained volume identities missing")
     base = plan["candidate_images"]["execution"]
