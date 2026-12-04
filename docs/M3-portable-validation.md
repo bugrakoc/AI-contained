@@ -144,3 +144,33 @@ bash scripts/m36-portable-validation.sh install
 
 The new plan must match the exact approved lock, or stop again.
 The clean-host runtime and all later gates are still pending.
+
+## Native clean-host installation: passed
+
+Maintainer-supplied build and startup transcripts after the 85bc57f
+APT-lock refresh establish successful exact acquisition of 330 Debian
+packages and 12 Python wheels (380177575 archive bytes), approved
+offline Execution build and fresh CPU installation. The rejected
+short administrator password and repeated acquisition did not require
+cache deletion or rebuilding Core. The subsequent install and start
+both reported outcome=passed, and status transitioned from installed,
+stopped and startup_permitted=false to installed, active and
+startup_permitted=true. The configuration digest remained
+656158f66cc2fe5c3b65ecec357044a81863b94889c4ce7d4da74a68a6f8bf72.
+
+Selected local image IDs:
+- inference: c75e56949e9bf0e8ec7ddee7b63c147f69dbc0eeb23636c64485565a9fb4f902
+- webui: ea60616d2321ac43e1bc1f04ca36805c96e8c55dc0e0fbc41bb4f1494a5ed1d1
+- execution: b90444b00822959f88ce08a73b1e8c2ffbc3dad736ed6bca130df7a8c10e24fd
+
+All three components healthy; authenticated WebUI–Execution, model
+inventory access, mounts, security and network verification passed.
+Standard five named volumes selected, no previous image selected.
+No host policy change reported. CPU mode, NVIDIA not applicable;
+actual generation was explicitly not tested. Browser login and
+application data persistence are not established by this transcript.
+The startup transcript does not independently identify the checkout
+commit; the preceding lock refresh and matching build inputs establish
+the test context. Continue with lifecycle and package batches without
+rebuilding. GHCR distribution remains a proposed release direction,
+not implemented or published. No milestone acceptance.
