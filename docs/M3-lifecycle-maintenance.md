@@ -145,3 +145,9 @@ container start/exit behavior, resource limits and both ecosystem
 probes. Do not treat mock tests as native evidence. No maintenance
 transaction, activation, update, repair, backup/restore, uninstall,
 host changes or release performed by this checkpoint.
+
+Implementation regression gate: 467/467 passed in 17.076 seconds at
+33ae49aa66fe99ed084e8e92b5d0061c89b15b39 ([CI run 47407307266](https://github.com/bugrakoc/AI-contained/actions/runs/47407307266)).
+Twelve new tests cover approval, drift, inspected policy, cleanup, interruption,
+and terminal history. Native read-only candidate review and disposable Python/APT
+qualification remain pending; no deployment authority granted.
