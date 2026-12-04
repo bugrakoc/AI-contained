@@ -466,3 +466,32 @@ gate passed; no repetition needed. Native Python managed disposal,
 standalone APT hit, actual failed retry and explicit retirement,
 keep/no-cache overrides, diagnostics and failed candidate/builder
 cleanup remain open. M3.6 not started.
+
+### Checkpoint 5c — failed candidate and structured diagnostics
+
+Manual cache clean may propose removing a failed build candidate only
+when the private stage's exact iidfile, sole candidate tag, immutable
+image inspection, operation/plan/component labels and stage snapshot
+agree; no completed receipt, reviewed base, published journal or
+retained slot may refer to that image. All local containers including
+external builders must be inspectable and none may use the candidate.
+The plan binds the candidate identity and container image inventory;
+recheck immediately before nonforced image rm --no-prune by immutable
+ID and verify absence. Separate approval is required, then a fresh
+cleanup plan for its stage. No automatic candidate deletion. A missing
+iidfile, multiple tags, unknown builder, changed image or active
+consumer blocks removal. Arbitrary intermediate builder identities
+are not durably recorded by Podman build; retain them rather than
+infer ownership or prune. Existing --rm/--force-rm build flags handle
+ordinary intermediate disposal. Direct external Podman actions are
+outside the cooperative lock.
+
+New CLI operation approval permits rotation of three structured private
+diagnostic records (30-day expiry checked on next approved operation;
+20 MiB ceiling, individual records capped at 4 KiB). Allowlisted fields
+only: operation ID, kind, phase, plan digest, cleanup completion;
+no raw stdout/stderr, argv, environment, paths, package output or
+secrets. Never rotate journals/receipts, unknown entries, future-dated
+or unsafe diagnostic files. Status reads records without mutation.
+Diagnostic failure does not replace the original operation outcome.
+No claim of full builder cleanup or aggregate archive quota.

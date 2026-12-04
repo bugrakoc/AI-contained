@@ -184,6 +184,13 @@ def inventory(root, legacy_root):
         path = root / name
         if name == ownership.DIRECTORY:
             continue
+        if name == "diagnostics-v1":
+            from lifecycle import cache_diagnostics
+            try:
+                result["diagnostics"] = cache_diagnostics.report(root)
+            except (OSError,Error,ValueError,TypeError,KeyError,RuntimeError):
+                result["blockers"].append("Unverified diagnostic records retained")
+            continue
         if name in owned_stages and (not name.startswith("apt-resolve-")
                                       or owned_stages[name]["phase"] != "published"
                                       and not os.path.lexists(path / "resolution.json")):

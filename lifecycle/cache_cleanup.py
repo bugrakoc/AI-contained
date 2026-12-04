@@ -310,7 +310,7 @@ def plan(root, query, exists, allow_stopped=(), only_operation=None, discard=())
             "requested_stopped_container_ids": approved,
             "requested_discard_slots": sorted(discard),
             "persistent_data_deletion_authorized": False,
-            "archive_deletion_authorized": False, "activation_authorized": False}
+            "archive_deletion_authorized": False, "image_deletion_authorized": False, "activation_authorized": False}
     if not os.path.lexists(root):
         if discard:
             raise Error("Requested discard slot unavailable")
@@ -337,6 +337,20 @@ def plan(root, query, exists, allow_stopped=(), only_operation=None, discard=())
                 body["actions"].append(dict(action, action="remove-stopped-container", resource=removable))
             else:
                 body["retained"].append(dict(action, reason=reason))
+        # Candidate removal requires its own explicit cache-clean approval.
+        # Do not assume its postcondition when planning stage removal.
+        if only_operation is None and row["kind"].endswith("-build") and row["phase"] != "published":
+            from lifecycle import cache_images
+            try:
+                candidate, reason = cache_images.action(root,row,query,exists)
+                if candidate:
+                    body["actions"].append(dict(action,**candidate))
+                    body["image_deletion_authorized"] = True
+                    continue
+                if reason:
+                    body["retained"].append(dict(action,reason=reason))
+            except (OSError,Error,ValueError,TypeError,KeyError,RuntimeError,AttributeError):
+                body["retained"].append(dict(action,reason="Failed candidate ownership or consumer verification failed"))
         try:
             stage, reason = stage_action(root, row, query, exists, removable, approved)
             if stage:
@@ -421,6 +435,7 @@ def apply_stage(root, row, action, query, exists, allow_stopped=()):
         own.fsync_dir(root)
     if os.path.lexists(stage):
         raise Error("Disposable stage removal not verified")
+    own.fsync_dir(root)
     own.mark_stage_cleanup(root, row, "done")
 
 
@@ -466,6 +481,9 @@ def apply_actions(root, reviewed, query, exists, approved):
             query("container", "rm", cid)
             if exists("container", cid):
                 raise Error("Container removal not verified")
+        elif action["action"] == "remove-failed-candidate":
+            from lifecycle import cache_images
+            cache_images.apply(root,row,{k:v for k,v in action.items() if k not in ("operation_id","record_sha256")},query,exists)
         elif action["action"] == "retire-archive-bundle":
             from lifecycle import cache_eviction
             cache_eviction.apply(root, {k:v for k,v in action.items()
@@ -501,3 +519,4 @@ def finish_new(root, operation, query, exists, show, allow_stopped=()):
     show({"operation": "automatic-disposable-cleanup", "operation_id": operation_id,
           "completed": completed, "cleanup_complete": complete,
           "remaining": remaining, "activation_authorized": False})
+    return complete

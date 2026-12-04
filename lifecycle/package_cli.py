@@ -68,17 +68,27 @@ def run(operation, path, config, *, host_check, query, podman, exists,
     root = ops.cache_path()
     cleanup_scope = {"scope": "newly-owned-disposable-resources-of-this-operation-only",
                      "stopped_external_container_ids": approved,
-                     "archive_deletion_authorized": operation == "build", "image_deletion_authorized": False}
+                     "archive_deletion_authorized": operation == "build", "image_deletion_authorized": False,
+                     "diagnostics": {"structured_only":True,"rotate_count":3,"max_age_days":30,"max_bytes":20971520}}
     if operation == "build":
         cleanup_scope["archive_policy"] = archive_policy
         cleanup_scope["retire_unbuilt_on_failure"] = no_cache
     def cleanup(operation):
-        host_check()
-        if container_exists is None:
-            raise ops.Error("Container existence adapter unavailable")
-        cache_cleanup.finish_new(root, operation, podman,
+        complete=False
+        try:
+            host_check()
+            if container_exists is None:
+                raise ops.Error("Container existence adapter unavailable")
+            complete=cache_cleanup.finish_new(root, operation, podman,
                                  lambda kind, ref: exists(ref) if kind == "image" else container_exists(ref),
                                  show, approved)
+        finally:
+            from lifecycle import cache_diagnostics
+            try:
+                cache_diagnostics.write(root,operation,complete)
+            except Exception:
+                show({"operation":"diagnostic-retention","recorded":False,
+                      "reason":"Diagnostic ownership or rotation could not be verified"})
     if operation == "resolve":
         apt_ops.resolve(root, inspect, ask, show, interactive=interactive,
                         cleanup=cleanup, cleanup_scope=cleanup_scope)
