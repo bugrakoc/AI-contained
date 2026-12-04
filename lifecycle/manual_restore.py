@@ -47,13 +47,14 @@ def read_backup(root, name, plan, context):
     return manifest
 
 
-def restore(root, name, manifest, podman, approved_ids=(), *, run=commands.invoke, nonce=secrets.token_hex):
+def restore(root, name, manifest, podman, approved_ids=(), *, run=commands.invoke, nonce=secrets.token_hex,
+            portable=False):
     """Only write new local named volumes; never touch source volume data."""
     token = nonce(12)
     if not isinstance(token, str) or not mapping.TOKEN.fullmatch(token):
         raise Error("Invalid restore identity")
     targets = {key: "ai-contained-m3-restore-" + token + "-" + key for key in vol.KEYS}
-    mapping.checked(dict(manifest["volumes"], **targets))
+    mapping.checked(dict(manifest["volumes"], **targets), portable=True) if portable else mapping.checked(dict(manifest["volumes"], **targets))
     if set(targets.values()) & set(manifest["volumes"].values()):
         raise Error("Restore target overlaps source")
     directory = cfg.safe_dir(root / name, private=True)
@@ -98,10 +99,11 @@ def restore(root, name, manifest, podman, approved_ids=(), *, run=commands.invok
                                 "verify", path, directory / "archives" / (key + ".tar"), receipt)
             if result != {"inventory_sha256": receipt["inventory_sha256"]}:
                 raise Error("Restored volume inventory changed: " + key)
+        reference = {"installation": manifest["installation"]} if portable else {"transaction": manifest["transaction"]}
         record = {"schema": 1, "backup": name, "backup_sha256": core_build.canonical(manifest),
-                  "transaction": manifest["transaction"], "namespace": namespace,
+                  **reference, "namespace": namespace,
                   "restored_volumes": targets, "active_mapping_changed": False}
-        reg.write(root / ("manual-restore-" + token + ".json"), record)
+        reg.write(root / (("portable-restore-" if portable else "manual-restore-") + token + ".json"), record)
         return record
     except BaseException as error:
         diagnostic.note(error, "Restore aborted; original data untouched by this operation. "
