@@ -92,6 +92,23 @@ def selected_image(podman, image, base):
         raise Error("Selected image is not an Execution package derivative")
 
 
+def package_image(config, registry, observed, base, podman):
+    """Routine builds still derive from the accepted base, not active additions."""
+    if observed.get("single_healthy_deployment") is not True:
+        return base
+    if observed.get("detected_healthy_role") != "new":
+        return base
+    running = preview.normalize_id(podman("container", "inspect", "--format", "{{.Image}}",
+                                          runtime.names_for("new")["execution"]))
+    if running == base:
+        return base
+    _, _, _, selected, _ = baseline(config, registry)
+    if selected != running:
+        raise Error("Running Execution differs from selected image")
+    selected_image(podman, selected, base)
+    return selected
+
+
 def unit_snapshot(config, query, podman, actual, role, images):
     states = {u: query("show", u, "-p", "ActiveState", "--value") for u in tx.OLD + tx.NEW}
     known = quiet.names(podman("ps", "--all", "--format", "{{.Names}}")) & quiet.KNOWN
