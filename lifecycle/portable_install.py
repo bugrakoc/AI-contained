@@ -292,10 +292,17 @@ def volumes_of(value):
 def check_resources(podman, value):
     if vol.namespace_digest(podman) != value["namespace"]:
         raise Error("Rootless namespace changed")
-    from lifecycle import manual_restore
-    for key, name in volumes_of(value).items():
-        label, identity = (LABEL, value["identity"]) if name == VOLUMES[key] else (
-            manual_restore.LABEL, name.split("-")[-2])
+    from lifecycle import manual_restore, portable_data
+    volumes = mapping.checked(volumes_of(value), portable=True)
+    for key, name in volumes.items():
+        if name == VOLUMES[key]:
+            label, identity = LABEL, value["identity"]
+        else:
+            prefix, suffix = portable_data.PREFIX, "-" + key
+            identity = name[len(prefix):-len(suffix)]
+            if not mapping.TOKEN.fullmatch(identity) or name != prefix + identity + suffix:
+                raise Error("Unexpected restored volume name: "+name)
+            label = manual_restore.LABEL
         if podman("volume","inspect","--format",'{{index .Labels "'+label+'"}}',name) != identity:
             raise Error("Volume ownership mismatch: "+name)
     if not set(SECRETS) <= quiet.names(podman("secret","ls","--format","{{.Name}}")):
