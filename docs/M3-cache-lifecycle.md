@@ -523,3 +523,48 @@ failure recovery. Unidentified intermediate builders, candidate
 without exact iidfile, renamed images and interrupted publications
 remain protected. No aggregate quota, no automatic cross-operation
 deletion, no M3.6 changes. Native validation remains pending.
+
+### Native checkpoint 5c — Python default managed disposal and diagnostic recording (2026-12-04)
+
+Operator fast-forwarded to 3bb751163020ee2b26490bff16cc151829754a44
+(implementation ae1001f846090ccd20a57a69a7a8f40ad66422f0).
+Native regression: 438/438 in 10.443s. Initial inventory: four
+verified build receipts, 326822 present historical archive bytes, no
+blockers, unknown entries or unverified stages. The operator used
+default cache options, not --no-cache. Fresh approved Humanize
+4.17.0 acquisition review
+837c3dea28e12d29e6aff891f6f00195f9cfaad5b9d755e61f63c9192dbaf4b9,
+acquisition plan/slot
+6c005d64d6a89d741f748053c6e240ea8ed5b531e04c6bd361388a5008c7b5f0,
+approval envelope
+86bc1f383af04c7e71cfcbe32f955b5746c8fe8997493c8be95e1e2f12b050a2.
+Wheel 133715 bytes, SHA-256
+02d0899527760efe18011944f882df4970943b4cdff7b5a0ba7fed43a576ef98.
+Acquisition e0379b1fbb08d85c91b77e714a18e294 published, complete
+cleanup. Repeated standalone acquire reported cache_hit=true,
+download_required=false, build_authorized=false.
+Build plan
+4504a5327831f025af956c5a1c709253bc2666703273063113f5399cd70877ba,
+approval envelope
+f4051e8457a845c467527d3f187f019b0f6b0791ba5bc83293395a841ca46c23;
+candidate localhost/ai-contained-execution:pkg-v1-ef843514098abae4255aac61,
+immutable image 152c898693f35ff3f3b5f029e8e9dcd27f3676de36043854f457823f57a4b0ea.
+Build 671c565971aad9bb711246a5e28516cd published. Offline build with
+default keep=false, 7 days, 2 GiB; automatic remove-stage and
+remove-archive-bundle completed. Both approvals specified previously
+reviewed stopped DaVinciBox ID; no independent post-state inspection.
+Both operations recorded structured diagnostic entries, total 646
+bytes, count 2, expired_count=0, raw_output_retained=false, each
+phase=published and cleanup_complete=true. Recording passed; native
+rotation/expiry not exercised. Five build receipts verified, two
+managed slots disposed-verified-receipt with zero archive bytes,
+three historical slots preserved with total 326822 bytes. Original
+APT resolution and legacy evidence protected. Final ordinary cleanup
+dry-run empty, no blockers or retained actions, cleanup_complete=true.
+Review/acquisition/build and both approval envelope digests independently
+recalculated from operator JSON and matched. No direct host access,
+candidate runtime smoke or activation; runtime_validated=false.
+Native default Python and APT managed disposal now demonstrated.
+No-cache, keep override, native diagnostic rotation, isolated failed
+candidate probe, explicit retirement/fresh generation and real
+failed-build retry remain open. No repeat default build needed.
