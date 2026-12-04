@@ -141,16 +141,6 @@ def validate(config, root, role, images, volumes, query, podman, preparation,
     active = set(tx.NEW) if role == "new" else quiet.ACTIVE_LEGACY
     inactive = set(tx.OLD + tx.NEW) - active
     ipc = Path(os.environ["XDG_RUNTIME_DIR"]) / ("ai-contained-ipc" if role == "new" else "ai-contained-m2-ipc")
-    def prop(name, field):
-        return podman("container", "inspect", "--format", "{{" + field + "}}", name)
-    def obj(name, field):
-        return json.loads(prop(name, "json " + field))
-    def probe(name, code):
-        # Fixed scripts only, with no credentials in args or output. Keep
-        # failure stderr private, as with other scoped command diagnostics.
-        if name not in names.values() or code not in (CAPS, INTERFACES, WEB):
-            raise Error("Unreviewed runtime probe")
-        return run(("podman", "--remote=false", "exec", name, "python", "-I", "-B", "-c", code), root, 120)
     if mode not in ("cpu","nvidia"):
         raise Error("Unsupported runtime inference mode")
     if protected_volumes is None:
@@ -194,6 +184,26 @@ def validate(config, root, role, images, volumes, query, podman, preparation,
         if set(podman("ps", "--all", "--filter", "network=ai-contained-m1-net", "--format", "{{.Names}}").splitlines()) != {
                 names["inference"], names["webui"]}:
             raise Error("Unexpected live bridge membership")
+    return validate_components(root, role, names, images, volumes, ipc, query, podman,
+                               state_check, mode=mode, run=run, sleep=sleep, clock=clock)
+
+
+def validate_components(root, role, names, images, volumes, ipc, query, podman,
+                        state_check, *, mode, network_name="ai-contained-m1-net",
+                        allow_empty_models=False, run=migration_commands.invoke,
+                        sleep=time.sleep, clock=time.monotonic):
+    """Shared live security and authenticated application probes."""
+    web_probe = WEB.replace(" and len(models)>0", "") if allow_empty_models else WEB
+    def prop(name, field):
+        return podman("container", "inspect", "--format", "{{" + field + "}}", name)
+    def obj(name, field):
+        return json.loads(prop(name, "json " + field))
+    def probe(name, code):
+        # Fixed scripts only, with no credentials in args or output. Keep
+        # failure stderr private, as with other scoped command diagnostics.
+        if name not in names.values() or code not in (CAPS, INTERFACES, web_probe):
+            raise Error("Unreviewed runtime probe")
+        return run(("podman", "--remote=false", "exec", name, "python", "-I", "-B", "-c", code), root, 120)
     state_check()
     deadline = clock() + 360
     while True:
@@ -231,10 +241,10 @@ def validate(config, root, role, images, volumes, query, podman, preparation,
                 raise Error("Execution network isolation failed")
         else:
             ip = "10.203.71.2" if component == "inference" else "10.203.71.3"
-            if not isinstance(networks, dict) or set(networks) != {"ai-contained-m1-net"} or networks["ai-contained-m1-net"].get("IPAddress") != ip:
+            if not isinstance(networks, dict) or set(networks) != {network_name} or networks[network_name].get("IPAddress") != ip:
                 raise Error("Unexpected bridge endpoint: " + component)
     run(("podman", "--remote=false", "exec", names["inference"], "python", "/opt/ai-contained/health.py"), root, 30)
-    if probe(names["webui"], WEB) != "ok":
+    if probe(names["webui"], web_probe) != "ok":
         raise Error("Authenticated application runtime validation failed")
     state_check()
     if any(prop(name, ".State.Health.Status") != "healthy" for name in names.values()):
