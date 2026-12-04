@@ -168,6 +168,7 @@ class MaintenanceTests(unittest.TestCase):
         self.patches = [
             patch.object(m, "review", side_effect=lambda *a: self.value),
             patch.object(m, "baseline", return_value=(self.plan, self.context, self.actual, BASE, None)),
+            patch.object(m, "effective_volumes", return_value=self.plan["source_volumes"]),
             patch.object(m.pub, "inspect", side_effect=lambda _: dict(self.files)),
             patch.object(m.storage, "stopped", return_value=True),
             patch.object(m.storage, "protected_names", return_value={"existing-workspace"}),
