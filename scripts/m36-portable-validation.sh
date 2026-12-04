@@ -145,12 +145,28 @@ for ecosystem,name,version,digest in (
 PY
     for package in humanize tree; do
         section "Fresh $package acquisition and offline build"
-        ./ai-contained packages plan "$directory/$package.json"
+        plan="$(./ai-contained packages plan "$directory/$package.json")"
+        printf '%s\n' "$plan"
+        slot="$(python3 -I -c 'import json,sys; print(json.load(sys.stdin)["plan_sha256"])' <<< "$plan")"
+        [[ "$slot" =~ ^[0-9a-f]{64}$ ]]
         ./ai-contained packages acquire "$directory/$package.json"
         ./ai-contained packages build "$directory/$package.json"
-        ./ai-contained candidates
-        read -r -p "Enter the slot for the newly built $package candidate: " slot
-        [[ "$slot" =~ ^[0-9a-f]{64}$ ]]
+        candidates="$(./ai-contained candidates)"
+        printf '%s\n' "$candidates"
+        # Select only the exact reviewed acquisition plan and expected ecosystem.
+        # The subsequent ACTIVATE approval remains mandatory.
+        python3 -I -c '
+import json,sys
+report=json.load(sys.stdin)
+slot,package=sys.argv[1:]
+ecosystem={"humanize":"python","tree":"apt"}[package]
+rows=[r for r in report["candidates"] if r["slot"]==slot
+      and r["ecosystem"]==ecosystem
+      and r["image_review"]=="local-identity-and-config-verified"]
+if report["blockers"] or len(rows)!=1:
+    raise SystemExit("Expected exact reviewed "+package+" candidate; refusing activation")
+print("Selected exact "+package+" candidate:",slot)
+' "$slot" "$package" <<< "$candidates"
         ./ai-contained activate "$slot" --apply
         if [[ "$package" == humanize ]]; then
             [[ "$(podman exec ai-contained-execution /opt/ai-contained/packages-v1/bin/python -I -c 'import humanize; print(humanize.intcomma(12345))')" == "12,345" ]]
