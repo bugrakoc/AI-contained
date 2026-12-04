@@ -61,7 +61,9 @@ host)
     podman --version
     systemctl --version | head -n 1
     getenforce
-    podman info --format 'rootless={{.Host.Security.Rootless}} cgroups={{.Host.CgroupVersion}} driver={{.Store.GraphDriverName}}'
+    podman info --format 'rootless={{.Host.Security.Rootless}} driver={{.Store.GraphDriverName}}'
+    printf 'cgroup filesystem: '
+    stat -fc %T /sys/fs/cgroup
     test -x /usr/lib/systemd/system-generators/podman-system-generator
     systemctl --user show-environment >/dev/null
     test -n "${XDG_RUNTIME_DIR:-}"
