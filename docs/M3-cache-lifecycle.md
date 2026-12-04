@@ -587,3 +587,46 @@ Native removal is not yet validated.
 ### Native local repository digest correction
 
 439/439 native tests passed (10.418s) at 21d7bc220a442da21af1efe1ce86f68b083d654e; corresponding CI run 47395246256 succeeded. The template now works, but the native read-only preview still refused the candidate because Podman reported the synthesized local manifest reference localhost/ai-contained-execution@sha256:505ffb0101a56feffa8db370e12e25b395cbace90bc7dbd96bb8388612b5c58f. The inspected image ID, sole candidate tag, operation ID, plan digest and component label exactly matched the isolated probe. Accept an absent/empty digest list or exactly one well-formed SHA-256 manifest reference in the sole candidate's repository. Foreign, malformed, duplicate and multiple digest references remain protected. The complete metadata is still hashed into the reviewed action; changed digests invalidate approval. Manifest digest is not image identity or provenance. All iidfile, receipt, ownership, sole-tag, consumer and nonforced --no-prune removal requirements remain in effect. No native deletion has yet occurred. Reuse the existing probe.
+
+### Native failed-candidate cleanup gate passed (2026-12-04)
+
+Exact implementation 8fc8764ae1eab1b60db9c52d7e3651cf2bcdffa0:
+442/442 Fedora tests in 10.316s; 442/442 CI tests in 16.719s
+(run 47398459920, job 145270154040). Both native Podman inspection
+compatibility corrections validated using the original isolated
+FROM-only probe, without rebuilding. Probe operation
+ec9271961b635f3e716283e79d6b9f99, phase returned, candidate
+localhost/ai-contained-execution:pkg-v1-f10a9823e09bb3805f613071,
+image 23ceabe71b887480c9c08317f5dabe13c326f51c0702b687f6c9632c2ceb0888.
+Image cleanup preview and approved plan matched
+0c1d73683a0d1196820ddc506c1bd94c013c8230e0d1175c171a76c23a425706;
+exact remove-failed-candidate completed and absence checked by CLI.
+No stage deletion under that approval: overlapping external bind
+consumer correctly blocked it. Separate stage preview and approval
+92d7623e009f3bc6edb668636c0fd74732de34c1beb5e14f20365adef8bcd450
+matched; digest independently recalculated from supplied JSON.
+Four-entry stage snapshot
+4c1c7be7180794bf6c0212ff89708508fca3cc82061a653403ab023bd617be2c,
+identity [53,20108], unchanged. Explicit stopped DaVinciBox full ID
+482a77d23a9065ac5fe70c782fd83a7f6e24810fe6d2c967565a9848739ca76c
+verified exited, PID 0, no restart, overlapping / and /tmp.
+Exact remove-stage completed; cleanup_complete=true, remaining
+actions/retained/blockers empty. Final isolated inventory:
+stage-cleaned, stage_cleanup=done, phase returned (no publication
+or resumed operation), journal digest
+88b729e72d18dd21675bcb9cf75849eb626828e756e6acabf7516fa75ef0e77c,
+zero slots, zero archive bytes, no unknown entries or unverified
+stages, final ordinary dry-run cleanup_complete=true.
+Independent operator post-check confirmed davincibox Status=exited
+RestartPolicy=no. Normal cache inventory still has five verified
+build receipts, two disposed managed slots, three historical bundles
+totalling 326822 bytes, protected resolution/legacy evidence, two
+diagnostics totalling 646 bytes, zero blockers, unknown entries
+or unverified stages. No persistent or archive deletion authorized
+during either probe cleanup; no activation. Native gate for exact
+unpublished candidate removal and separate stage removal passed.
+Evidence from operator logs, not direct host inspection. Synthetic
+post-build abort does not demonstrate actual package build failure
+retry; no-cache, keep override, retirement/fresh generation and
+diagnostic rotation native gates remain. Unknown intermediate
+builders remain protected. M3.6 not started.
