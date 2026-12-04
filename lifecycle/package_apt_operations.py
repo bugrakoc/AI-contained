@@ -28,9 +28,11 @@ def inputs():
 def acquisition_plan(value,evidence,observed,source=inputs):
     state=package_state.mode(observed)
     apt.exact_rows(value)
-    review=package_review.plan_report(value,evidence,inputs=source)
+    binding=package_state.binding(observed)
+    review=package_review.plan_report(value,evidence,inputs=source,
+        **({"expected_base":binding["installation"]["base"]} if "installation" in binding else {}))
     return common.seal({"schema":1,"operation":"apt-acquisition-v1",
-        "review":review,"transaction":observed["transaction"],"deployment_state":state,
+        "review":review,**binding,"deployment_state":state,
         "acquisition":{"network":"pasta","pull":"never","archive_limit_bytes":apt.MAX_BYTES,
             "sources":["https://deb.debian.org/debian trixie main",
                        "https://deb.debian.org/debian trixie-updates main",
@@ -51,16 +53,12 @@ def resolution_plan(value,evidence,observed,source=inputs):
                 (not apt.VERSION.fullmatch(version) or version.endswith(("+","-"))
                  or version.count(":")>1))):
             raise Error("Unsupported APT resolution selection")
-    image,digest=adoption_preview.REVIEWED["execution"]
-    component=evidence.get("components",{}).get("execution",{})
-    if (evidence.get("local_execution_identity_matches") is not True or
-            (component.get("image_id"),component.get("plan_sha256"),component.get("platform"))!=
-            (image,digest,"linux/amd64")):
-        raise Error("Reviewed Execution base evidence required")
+    binding=package_state.binding(observed)
+    base=package_review.evidence_base(evidence,binding["installation"]["base"] if "installation" in binding else None)
     return common.seal({"schema":1,"operation":"apt-metadata-resolution-v1",
-        "request":request,"base":{"image_id":image,"plan_sha256":digest,"platform":"linux/amd64"},
+        "request":request,"base":base,
         "base_evidence_sha256":core_build.canonical(evidence),"inputs":source(),
-        "transaction":observed["transaction"],"deployment_state":state,"network":"pasta","pull":"never",
+        **binding,"deployment_state":state,"network":"pasta","pull":"never",
         "sources":["https://deb.debian.org/debian trixie main",
                    "https://deb.debian.org/debian trixie-updates main",
                    "https://deb.debian.org/debian-security trixie-security main"],
