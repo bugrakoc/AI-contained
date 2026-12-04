@@ -147,51 +147,56 @@ def run(current, podman, exists, ask, show, *, apply=False,
     with lock():
         if current() != reviewed:
             raise Error("Candidate qualification plan changed after approval")
-        identity = nonce(16)
-        if not isinstance(identity, str) or len(identity) != 32 or any(c not in "0123456789abcdef" for c in identity):
-            raise Error("Invalid qualification identity")
-        name = PREFIX + identity
-        if exists(name):
-            raise Error("Disposable container name collision")
-        script = (ROOT / PROBE).read_bytes()
-        if preview.digest(script) != reviewed["probe_sha256"]:
-            raise Error("Qualification probe changed")
-        image = reviewed["candidate"]["image_id"]
-        cid = None
+        return smoke(reviewed, podman, exists, show, runner=runner, nonce=nonce)
+
+
+def smoke(reviewed, podman, exists, show, *, runner=start, nonce=secrets.token_hex):
+    """Run a fixed probe inside an already explicitly approved, locked operation."""
+    identity = nonce(16)
+    if not isinstance(identity, str) or len(identity) != 32 or any(c not in "0123456789abcdef" for c in identity):
+        raise Error("Invalid qualification identity")
+    name = PREFIX + identity
+    if exists(name):
+        raise Error("Disposable container name collision")
+    script = (ROOT / PROBE).read_bytes()
+    if preview.digest(script) != reviewed["probe_sha256"]:
+        raise Error("Qualification probe changed")
+    image = reviewed["candidate"]["image_id"]
+    cid = None
+    try:
+        cid = podman("create", *FLAGS, "--name", name, "--label", LABEL + "=" + identity,
+                     image, "-I", "-B", "-c", script.decode("utf-8"),
+                     reviewed["candidate"]["ecosystem"], json.dumps(reviewed["lock"]))
+        if not package_review.HASH.fullmatch(cid):
+            cid = None
+            raise Error("Disposable container identity unavailable")
+        state = inspect(podman, cid, name, image, identity)
+        if state["Status"] not in ("created", "configured") or state["Running"] is not False:
+            raise Error("Disposable container is not safely stopped")
+        code = runner(cid)
+        state = inspect(podman, cid, name, image, identity)
+        if (state["Status"] not in ("exited", "stopped") or state["Running"] is not False
+                or type(state["ExitCode"]) is not int or state["ExitCode"] != code):
+            raise Error("Disposable probe completion unverified")
+    except BaseException as error:
         try:
-            cid = podman("create", *FLAGS, "--name", name, "--label", LABEL + "=" + identity,
-                         image, "-I", "-B", "-c", script.decode("utf-8"),
-                         reviewed["candidate"]["ecosystem"], json.dumps(reviewed["lock"]))
-            if not package_review.HASH.fullmatch(cid):
-                cid = None
-                raise Error("Disposable container identity unavailable")
-            state = inspect(podman, cid, name, image, identity)
-            if state["Status"] not in ("created", "configured") or state["Running"] is not False:
-                raise Error("Disposable container is not safely stopped")
-            code = runner(cid)
-            state = inspect(podman, cid, name, image, identity)
-            if (state["Status"] not in ("exited", "stopped") or state["Running"] is not False
-                    or type(state["ExitCode"]) is not int or state["ExitCode"] != code):
-                raise Error("Disposable probe completion unverified")
-        except BaseException as error:
-            try:
-                if cid is not None:
-                    remove(podman, exists, cid, name, image, identity)
-                elif exists(name):
-                    raise Error("Unknown disposable container identity")
-            except BaseException:
-                diagnostic.note(error, "Disposable cleanup unverified: " + name +
-                                "; inspect manually; no recovery journal blocks a fresh retry")
-            raise
-        try:
-            remove(podman, exists, cid, name, image, identity)
-        except BaseException as error:
-            diagnostic.note(error, "Disposable cleanup unverified: " + name + "; inspect manually")
-            raise
-        show({"schema": 1, "operation": "disposable-candidate-smoke",
-              "image_id": image, "build_plan_sha256": reviewed["candidate"]["build_plan_sha256"],
-              "container_id": cid, "container_removed": True,
-              "outcome": "passed" if code == 0 else "failed",
-              "scope": reviewed["scope"], "runtime_validated": False,
-              "activation_authorized": False, "independent_attestation": False})
-        return 0 if code == 0 else 1
+            if cid is not None:
+                remove(podman, exists, cid, name, image, identity)
+            elif exists(name):
+                raise Error("Unknown disposable container identity")
+        except BaseException:
+            diagnostic.note(error, "Disposable cleanup unverified: " + name +
+                            "; inspect manually; no recovery journal blocks a fresh retry")
+        raise
+    try:
+        remove(podman, exists, cid, name, image, identity)
+    except BaseException as error:
+        diagnostic.note(error, "Disposable cleanup unverified: " + name + "; inspect manually")
+        raise
+    show({"schema": 1, "operation": "disposable-candidate-smoke",
+          "image_id": image, "build_plan_sha256": reviewed["candidate"]["build_plan_sha256"],
+          "container_id": cid, "container_removed": True,
+          "outcome": "passed" if code == 0 else "failed",
+          "scope": reviewed["scope"], "runtime_validated": False,
+          "activation_authorized": False, "independent_attestation": False})
+    return 0 if code == 0 else 1
