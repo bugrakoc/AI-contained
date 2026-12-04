@@ -18,7 +18,7 @@ FLAGS = ("--pull=never", "--network=none", "--read-only", "--image-volume=ignore
          "--cap-drop=all", "--security-opt=no-new-privileges", "--http-proxy=false",
          "--env-host=false", "--user=1001:0", "--init", "--memory=2g",
          "--memory-swap=2g", "--pids-limit=128", "--pid=private", "--ipc=private",
-         "--uts=private", "--restart=no", "--no-healthcheck", "--log-driver=none",
+         "--uts=private", "--cgroupns=private", "--restart=no", "--no-healthcheck", "--log-driver=none",
          "--tmpfs", "/home/user:rw,nosuid,nodev,noexec,size=256m,mode=1777",
          "--entrypoint", "python")
 PROBE = "lifecycle/candidate_probe.py"
@@ -27,7 +27,11 @@ PROBE = "lifecycle/candidate_probe.py"
 def source_hashes():
     return {p: preview.digest((ROOT / p).read_bytes()) for p in (
         PROBE, "lifecycle/candidate_qualification.py", "lifecycle/candidate_review.py",
-        "ai-contained")}
+        "ai-contained", "lifecycle/cache_inventory.py", "lifecycle/cache_ownership.py",
+        "lifecycle/package_operations.py", "lifecycle/package_review.py",
+        "lifecycle/package_state.py", "lifecycle/build_evidence.py", "lifecycle/core_build.py",
+        "lifecycle/migration_config.py", "lifecycle/migration_registry.py",
+        "lifecycle/migration_status.py", "lifecycle/migration_diagnostics.py", "lifecycle/preview.py")}
 
 
 def plan(slot, root, legacy_root, observed, query, podman):
@@ -95,9 +99,15 @@ def inspect(podman, cid, name, image, identity):
                    ("/home/user", "/tmp", "/run", "/var/tmp") for m in mounts)
             or host.get("Binds") or host.get("Devices") or host.get("DeviceRequests")
             or host.get("PortBindings") or host.get("VolumesFrom")
+            or host.get("Memory") != 2 * 1024**3 or host.get("MemorySwap") != 2 * 1024**3
+            or host.get("PidsLimit") != 128
+            or (host.get("RestartPolicy") or {}).get("Name") not in ("", "no")
+            or host.get("PublishAllPorts")
+            or set((host.get("Tmpfs") or {})) - {"/home/user", "/tmp", "/run", "/var/tmp"}
             or host["NetworkMode"] != "none" or host["Privileged"] is not False
             or host["ReadonlyRootfs"] is not True
             or "no-new-privileges" not in (host["SecurityOpt"] or [])
+            or any("unconfined" in opt or opt == "label=disable" for opt in (host["SecurityOpt"] or []))
             or any(host.get(k) == "host" for k in ("PidMode", "IpcMode", "UTSMode", "UsernsMode"))
             or not item.get("ProcessLabel") or "container_t:" not in item["ProcessLabel"]):
         raise Error("Disposable container isolation differs; do not start")
@@ -106,11 +116,10 @@ def inspect(podman, cid, name, image, identity):
     return item["State"]
 
 
-def prepare_directory(root, identity):
+def verify_history(root, exists):
     cfg.safe_dir(root.parent, private=True)
     if not os.path.lexists(root):
-        root.mkdir(mode=0o700)
-        cfg.sync_dir(root.parent)
+        return
     cfg.safe_dir(root, private=True)
     # Incomplete attempts are retained, not replayed or overwritten.
     with os.scandir(root) as entries:
@@ -122,19 +131,47 @@ def prepare_directory(root, identity):
             directory = cfg.safe_dir(root / entry.name, private=True)
             if not os.path.lexists(directory / "terminal.json"):
                 raise Error("Unresolved qualification attempt: " + entry.name)
+            if {p.name for p in directory.iterdir()} != {"intent.json", "container.json", "terminal.json"}:
+                raise Error("Unexpected qualification journal layout")
             terminal = registry.read(directory / "terminal.json")
             intent = registry.read(directory / "intent.json")
-            if (terminal.get("attempt") != entry.name or intent.get("attempt") != entry.name
-                    or terminal.get("plan_sha256") != intent["plan"]["plan_sha256"]
-                    or terminal.get("container_removed") is not True
-                    or terminal.get("activation_authorized") is not False
-                    or terminal.get("outcome") not in ("passed", "failed")):
+            container = registry.read(directory / "container.json")
+            if (set(intent) != {"schema", "attempt", "container", "plan"}
+                    or type(intent["schema"]) is not int or intent["schema"] != 1
+                    or intent["attempt"] != entry.name or intent["container"] != PREFIX + entry.name
+                    or set(container) != {"schema", "attempt", "id"}
+                    or type(container["schema"]) is not int or container["schema"] != 1
+                    or container["attempt"] != entry.name
+                    or not isinstance(container["id"], str) or not package_review.HASH.fullmatch(container["id"])):
+                raise Error("Unverified qualification intent or container record")
+            plan = intent["plan"]
+            cache_inventory.checked_digest(plan)
+            expected = terminal_record(entry.name, plan, container["id"], terminal.get("outcome"))
+            if terminal != expected:
                 raise Error("Unverified qualification terminal record")
-            cache_inventory.checked_digest(intent["plan"])
-            body = dict(terminal)
-            digest = body.pop("receipt_sha256", None)
-            if core_build.canonical(body) != digest:
-                raise Error("Qualification terminal digest mismatch")
+            if exists(container["id"]) or exists(intent["container"]):
+                raise Error("Recorded disposable container still present")
+
+
+def terminal_record(identity, plan, cid, outcome):
+    if outcome not in ("passed", "failed"):
+        raise Error("Invalid qualification outcome")
+    receipt = {"schema": 1, "attempt": identity, "plan_sha256": plan["plan_sha256"],
+               "image_id": plan["candidate"]["image_id"],
+               "build_plan_sha256": plan["candidate"]["build_plan_sha256"],
+               "container_id": cid, "container_removed": True,
+               "outcome": outcome, "scope": plan["scope"], "runtime_validated": False,
+               "activation_authorized": False, "independent_attestation": False}
+    receipt["receipt_sha256"] = core_build.canonical(receipt)
+    return receipt
+
+
+def prepare_directory(root, identity, exists):
+    verify_history(root, exists)
+    if not os.path.lexists(root):
+        root.mkdir(mode=0o700)
+        cfg.sync_dir(root.parent)
+    cfg.safe_dir(root, private=True)
     directory = root / identity
     directory.mkdir(mode=0o700)
     cfg.sync_dir(root)
@@ -145,6 +182,7 @@ def run(current, journal_root, podman, exists, ask, show, *, apply=False,
         interactive=False, lock=diagnostic.lock_runtime, runner=start,
         nonce=secrets.token_hex):
     with lock():
+        verify_history(journal_root, exists)
         reviewed = current()
     if not apply:
         show(reviewed)
@@ -162,7 +200,7 @@ def run(current, journal_root, podman, exists, ask, show, *, apply=False,
         script = (ROOT / PROBE).read_bytes()
         if preview.digest(script) != reviewed["sources"][PROBE]:
             raise Error("Qualification probe changed")
-        directory = prepare_directory(journal_root, identity)
+        directory = prepare_directory(journal_root, identity, exists)
         registry.write(directory / "intent.json", {"schema": 1, "attempt": identity,
                                                      "container": name, "plan": reviewed})
         image = reviewed["candidate"]["image_id"]
@@ -190,13 +228,7 @@ def run(current, journal_root, podman, exists, ask, show, *, apply=False,
                 raise Error("Disposable container removal unverified")
             if current() != reviewed:
                 raise Error("Qualification inputs changed after probe")
-            receipt = {"schema": 1, "attempt": identity, "plan_sha256": reviewed["plan_sha256"],
-                       "image_id": image, "build_plan_sha256": reviewed["candidate"]["build_plan_sha256"],
-                       "container_id": cid, "container_removed": True,
-                       "outcome": "passed" if code == 0 else "failed",
-                       "scope": reviewed["scope"], "runtime_validated": False,
-                       "activation_authorized": False, "independent_attestation": False}
-            receipt["receipt_sha256"] = core_build.canonical(receipt)
+            receipt = terminal_record(identity, reviewed, cid, "passed" if code == 0 else "failed")
             registry.write(directory / "terminal.json", receipt)
             show(receipt)
             return 0 if code == 0 else 1
