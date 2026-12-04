@@ -344,24 +344,22 @@ def main(argv=None):
             from lifecycle import candidate_review, migration_diagnostics, migration_registry, migration_status
             from lifecycle import package_operations
             host(run)
-            base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
-            if not base.is_absolute():
-                raise PreflightError("XDG_DATA_HOME must be absolute")
-            registered = migration_registry.Registry(base / "ai-contained/backups/migration-transactions")
-            query = lambda *a: checked(run, "systemctl", "--user", *a)
             local = lambda *a: podman(run, *a)
             if args.command == "qualify":
                 from lifecycle import candidate_qualification
                 def current():
                     host(run)
-                    observed = migration_status.report(config, registered, query, local)
-                    return candidate_qualification.plan(args.slot, package_operations.cache_path(),
-                        execution_build.cache_path(), observed, query, local)
+                    return candidate_qualification.plan(args.slot, package_operations.cache_path(), local)
                 return candidate_qualification.run(current,
                     local, lambda name: exists(run, "container", name),
                     lambda phrase: input("Type QUALIFY to approve this disposable smoke test: "),
                     lambda data: print(json.dumps(data, indent=2, sort_keys=True), flush=True),
                     apply=args.apply, interactive=sys.stdin.isatty() and sys.stdout.isatty() and sys.stderr.isatty())
+            base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+            if not base.is_absolute():
+                raise PreflightError("XDG_DATA_HOME must be absolute")
+            registered = migration_registry.Registry(base / "ai-contained/backups/migration-transactions")
+            query = lambda *a: checked(run, "systemctl", "--user", *a)
             with migration_diagnostics.lock_runtime():
                 observed = migration_status.report(config, registered, query, local)
                 result = candidate_review.report(package_operations.cache_path(),
