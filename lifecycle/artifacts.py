@@ -29,7 +29,7 @@ def private_directory(path):
     return cfg.safe_dir(path, private=True)
 
 
-def validate_record(record, podman):
+def validate_record_metadata(record):
     fields = {"schema", "kind", "plan", "output_image_id", "platform",
               "runtime_validated", "independent_attestation", "deployment_authorized"}
     if (not isinstance(record, dict) or set(record) != fields
@@ -38,6 +38,8 @@ def validate_record(record, podman):
             or any(record[k] is not False for k in ("runtime_validated", "independent_attestation", "deployment_authorized"))):
         raise Error("Invalid local build receipt")
     plan = record["plan"]
+    if not isinstance(plan, dict):
+        raise Error("Invalid offline build plan")
     component = plan.get("component")
     image = record["output_image_id"]
     digest = plan.get("plan_sha256")
@@ -46,11 +48,20 @@ def validate_record(record, podman):
             or plan.get("operation") != ("offline-execution-build" if component == "execution" else "offline-core-build")
             or plan.get("pull") != "never" or plan.get("network") != "none" or plan.get("deploy") is not False):
         raise Error("Invalid offline build plan")
-    base = plan["acquisition"]["base"] if component == "execution" else plan["base"]
+    acquisition = plan.get("acquisition") if component == "execution" else plan
+    base = acquisition.get("base") if isinstance(acquisition, dict) else None
+    if not isinstance(base, dict):
+        raise Error("Missing build base")
     # The recorded digest is immutable; future reviewed lock revisions can
     # differ from today's pins. At publication require the current pin.
     if not isinstance(base.get("reference"), str) or "@sha256:" not in base["reference"]:
         raise Error("Build base is not digest pinned")
+    return component, image
+
+
+def validate_record(record, podman):
+    component, image = validate_record_metadata(record)
+    digest = record["plan"]["plan_sha256"]
     info = core_build.image_info(podman, image)
     labels = __import__("json").loads(podman("image", "inspect", "--format", "{{json .Labels}}", image))
     if ((preview.normalize_id(info["id"]), info["os"], info["arch"]) != (image, "linux", "amd64")
