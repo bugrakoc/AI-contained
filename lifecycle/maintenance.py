@@ -152,14 +152,28 @@ def unit_snapshot(config, query, podman, actual, role, images):
     return "degraded"
 
 
+def check_prerequisites(context, operation, podman, system_query):
+    # Storage ownership is relevant to every operation; GPU availability
+    # is not a prerequisite for safely stopping or archiving data.
+    if vol.namespace_digest(podman) != context["namespace"]:
+        raise Error("Rootless Podman UID/GID namespace mapping differs from accepted deployment")
+    if operation in ("stop", "backup"):
+        return
+    hardware, blockers = install_checks.hardware(system_query, context["mode"])
+    if blockers:
+        fields = ("cdi_all", "host_gpu_detected", "temporary_xserver_permission_on",
+                  "broad_devices_permission_off")
+        failed = [key for key in fields if hardware.get(key) is False]
+        raise Error("NVIDIA startup prerequisites not satisfied: " +
+                    (", ".join(failed) if failed else "; ".join(blockers)))
+
+
 def review(config, registry, operation, slot, cache_root, query, podman, system_query):
     plan, context, actual, image, previous = baseline(config, registry)
     role = guard.verify(config)
     if role not in ("new", None):
         raise Error("Legacy role permitted; use migration tools")
-    if (vol.namespace_digest(podman) != context["namespace"]
-            or install_checks.hardware(system_query, context["mode"])[1]):
-        raise Error("Host namespace or hardware prerequisites changed")
+    check_prerequisites(context, operation, podman, system_query)
     if not set(context["secret_names"]) <= quiet.names(podman("secret", "ls", "--format", "{{.Name}}")):
         raise Error("Retained secret identities missing")
     if not set(plan["source_volumes"].values()) <= quiet.names(podman("volume", "ls", "--format", "{{.Name}}")):
