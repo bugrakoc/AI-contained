@@ -292,3 +292,56 @@ deletion, archive/receipt separation, cache overrides, failed image
 and external builder removal remain open; this is not final M3.5.
 
 Exact checkpoint 3b/4a implementation CI: [414/414 tests](https://github.com/bugrakoc/AI-contained/actions/runs/47207734478), 21.753s at 772b3b99093166fa720f4d136ceb262d6095102b. All 405 previous regressions retained; 9 new tests cover both ecosystems' exact hits, corrupt/expired/unknown ownership refusal, source/transaction mismatch, known failure cleanup isolated from older stages, uncertain interruption preservation, fresh build approval and context cleanup, and preservation of original failure when cleanup is unavailable. Native gate: regression, historical status, a separately approved new exact Humanize acquisition, repeat acquire (read-only verified cache hit, no network/download approval), build-plan, fresh explicitly approved offline build, automatic context cleanup result, final inventory. Existing validated M3.4 slots are not reused across the new source hash. Use the normal cache root to keep historical reviewed base evidence accessible. If a broad external bind consumer is present, explicitly provide its full stopped ID on the mutating package commands and keep it stopped. Do not activate the candidate. APT equivalent native test and retention/receipt separation remain subsequent gates. No actual acquisition or build by repository author; operator approval required.
+
+### Native checkpoint 3b/4a — Python exact cache hit and automatic cleanup passed (2026-12-04)
+
+Operator fast-forwarded to dcc2cd1a657e153ebc3649f43473c974d3aa9a74
+(implementation 772b3b99093166fa720f4d136ceb262d6095102b).
+All 414 Fedora regression tests passed in 10.222s; pre-test inventory
+had no operations, blockers, unknown entries or unverified stages and
+193107 historical archive bytes. Historical Execution evidence, both
+M3.4 package slots and APT resolution remained protected.
+
+Humanize 4.17.0 was acquired with explicit operator approval while
+the reviewed M3 deployment was stopped. Exact review plan
+b53559a6ea8dcf677aa4ad67fa4a3cbb41e9a188a162cfbcdc962121593e44c4;
+acquisition plan and slot
+efd5728dcaa86f8d9f6ad2d708b865eeb6429f22f9baea9bd24971391060e853;
+approval envelope
+7d51ac93bfdcd0b64e7fe7d7694de4550c08e3f8bc30f50a66c2f951d8051f9c.
+Wheel humanize-4.17.0-py3-none-any.whl, 133715 bytes, SHA-256
+02d0899527760efe18011944f882df4970943b4cdff7b5a0ba7fed43a576ef98.
+Acquisition operation 922701f07c5c99770a5d98873ce27713 published;
+automatic cleanup complete, no disposable actions remained. The
+repeated identical acquire returned cache_hit=true, download_required=false,
+build_authorized=false, without another prompt or download.
+Acquisition record SHA-256
+69e87f0addfc398453771fdd463443b6f6f6f0d129bc94ee44af0cf897518ff3.
+
+Build preview and explicitly approved offline build matched plan
+49d4298c56c9678cc76699dc1a0264c99e8c1cc334cc8999be354c51dc4997ff;
+approval envelope
+9bf24d8b977c60baf5dc3a572d4512bbd7e43c368c67f8dcb8733530d8cec68d.
+Cache report matched repeated acquisition, network=none, pull=never.
+Candidate localhost/ai-contained-execution:pkg-v1-dd194f872119b9a8b42d0f15,
+immutable image f6591eaeb44bb6755622df97c3ab3a7ad90b8219cd1de95f9f4bfd9dbf270a6c.
+Build operation c687f0e3367c917c54a23ac86591d7df published; automatic
+remove-stage completed with stage_cleanup=done, observation=stage-cleaned,
+remaining actions, blockers and retained empty. Both operation approvals
+specified the same previously reviewed stopped DaVinciBox full ID.
+No separate DaVinciBox post-state inspection supplied in this batch.
+Final inventory: three verified slots and build records, original APT
+resolution verified, legacy evidence protected, 326822 archive bytes,
+zero unknown entries, unresolved stages or blockers. Final ordinary
+cleanup dry-run without stopped-ID exceptions: no actions, no retained
+resources, no blockers, cleanup_complete=true. Review/acquisition/build
+and approval envelope digests independently recalculated from operator
+JSON and matched. Native evidence is operator-supplied output, not direct
+independent access to filesystem or image bytes. New image receipt
+runtime_validated=false, independent_attestation=false, activation_authorized=false;
+no candidate runtime smoke or activation in this batch.
+Python native happy-path gate passed. Actual failed-build retry and
+APT equivalent native path not yet tested; synthetic CI tests passed.
+Successful archive retention currently intentional pending next checkpoint.
+Keep all historical artifacts and this new evidence. No repeat Python
+acquisition/build needed at this revision. M3.5 remains open.
