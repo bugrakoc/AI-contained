@@ -47,10 +47,10 @@ def read_backup(root, name, plan, context):
     return manifest
 
 
-def restore(root, name, manifest, podman, *, run=commands.invoke, nonce=secrets.token_hex):
+def restore(root, name, manifest, podman, approved_ids=(), *, run=commands.invoke, nonce=secrets.token_hex):
     """Only write new local named volumes; never touch source volume data."""
     token = nonce(12)
-    if not mapping.TOKEN.fullmatch(token):
+    if not isinstance(token, str) or not mapping.TOKEN.fullmatch(token):
         raise Error("Invalid restore identity")
     targets = {key: "ai-contained-m3-restore-" + token + "-" + key for key in vol.KEYS}
     mapping.checked(dict(manifest["volumes"], **targets))
@@ -80,7 +80,7 @@ def restore(root, name, manifest, podman, *, run=commands.invoke, nonce=secrets.
             receipt = manifest["archives"][key]
             if probe["available_bytes"] < receipt["logical_bytes"] + vol.bp.RESERVE:
                 raise Error("Insufficient restore space")
-            rollback.no_target_consumers(podman, set(targets.values()), [])
+            rollback.no_target_consumers(podman, set(targets.values()), approved_ids)
             result = vol.worker(lambda *args: run(("podman", "--remote=false", *args), root, 1800),
                                 "restore", path, directory / "archives" / (key + ".tar"), receipt)
             if result != {"inventory_sha256": receipt["inventory_sha256"]}:
@@ -92,7 +92,7 @@ def restore(root, name, manifest, podman, *, run=commands.invoke, nonce=secrets.
             if podman("volume", "inspect", "--format", '{{index .Labels "' + LABEL + '"}}', target) != token:
                 raise Error("Restored volume ownership changed")
             path, _ = vol.path_for(podman, target)
-            rollback.no_target_consumers(podman, set(targets.values()), [])
+            rollback.no_target_consumers(podman, set(targets.values()), approved_ids)
             receipt = manifest["archives"][key]
             result = vol.worker(lambda *args: run(("podman", "--remote=false", *args), root, 1800),
                                 "verify", path, directory / "archives" / (key + ".tar"), receipt)
@@ -122,16 +122,16 @@ def run(config, registry, name, podman, host_check, ask, show, *,
         return ops.seal({"schema": 1, "operation": "restore", "backup": name,
                          "backup_sha256": core_build.canonical(manifest),
                          "archives": manifest["archives"], "target": "fresh named volumes",
-                         "active_mapping_changed": False, "persistent_data_deletion": False}), manifest
+                         "active_mapping_changed": False, "persistent_data_deletion": False}), manifest, context["approved_ids"]
     with lock():
-        reviewed, manifest = current()
+        reviewed, manifest, approved_ids = current()
     if not apply:
         show(reviewed)
         return 0
     ops.approve(reviewed, "RESTORE", ask, show, interactive=interactive)
     with lock():
-        if current() != (reviewed, manifest):
+        if current() != (reviewed, manifest, approved_ids):
             raise Error("Backup changed after approval")
-        result = restore(root, name, manifest, podman)
+        result = restore(root, name, manifest, podman, approved_ids)
         show(dict(result, operation="restore", outcome="passed", deployment_changes=False))
     return 0
