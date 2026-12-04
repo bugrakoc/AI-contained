@@ -372,27 +372,34 @@ def read_installation(root, config, podman, *, allow_detached=False):
 
 
 def routine(root,config,operation,query,podman,system_query,host_check,ask,show, *,
-            component=None,image=None,apply=False,interactive=False,lock=diagnostic.lock_runtime,run=commands.invoke):
-    if operation not in ("status","start","stop","repair","backup","update","rollback-image"):
+            component=None,image=None,slot=None,apply=False,interactive=False,lock=diagnostic.lock_runtime,run=commands.invoke):
+    if operation not in ("status","start","stop","repair","backup","update","rollback-image","select-restore"):
         raise Error("Unsupported portable lifecycle operation")
     if apply and not interactive:
         raise Error("Interactive operator approval required")
     def current():
         host_check()
-        value=read_installation(root,config,podman)
-        verify_loaded(config,value,query)
+        from lifecycle import portable_data
+        value=read_installation(root,config,podman,allow_detached=operation=="status")
+        configuration_state=portable_data.detached_state(config,value)
+        if configuration_state=="installed":
+            verify_loaded(config,value,query)
         state=snapshot(podman,query,value)
         if operation=="start" and state!="stopped":
             raise Error("Start requires a stopped deployment; use repair")
-        if operation in ("start","repair","update","rollback-image") and install_checks.hardware(system_query,value["mode"])[1]:
+        if operation in ("start","repair","update","rollback-image","select-restore") and install_checks.hardware(system_query,value["mode"])[1]:
             raise Error("Startup hardware prerequisites not satisfied")
         desired = value
         if operation in ("update","rollback-image"):
             if state != "active" and operation == "update":
                 raise Error("Update requires a healthy current deployment")
             desired = replace_image(root,value,component,image,operation,podman)
+        elif operation=="select-restore":
+            desired=portable_data.selection(root,config,value,slot,podman)
         return ops.seal({"schema":1,"operation":operation,"deployment_state":state,
                          "images":value["images"],"target_images":desired["images"],
+                         "configuration_state":configuration_state,"startup_permitted":permit_state(config),
+                         "volumes":volumes_of(value),"target_volumes":volumes_of(desired),
                          "previous_images":desired["previous"],
                          "configuration_sha256":core_build.canonical(value),
                          "backup_before_switch":operation in ("update","rollback-image"),
@@ -406,6 +413,7 @@ def routine(root,config,operation,query,podman,system_query,host_check,ask,show,
     with lock():
         if current()!=(reviewed,value,desired):
             raise Error("Operation plan changed")
+        fence(config)
         if reviewed["deployment_state"]!="stopped":
             run(("systemctl","--user","stop",*tx.NEW),root,600)
         stopped(podman,query,value)
@@ -418,26 +426,40 @@ def routine(root,config,operation,query,podman,system_query,host_check,ask,show,
             changed = desired != value
             try:
                 if changed:
-                    switch_source(config,value,desired)
+                    if operation=="select-restore":
+                        from lifecycle import portable_data
+                        stopped(podman,query,desired)
+                        portable_data.switch_data_sources(config,value,desired,lambda: stopped(podman,query,value))
+                    else:
+                        switch_source(config,value,desired)
                     run(("systemctl","--user","daemon-reload"),root,60)
                 verify_loaded(config,desired,query)
                 check_network(podman)
+                permit(config)
                 run(("systemctl","--user","start",tx.NEW[0]),root,600)
                 report=live(root,config,desired,query,podman,run=run)
                 if changed:
                     reg.replace(root/MANIFEST,value,desired)
             except BaseException as error:
                 try:
+                    fence(config)
                     observed = sources(config)
                     if observed == desired["files"]:
                         verify_loaded(config,desired,query)
                         run(("systemctl","--user","stop",*tx.NEW),root,600)
                         stopped(podman,query,desired)
                         if changed and reg.read(root/MANIFEST)==value:
-                            switch_source(config,desired,value)
+                            if operation=="select-restore":
+                                portable_data.switch_data_sources(config,desired,value,lambda: stopped(podman,query,desired))
+                            else:
+                                switch_source(config,desired,value)
                             run(("systemctl","--user","daemon-reload"),root,60)
                     elif observed == value["files"]:
                         stopped(podman,query,value)
+                    elif operation=="select-restore" and reg.read(root/MANIFEST)==value:
+                        stopped(podman,query,value)
+                        portable_data.switch_data_sources(config,desired,value,lambda: stopped(podman,query,value))
+                        run(("systemctl","--user","daemon-reload"),root,60)
                     else:
                         raise Error("Unexpected source bytes")
                     diagnostic.note(error,"Deployment stopped; no fallback started. Data may have changed during startup; backup retained.")
@@ -446,6 +468,7 @@ def routine(root,config,operation,query,podman,system_query,host_check,ask,show,
                 raise
         show({"operation":operation,"outcome":"passed","runtime":report,
               "backup":backup,"images":desired["images"],"previous_images":desired["previous"],
+              "volumes":volumes_of(desired),
               "persistent_data_preserved":True})
     return 0
 
