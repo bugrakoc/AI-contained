@@ -40,15 +40,14 @@ class CandidateDispatcherTests(unittest.TestCase):
             self.assertEqual(current(), {"fixture_plan": True})
             return 0
         with patch.object(cli, "host"), \
-             patch.object(migration_status, "report", return_value={"fixture": True}), \
+             patch.object(migration_status, "report", side_effect=AssertionError("qualification must not inspect deployment")), \
              patch.object(package_operations, "cache_path", return_value=Path("/fixture/package")), \
-             patch.object(execution_build, "cache_path", return_value=Path("/fixture/legacy")), \
              patch.object(candidate_qualification, "plan", return_value={"fixture_plan": True}) as plan, \
              patch.object(candidate_qualification, "run", side_effect=preview), \
              redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as err:
             self.assertEqual(cli.main(["qualify", slot]), 0, err.getvalue())
-            self.assertEqual(plan.call_args.args[:4],
-                             (slot, Path("/fixture/package"), Path("/fixture/legacy"), {"fixture": True}))
+            self.assertEqual(plan.call_args.args[:2], (slot, Path("/fixture/package")))
+            self.assertEqual(len(plan.call_args.args), 3)
 
 
 if __name__ == "__main__":
