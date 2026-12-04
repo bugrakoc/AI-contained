@@ -103,6 +103,8 @@ def acquisition(slot):
                                 "disposed-verified-receipt" if disposed else "verified"),
            "retention": "managed-v1" if managed else "protected-v1",
            "cleanup_eligible": False, "build_record": "absent"}
+    if "installation" in plan:
+        out["installation"] = plan["installation"]
     build_path = slot / "build.json"
     if os.path.lexists(build_path):
         build = record(build_path)
