@@ -369,7 +369,7 @@ def main(argv=None):
             print(json.dumps(result, indent=2, sort_keys=True), flush=True)
             return 1 if result["blockers"] else 0
         if args.command == "cache":
-            from lifecycle import cache_inventory, cache_cleanup, migration_diagnostics, package_operations, execution_build
+            from lifecycle import cache_inventory, cache_cleanup, migration_diagnostics, package_operations
             if args.operation == "clean":
                 return cache_cleanup.run(package_operations.cache_path(),
                     lambda *a: podman(run, *a), lambda kind, name: exists(run, kind, name),
