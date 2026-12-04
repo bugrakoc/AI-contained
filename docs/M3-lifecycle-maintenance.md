@@ -390,3 +390,25 @@ Source regression CI: 499/499 at 021fa05618a6d18e4c3ef749ea1c8ac9afb5176e
 remain pending. Portable fresh installation, upstream update and image
 retention remain open, as do the final native APT activation and fresh
 package acquisition/build gates. No release or milestone acceptance.
+
+### Second functional batch — native validation
+
+Maintainer-provided Fedora output at bdd1d7113c9e0a3507d67c6c9112b7863bfb9862:
+499/499 source tests (10.437s), verified restore of the existing
+manual-backup-0yjqci2a into four fresh writable volumes, successful
+explicit selection of restore token 21e282e8ef56c9af29165986, successful
+switch back to the original mapping, reversible local uninstall,
+reinstall, and start. All applied commands reported passed. Final status
+reports the original Execution image and original live volume mapping,
+three healthy new-role services, inactive legacy services, rootless
+Podman, SELinux Enforcing, verified guards and transaction, no
+observation errors. The original configuration digest was restored.
+The model volume was reused; no data deletion was requested. The fresh
+restore set remains retained. Runtime health, mount, authenticated
+execution, network/security and NVIDIA probes passed; the transcript
+does not establish manual application-level inspection of restored
+conversations or workspace files, or actual model generation.
+Keep these distinctions in the final validation record. No additional
+happy-path repetition is required before continuing implementation.
+Portable fresh installation, upstream update and image retention
+remain open, along with remaining native package and application gates.
