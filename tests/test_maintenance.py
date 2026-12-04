@@ -153,6 +153,40 @@ class MaintenanceTests(unittest.TestCase):
         starts = [call.args for call in self.manager.command.call_args_list if call.args[0] == "start"]
         self.assertEqual(starts, [("start", tx.NEW[0])])
 
+    def test_rollback_restores_exact_original_source(self):
+        selected = {m.EXEC: m.execution_source(ORIGINAL, NEW, BASE)}
+        self.files = dict(selected)
+        m.baseline.return_value = self.plan, self.context, selected, NEW, BASE
+        self.value = ops.seal({"operation": "rollback-image", "target_image": BASE,
+                               "current_image": NEW, "next_previous_image": None,
+                               "deployment_state": "stopped", "candidate_smoke": None})
+        self.assertEqual(self.run_m("rollback-image"), 0)
+        self.assertEqual(self.files, self.actual)
+        self.assertEqual(self.runtime.call_args.args[3]["execution"], BASE)
+
+    def test_backup_stops_without_restart_or_source_change(self):
+        self.value = ops.seal({"operation": "backup", "target_image": BASE, "current_image": BASE,
+                               "next_previous_image": None, "deployment_state": "active",
+                               "candidate_smoke": None})
+        with patch.object(m, "create_backup", return_value="/fixture/backups/manual-backup-test") as backup:
+            self.assertEqual(self.run_m("backup"), 0)
+            backup.assert_called_once()
+        self.manager.stop_role.assert_called_once_with(tx.NEW)
+        self.runtime.assert_not_called()
+        self.assertEqual(self.events, [])
+        self.assertEqual(self.show.call_args.args[0]["runtime"]["backup_path"], "/fixture/backups/manual-backup-test")
+
+    def test_package_image_checks_actual_selection(self):
+        observed = {"single_healthy_deployment": True, "detected_healthy_role": "new"}
+        with patch.object(m, "selected_image") as verify:
+            m.baseline.return_value = self.plan, self.context, self.actual, NEW, BASE
+            self.podman.return_value = NEW
+            self.assertEqual(m.package_image(self.config, self.registry, observed, BASE, self.podman), NEW)
+            verify.assert_called_once_with(self.podman, NEW, BASE)
+            self.podman.return_value = PREVIOUS
+            with self.assertRaises(m.Error):
+                m.package_image(self.config, self.registry, observed, BASE, self.podman)
+
     def test_stop_does_not_start_or_replace(self):
         self.value = ops.seal({"operation": "stop", "target_image": BASE, "current_image": BASE,
                                "next_previous_image": None, "deployment_state": "active",
