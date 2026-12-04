@@ -2,13 +2,10 @@
 import copy
 from contextlib import nullcontext
 import json
-from pathlib import Path
-import tempfile
 import unittest
 from unittest.mock import patch
 
 from lifecycle import candidate_qualification as q, package_operations as ops
-from lifecycle import migration_registry as registry
 
 CID = "a" * 64
 IMAGE = "b" * 64
@@ -18,9 +15,6 @@ NAME = q.PREFIX + ID
 
 class QualificationTests(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name) / "qualifications"
         self.calls = []
         self.messages = []
         self.present = False
@@ -29,7 +23,7 @@ class QualificationTests(unittest.TestCase):
         self.value = ops.seal({
             "candidate": {"image_id": IMAGE, "ecosystem": "python",
                           "build_plan_sha256": "d" * 64},
-            "sources": q.source_hashes(), "lock": [],
+            "probe_sha256": q.probe_hash(), "lock": [],
             "scope": "fixture", "activation_authorized": False})
 
     def current(self):
@@ -51,7 +45,6 @@ class QualificationTests(unittest.TestCase):
     def podman(self, *args):
         self.calls.append(args)
         if args[0] == "create":
-            self.assertTrue((self.root / ID / "intent.json").exists())
             self.assertIn(IMAGE, args)
             self.assertNotIn("--volume", args)
             self.assertIn("--network=none", args)
@@ -61,37 +54,34 @@ class QualificationTests(unittest.TestCase):
             return CID
         if args == ("container", "inspect", CID):
             return json.dumps([self.item()])
-        if args == ("rm", CID):
+        if args in (("rm", CID), ("rm", "--force", CID)):
             self.present = False
             return CID
         self.fail("Unexpected Podman command")
 
     def runner(self, cid):
         self.assertEqual(cid, CID)
-        self.assertTrue((self.root / ID / "container.json").exists())
         self.started = True
         return self.code
 
     def run_q(self, *, apply=True, ask=lambda phrase: phrase, interactive=True,
               current=None, runner=None):
-        return q.run(current or self.current, self.root, self.podman,
+        return q.run(current or self.current, self.podman,
                      lambda name: self.present, ask, self.messages.append,
                      apply=apply, interactive=interactive, lock=nullcontext,
                      runner=runner or self.runner, nonce=lambda _: ID)
 
     def terminal(self):
-        return registry.read(self.root / ID / "terminal.json")
+        return self.messages[-1]
 
     def test_preview_has_no_side_effects(self):
         self.assertEqual(self.run_q(apply=False), 0)
         self.assertEqual(self.calls, [])
-        self.assertFalse(self.root.exists())
 
     def test_cancel_and_noninteractive_no_side_effects(self):
         for interactive, ask in ((True, lambda _: "no"), (False, lambda p: p)):
             with self.assertRaises(q.Error):
                 self.run_q(interactive=interactive, ask=ask)
-            self.assertFalse(self.root.exists())
             self.assertEqual(self.calls, [])
 
     def test_plan_drift_after_approval(self):
@@ -100,7 +90,6 @@ class QualificationTests(unittest.TestCase):
             return phrase
         with self.assertRaises(q.Error):
             self.run_q(ask=change)
-        self.assertFalse(self.root.exists())
 
     def test_success_exact_cleanup_and_receipt(self):
         self.assertEqual(self.run_q(), 0)
@@ -112,7 +101,8 @@ class QualificationTests(unittest.TestCase):
         self.assertIs(receipt["activation_authorized"], False)
         self.assertIs(receipt["runtime_validated"], False)
         self.assertIs(receipt["independent_attestation"], False)
-        self.assertEqual(receipt["plan_sha256"], self.value["plan_sha256"])
+        self.assertNotIn("receipt_sha256", receipt)
+        self.assertNotIn("attempt", receipt)
 
     def test_failed_probe_records_failure_not_pass(self):
         self.code = 7
@@ -120,33 +110,39 @@ class QualificationTests(unittest.TestCase):
         self.assertEqual(self.terminal()["outcome"], "failed")
         self.assertFalse(self.present)
 
-    def test_interrupted_probe_retains_attempt_without_forced_removal(self):
+    def test_interrupted_probe_cleans_exact_disposable_and_retry_works(self):
         def interrupt(_):
             raise KeyboardInterrupt()
         with self.assertRaises(KeyboardInterrupt):
             self.run_q(runner=interrupt)
-        self.assertTrue(self.present)
-        self.assertFalse((self.root / ID / "terminal.json").exists())
-        self.assertNotIn(("rm", CID), self.calls)
+        self.assertFalse(self.present)
+        self.assertIn(("rm", CID), self.calls)
+        self.assertEqual(self.run_q(), 0)
 
-    def test_unverified_exit_no_cleanup_or_receipt(self):
+    def test_unverified_exit_cleans_exact_disposable_without_pass(self):
         def mismatch(cid):
             self.started = True
             return 3
         with self.assertRaises(q.Error):
             self.run_q(runner=mismatch)
-        self.assertTrue(self.present)
-        self.assertFalse((self.root / ID / "terminal.json").exists())
+        self.assertFalse(self.present)
+        self.assertNotIn("outcome", self.messages[-1])
 
-    def test_drift_before_start_retains_container(self):
-        def changed():
-            if self.present:
-                return ops.seal({"changed": True})
-            return self.current()
-        with self.assertRaises(q.Error):
-            self.run_q(current=changed)
-        self.assertFalse(self.started)
-        self.assertTrue(self.present)
+    def test_running_interrupted_container_removed_by_exact_id(self):
+        original = self.item
+        def active():
+            row = original()
+            if self.started:
+                row["State"] = {"Status": "running", "Running": True}
+            return row
+        def interrupt(_):
+            self.started = True
+            raise KeyboardInterrupt()
+        with patch.object(self, "item", side_effect=active):
+            with self.assertRaises(KeyboardInterrupt):
+                self.run_q(runner=interrupt)
+        self.assertIn(("rm", "--force", CID), self.calls)
+        self.assertFalse(self.present)
 
     def test_unknown_mount_or_network_prevents_start(self):
         original = self.item
@@ -159,23 +155,24 @@ class QualificationTests(unittest.TestCase):
                     with self.assertRaises(q.Error):
                         q.inspect(self.podman, CID, NAME, IMAGE, ID)
 
-    def test_unresolved_previous_attempt_blocks_new_attempt(self):
-        self.root.mkdir(mode=0o700)
-        (self.root / ("e" * 32)).mkdir(mode=0o700)
-        with self.assertRaises(q.Error):
-            self.run_q()
-        self.assertEqual(self.calls, [])
+    def test_foreign_container_not_removed_after_policy_failure(self):
+        original = self.item
+        with patch.object(self, "item", side_effect=lambda: dict(original(), Name="foreign")):
+            with self.assertRaises(q.Error):
+                self.run_q()
+        self.assertTrue(self.present)
+        self.assertFalse(self.started)
+        self.assertFalse(any(call[0] == "rm" for call in self.calls))
 
-    def test_terminal_history_checks_identity_and_digest(self):
+    def test_short_confirmation_expiry(self):
         self.assertEqual(self.run_q(), 0)
-        q.verify_history(self.root, lambda _: False)
+        self.assertEqual(self.messages[0]["approval_phrase"], "QUALIFY")
+        self.calls.clear()
         with self.assertRaises(q.Error):
-            q.verify_history(self.root, lambda _: True)
-        path = self.root / ID / "terminal.json"
-        old = self.terminal()
-        registry.replace(path, old, dict(old, outcome="failed"))
-        with self.assertRaises(q.Error):
-            q.verify_history(self.root, lambda _: False)
+            q.run(self.current, self.podman, lambda _: False,
+                  lambda p: p, self.messages.append, apply=True,
+                  interactive=True, lock=nullcontext, clock=iter((0, 601)).__next__)
+        self.assertEqual(self.calls, [])
 
     def test_failed_removal_does_not_publish_receipt(self):
         original = self.podman
@@ -187,7 +184,7 @@ class QualificationTests(unittest.TestCase):
             with self.assertRaises(q.Error):
                 self.run_q()
         self.assertTrue(self.present)
-        self.assertFalse((self.root / ID / "terminal.json").exists())
+        self.assertNotIn("outcome", self.messages[-1])
 
 
 if __name__ == "__main__":
