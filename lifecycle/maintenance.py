@@ -17,7 +17,7 @@ from lifecycle import migration_host_policy as policy, migration_host_preflight 
 from lifecycle import migration_host_storage as storage, migration_runtime as runtime
 from lifecycle import migration_guard as guard, migration_transaction as tx
 from lifecycle import migration_quiescence as quiet, migration_diagnostics as diagnostic
-from lifecycle import migration_switchback, migration_volume_backup as vol
+from lifecycle import migration_switchback, migration_volume_backup as vol, migration_mapping as mapping
 from lifecycle import package_operations as ops, preview, install_checks, adoption_checks
 
 Error = cfg.Error
@@ -59,6 +59,18 @@ def selection(original, current):
     return image, previous
 
 
+def effective_volumes(plan, actual):
+    return mapping.source_mapping(pub.components(actual, "new"), "new")
+
+
+def remapped_sources(files, before, after):
+    if before == after:
+        return dict(files)
+    changes = mapping.remap(pub.components(files, "new"), "new", before, after)
+    return dict(files, **{rel: pub.record(text.encode(), pub.unpack(files[rel])[1])
+                          for rel, text in changes.items()})
+
+
 def baseline(config, registry):
     view = registry.inspect()
     if (not view or view["activation"] is None or view["terminal"] is not None
@@ -76,6 +88,13 @@ def baseline(config, registry):
         raise Error("Retained deployment configuration or volume mapping differs")
     original = context["manifest"]["after"]
     actual = pub.inspect(config)
+    if any(actual[rel] is None for rel in cfg.NEW):
+        raise Error("M3 configuration absent or incomplete")
+    volumes = effective_volumes(plan, actual)
+    if volumes != plan["source_volumes"]:
+        from lifecycle import manual_restore
+        manual_restore.validate_mapping(registry.root.parent, plan, context, volumes)
+    original = remapped_sources(original, plan["source_volumes"], volumes)
     if any(actual[rel] != original[rel] for rel in pub.PATHS if rel != EXEC):
         raise Error("Deployment sources differ outside Execution image selection")
     image, previous = selection(original[EXEC], actual[EXEC])
@@ -176,7 +195,8 @@ def review(config, registry, operation, slot, cache_root, query, podman, system_
     check_prerequisites(context, operation, podman, system_query)
     if not set(context["secret_names"]) <= quiet.names(podman("secret", "ls", "--format", "{{.Name}}")):
         raise Error("Retained secret identities missing")
-    if not set(plan["source_volumes"].values()) <= quiet.names(podman("volume", "ls", "--format", "{{.Name}}")):
+    volumes = effective_volumes(plan, actual)
+    if not set(volumes.values()) <= quiet.names(podman("volume", "ls", "--format", "{{.Name}}")):
         raise Error("Retained volume identities missing")
     base = plan["candidate_images"]["execution"]
     images = dict(plan["candidate_images"], execution=image)
@@ -188,6 +208,7 @@ def review(config, registry, operation, slot, cache_root, query, podman, system_
     if not fallback or state != "stopped":
         selected_image(podman, image, base)
     target, prior, smoke = image, previous, None
+    target_volumes, restore_record = volumes, None
     if operation == "activate":
         if state == "degraded":
             raise Error("Stop or repair degraded deployment before activation")
@@ -208,6 +229,12 @@ def review(config, registry, operation, slot, cache_root, query, podman, system_
         if target == image:
             raise Error("No previous Execution image to restore")
         prior = None
+    elif operation == "select-restore":
+        from lifecycle import manual_restore
+        target_volumes, restore_record = manual_restore.review_selection(
+            registry.root.parent, slot, plan, context, podman)
+        if target_volumes == volumes:
+            raise Error("Data mapping already selected")
     elif operation == "start":
         if state != "stopped":
             raise Error("Start requires stopped deployment; use repair if degraded")
@@ -217,24 +244,30 @@ def review(config, registry, operation, slot, cache_root, query, podman, system_
     return ops.seal({"schema": 1, "operation": operation, "transaction": reg.reference(plan),
                      "deployment_state": state, "permitted_role": role, "current_image": image,
                      "previous_image": previous, "target_image": target, "next_previous_image": prior,
-                     "volumes": plan["source_volumes"], "mode": context["mode"],
+                     "volumes": volumes, "target_volumes": target_volumes,
+                     "restore_record": restore_record, "mode": context["mode"],
                      "configuration_sha256": core_build.canonical(actual),
                      "candidate_smoke": smoke, "network_downloads": False,
                      "persistent_data_deletion": False, "starts_deployment": operation not in ("stop", "backup"),
                      "backup_scope": list(vol.KEYS) if operation == "backup" else []})
 
 
-def create_backup(root, plan, context, actual, images, podman, stopped):
+def create_backup(root, plan, context, actual, images, podman, stopped, *, volumes=None):
     """One verified archive per writable volume; no restored duplicate."""
     cfg.safe_dir(root, private=True)
     directory = Path(tempfile.mkdtemp(prefix="manual-backup-", dir=root))
     cfg.sync_dir(root)
     try:
-        archive = storage.Storage(directory, plan, podman, stopped, context["namespace"])
+        volumes = plan["source_volumes"] if volumes is None else volumes
+        # The archive adapter needs a valid plan for scoped source paths,
+        # not a new historical migration record.
+        archive_plan = plan if volumes == plan["source_volumes"] else reg.plan(
+            plan["id"], plan["predecessor"], volumes, plan["candidate_images"], plan["source_hashes"])
+        archive = storage.Storage(directory, archive_plan, podman, stopped, context["namespace"])
         if archive.create_archives() is not True:
             raise Error("Backup verification failed")
         reg.write(directory / "backup.json", {"schema": 1, "transaction": reg.reference(plan),
-            "volumes": plan["source_volumes"], "images": images, "mode": context["mode"],
+            "volumes": volumes, "images": images, "mode": context["mode"],
             "namespace": context["namespace"], "configuration": actual,
             "archives": archive.backups.receipts, "models_and_secrets_archived": False})
         return str(directory)
@@ -262,9 +295,11 @@ def run(config, registry, operation, slot, cache_root, query, podman, system_que
         if current() != reviewed:
             raise Error("Maintenance plan changed after approval")
         plan, context, actual, image, previous = baseline(config, registry)
-        original = context["manifest"]["after"][EXEC]
+        volumes = effective_volumes(plan, actual)
+        target_volumes = reviewed.get("target_volumes", volumes)
+        original = remapped_sources(context["manifest"]["after"], plan["source_volumes"], target_volumes)[EXEC]
         target = reviewed["target_image"]
-        desired = dict(actual)
+        desired = remapped_sources(actual, volumes, target_volumes)
         desired[EXEC] = execution_source(original, target, reviewed["next_previous_image"])
         if reviewed["candidate_smoke"] is not None:
             if qualification.smoke(reviewed["candidate_smoke"], podman, exists, show):
@@ -277,18 +312,33 @@ def run(config, registry, operation, slot, cache_root, query, podman, system_que
         def stopped():
             return storage.stopped(config, query, podman, plan, ids, allow_inactive_network=True)
         def replace(before, after):
-            if pub.inspect(config) != before or stopped() is not True:
-                raise Error("Source changed or deployment not stopped")
-            raw, mode = pub.unpack(before[EXEC])
-            data, new_mode = pub.unpack(after[EXEC])
-            if new_mode != mode:
-                raise Error("Unexpected source mode change")
-            migration_switchback.replace_exact(config / EXEC, raw, mode, data)
+            # Only exact reviewed component sources can change. Both
+            # roles stay fenced for the entire multi-file data switch.
+            observed = pub.inspect(config)
+            if any(observed[rel] not in (before[rel], after[rel]) for rel in before):
+                raise Error("Unknown source bytes; refuse replacement")
+            for rel in sorted(before):
+                if before[rel] == after[rel] or observed[rel] == after[rel]:
+                    continue
+                if stopped() is not True or pub.inspect(config) != observed:
+                    raise Error("Source changed or deployment not stopped")
+                raw, mode = pub.unpack(observed[rel])
+                data, new_mode = pub.unpack(after[rel])
+                if rel not in {policy.source_path(u) for u in tx.NEW if u.endswith(".service") and u != "ai-contained-ipc.service"} or new_mode != mode:
+                    raise Error("Unexpected source change")
+                migration_switchback.replace_exact(config / rel, raw, mode, data)
+                observed[rel] = after[rel]
+            if pub.inspect(config) != after:
+                raise Error("Configuration replacement incomplete")
         try:
             manager.fence_existing()
             if reviewed["deployment_state"] != "stopped":
                 manager.stop_role(tx.NEW)
             stopped()
+            if operation == "select-restore":
+                from lifecycle import manual_restore
+                manual_restore.verify_selection(registry.root.parent, plan, context, target_volumes,
+                                                reviewed["restore_record"], podman)
             if desired != actual:
                 replace(actual, desired)
             # A fresh reload also handles an interrupted prior atomic selection.
@@ -298,13 +348,13 @@ def run(config, registry, operation, slot, cache_root, query, podman, system_que
             backup_path = None
             if operation == "backup":
                 backup_path = create_backup(root, plan, context, actual,
-                    dict(plan["candidate_images"], execution=image), podman, stopped)
+                    dict(plan["candidate_images"], execution=image), podman, stopped, volumes=volumes)
             if manager.permit("new", stopped) is not True:
                 raise Error("New role permission not established")
             if operation not in ("stop", "backup"):
                 manager.command("start", tx.NEW[0])
                 images = dict(plan["candidate_images"], execution=target)
-                report = validate_runtime(config, root, "new", images, plan["source_volumes"],
+                report = validate_runtime(config, root, "new", images, target_volumes,
                     query, podman, {"approved_stopped_external_ids": ids},
                     protected_volumes=storage.protected_names(podman, plan), mode=context["mode"])
                 if report.get("passed") is not True or pub.inspect(config) != desired:
@@ -321,7 +371,7 @@ def run(config, registry, operation, slot, cache_root, query, podman, system_que
                 if any(query("show", u, "-p", "ActiveState", "--value") != "inactive" for u in tx.NEW):
                     manager.stop_role(tx.NEW)
                 stopped()
-                if desired != actual and pub.inspect(config) == desired:
+                if desired != actual:
                     replace(desired, actual)
                     manager.command("daemon-reload")
                 diagnostic.note(error, "Deployment stopped and fenced; persistent data retained. Retry with start or rollback-image.")
@@ -331,6 +381,6 @@ def run(config, registry, operation, slot, cache_root, query, podman, system_que
         show({"operation": operation, "outcome": "passed",
               "execution_image": target, "previous_image": reviewed["next_previous_image"],
               "deployment_state": "stopped" if operation in ("stop", "backup") else "active",
-              "runtime": report, "persistent_data_preserved": True,
+              "runtime": report, "volumes": target_volumes, "persistent_data_preserved": True,
               "host_policy_changed": False})
         return 0
