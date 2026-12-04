@@ -1,0 +1,168 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Routine lifecycle: one atomic source replacement; no data mutation."""
+from contextlib import nullcontext
+from pathlib import Path
+import unittest
+from unittest.mock import Mock, patch
+
+from lifecycle import maintenance as m, migration_publication as pub
+from lifecycle import migration_transaction as tx, package_operations as ops
+
+BASE = "a" * 64
+NEW = "b" * 64
+PREVIOUS = "c" * 64
+ORIGINAL = pub.record(("[Container]\nImage=sha256:" + BASE +
+                       "\nPull=never\nNetwork=none\nVolume=workspace:/home/user/workspace:Z\n").encode(), 0o600)
+
+
+class SourceTests(unittest.TestCase):
+    def test_only_image_and_previous_change(self):
+        selected = m.execution_source(ORIGINAL, NEW, BASE)
+        self.assertEqual(m.selection(ORIGINAL, selected), (NEW, BASE))
+        self.assertEqual(m.selection(ORIGINAL, ORIGINAL), (BASE, None))
+        self.assertEqual(m.execution_source(ORIGINAL, BASE), ORIGINAL)
+        self.assertEqual(selected["content"].replace(NEW, BASE).splitlines()[:-1],
+                         ORIGINAL["content"].splitlines())
+        self.assertEqual(selected["mode"], ORIGINAL["mode"])
+
+    def test_reject_unreviewed_changes(self):
+        selected = m.execution_source(ORIGINAL, NEW, BASE)
+        for text in (selected["content"].replace("Network=none", "Network=host"),
+                     selected["content"].replace("Pull=never", "Pull=always"),
+                     selected["content"] + "Image=sha256:" + BASE + "\n",
+                     selected["content"] + "# extra\n",
+                     selected["content"].replace(m.MARK.decode(), "# fake: ")):
+            with self.subTest(text=text), self.assertRaises(m.Error):
+                m.selection(ORIGINAL, pub.record(text.encode(), 0o600))
+        with self.assertRaises(m.Error):
+            m.selection(ORIGINAL, pub.record(selected["content"].encode(), 0o644))
+        for image, previous in (("latest", None), (NEW, NEW), (NEW, "bad")):
+            with self.assertRaises(m.Error):
+                m.execution_source(ORIGINAL, image, previous)
+
+    def test_stopped_snapshot_rejects_legacy_or_queued_jobs(self):
+        def query(*args):
+            return "" if args[0] == "list-jobs" else "inactive"
+        def podman(*args):
+            return "unrelated"
+        self.assertEqual(m.unit_snapshot(Path("/fixture"), query, podman, {}, "new", {}), "stopped")
+        for names in ("ai-contained-m2-execution", "ai-contained-m1-core"):
+            with self.assertRaises(m.Error):
+                m.unit_snapshot(Path("/fixture"), query, lambda *_: names, {}, "new", {})
+        with self.assertRaises(m.Error):
+            m.unit_snapshot(Path("/fixture"),
+                            lambda *a: "7 ai-contained.target start waiting" if a[0] == "list-jobs" else "inactive",
+                            podman, {}, "new", {})
+
+
+class MaintenanceTests(unittest.TestCase):
+    def setUp(self):
+        self.config = Path("/fixture/config")
+        self.registry = Mock(root=Path("/fixture/backups/migration-transactions"))
+        self.actual = {m.EXEC: ORIGINAL}
+        self.plan = {"candidate_images": {"execution": BASE, "inference": "d"*64, "webui": "e"*64},
+                     "source_volumes": {"workspace": "existing-workspace"}}
+        self.context = {"manifest": {"after": self.actual}, "approved_ids": [], "mode": "nvidia"}
+        self.manager = Mock()
+        self.manager.permit.return_value = True
+        self.query = Mock(return_value="inactive")
+        self.podman = Mock()
+        self.ask = Mock(side_effect=lambda p: p)
+        self.show = Mock()
+        self.host = Mock()
+        self.verify = Mock(return_value={"passed": True})
+        self.runtime = Mock(return_value={"passed": True})
+        self.value = ops.seal({"operation": "activate", "target_image": NEW, "current_image": BASE,
+                               "next_previous_image": BASE, "deployment_state": "stopped",
+                               "candidate_smoke": {"fixture": True}})
+        self.files = dict(self.actual)
+        self.events = []
+        def replace(path, raw, mode, data):
+            self.assertEqual(path, self.config / m.EXEC)
+            self.assertEqual(pub.unpack(self.files[m.EXEC]), (raw, mode))
+            self.files[m.EXEC] = pub.record(data, mode)
+            self.events.append("replace")
+        self.patches = [
+            patch.object(m, "review", side_effect=lambda *a: self.value),
+            patch.object(m, "baseline", return_value=(self.plan, self.context, self.actual, BASE, None)),
+            patch.object(m.pub, "inspect", side_effect=lambda _: dict(self.files)),
+            patch.object(m.storage, "stopped", return_value=True),
+            patch.object(m.storage, "protected_names", return_value={"existing-workspace"}),
+            patch.object(m.qualification, "smoke", return_value=0),
+            patch.object(m.migration_switchback, "replace_exact", side_effect=replace),
+        ]
+        for p in self.patches:
+            p.start()
+            self.addCleanup(p.stop)
+
+    def run_m(self, operation="activate", apply=True, interactive=True):
+        return m.run(self.config, self.registry, operation, "fixture", Path("/fixture/cache"),
+                     self.query, self.podman, Mock(), Mock(), self.host, self.ask, self.show,
+                     apply=apply, interactive=interactive, lock=nullcontext,
+                     manager_factory=lambda *a: self.manager,
+                     verify_policy=self.verify, validate_runtime=self.runtime)
+
+    def test_preview_and_rejection_do_not_mutate(self):
+        self.assertEqual(self.run_m(apply=False), 0)
+        self.ask.assert_not_called()
+        self.assertFalse(self.manager.mock_calls)
+        self.ask.side_effect = lambda _: "NO"
+        with self.assertRaises(m.Error):
+            self.run_m()
+        self.assertFalse(self.manager.mock_calls)
+        self.assertEqual(self.files, self.actual)
+
+    def test_noninteractive_does_not_observe(self):
+        with self.assertRaises(m.Error):
+            self.run_m(interactive=False)
+        self.host.assert_not_called()
+
+    def test_plan_drift_rejected_before_mutation(self):
+        def change(_):
+            self.value = ops.seal({"different": True})
+            return "ACTIVATE"
+        self.ask.side_effect = change
+        with self.assertRaises(m.Error):
+            self.run_m()
+        self.assertFalse(self.manager.mock_calls)
+
+    def test_smoke_failure_leaves_deployment_unchanged(self):
+        m.qualification.smoke.return_value = 1
+        with self.assertRaises(m.Error):
+            self.run_m()
+        self.assertFalse(self.manager.mock_calls)
+        self.assertEqual(self.files, self.actual)
+
+    def test_activation_preserves_volumes_and_validates(self):
+        self.assertEqual(self.run_m(), 0)
+        self.assertEqual(m.selection(ORIGINAL, self.files[m.EXEC]), (NEW, BASE))
+        self.assertEqual(self.events, ["replace"])
+        self.assertEqual(self.runtime.call_args.args[3]["execution"], NEW)
+        self.assertEqual(self.runtime.call_args.args[4], self.plan["source_volumes"])
+        self.manager.command.assert_any_call("daemon-reload")
+        self.manager.command.assert_any_call("start", tx.NEW[0])
+        self.assertTrue(self.show.call_args.args[0]["persistent_data_preserved"])
+        self.podman.assert_not_called()
+
+    def test_failed_start_aborts_restores_source_without_starting_fallback(self):
+        self.runtime.side_effect = m.Error("health failed")
+        with self.assertRaises(m.Error):
+            self.run_m()
+        self.assertEqual(self.files, self.actual)
+        self.assertEqual(self.events, ["replace", "replace"])
+        starts = [call.args for call in self.manager.command.call_args_list if call.args[0] == "start"]
+        self.assertEqual(starts, [("start", tx.NEW[0])])
+
+    def test_stop_does_not_start_or_replace(self):
+        self.value = ops.seal({"operation": "stop", "target_image": BASE, "current_image": BASE,
+                               "next_previous_image": None, "deployment_state": "active",
+                               "candidate_smoke": None})
+        self.assertEqual(self.run_m("stop"), 0)
+        self.manager.stop_role.assert_called_once_with(tx.NEW)
+        self.runtime.assert_not_called()
+        self.assertEqual(self.events, [])
+        self.assertEqual(self.show.call_args.args[0]["deployment_state"], "stopped")
+
+
+if __name__ == "__main__":
+    unittest.main()
