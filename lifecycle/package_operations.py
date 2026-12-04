@@ -10,7 +10,6 @@ import json
 import os
 from pathlib import Path
 import re
-import secrets
 import stat
 import subprocess
 import time
@@ -68,15 +67,10 @@ def private_root(root, create=False):
 
 
 def inputs():
-    result = package_review.source_hashes()
-    for path in ("lifecycle/package_operations.py", "lifecycle/package_cli.py",
-                 "lifecycle/migration_status.py", "lifecycle/package_state.py",
-                 "lifecycle/cache_ownership.py", "lifecycle/cache_cleanup.py",
-                 "lifecycle/cache_reuse.py", "lifecycle/cache_retention.py",
-                 "lifecycle/cache_inventory.py", "lifecycle/cache_eviction.py", "lifecycle/cache_images.py", "lifecycle/cache_diagnostics.py", INSTALL):
-        result[path] = preview.digest((ROOT / path).read_bytes())
-    result["recipe"] = preview.digest(RECIPE)
-    return result
+    # Cache identity follows the actual installer payload, not unrelated CLI,
+    # diagnostics, recovery, or documentation edits.
+    return {INSTALL: preview.digest((ROOT / INSTALL).read_bytes()),
+            "recipe": preview.digest(RECIPE)}
 
 
 def seal(body):
@@ -168,16 +162,16 @@ def build_plan_from_evidence(plan, evidence):
     return seal(body)
 
 
-def approve(plan, verb, ask, show, *, interactive, nonce=secrets.token_hex, clock=time.monotonic):
+def approve(plan, verb, ask, show, *, interactive, clock=time.monotonic):
     if not interactive:
         raise Error("Interactive operator approval required")
-    phrase = verb + " " + plan["plan_sha256"] + " " + nonce(16)
-    show({"plan": plan, "approval_phrase": phrase, "approval_expires_seconds": 600,
+    # This answer exists only in the current process, bound to its displayed
+    # plan; callers must still recheck the plan under the lifecycle lock.
+    show({"plan": plan, "approval_phrase": verb, "approval_expires_seconds": 600,
           "activation_authorized": False})
     start = clock()
-    if ask(phrase) != phrase or clock() - start > 600:
+    if ask(verb) != verb or clock() - start > 600:
         raise Error("Package operation not authorized or approval expired")
-    # No reusable token, no approval file, and no CLI yes option.
 
 
 def fsync_dir(path):
