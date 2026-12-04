@@ -45,7 +45,9 @@ class PortablePackageTests(unittest.TestCase):
             ops.private_root(root,create=True)
             plan=ops.acquisition_plan(locked(),EVIDENCE,OBS)
             slot=root/plan["plan_sha256"]
-            (slot/"bundle/wheels").mkdir(mode=0o700,parents=True)
+            slot.mkdir(mode=0o700)
+            (slot/"bundle").mkdir(mode=0o700)
+            (slot/"bundle/wheels").mkdir(mode=0o700)
             (slot/"bundle/requirements.lock").write_bytes(ops.lock_bytes(plan))
             (slot/"bundle/wheels"/NAME).write_bytes(WHEEL)
             bundle=ops.verify_bundle(slot/"bundle",plan)
