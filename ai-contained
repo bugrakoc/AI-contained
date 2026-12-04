@@ -240,6 +240,15 @@ def parser():
     p = argparse.ArgumentParser(description=__doc__)
     sub = p.add_subparsers(dest="command", required=True)
     sub.add_parser("status", help="Inspect both deployment roles and migration state")
+    pull = sub.add_parser("pull-bases", help="Review explicitly pinned base-image acquisition")
+    pull.add_argument("--apply", action="store_true")
+    sub.add_parser("artifacts", help="List recorded local offline builds")
+    install = sub.add_parser("install", help="Review clean-host installation from local build receipts")
+    install.add_argument("--mode", choices=("cpu", "nvidia"), required=True)
+    for component in configuration.COMPONENTS:
+        install.add_argument("--"+component+"-image", required=True, metavar="IMAGE_ID")
+    install.add_argument("--apply", action="store_true")
+
     for name in ("uninstall", "reinstall"):
         local_install = sub.add_parser(name, help="Review reversible local M3 application configuration "+name)
         local_install.add_argument("--apply", action="store_true")
@@ -353,6 +362,39 @@ def main(argv=None):
     try:
         if not config.is_absolute():
             raise PreflightError("XDG_CONFIG_HOME must be absolute")
+        if args.command in ("pull-bases", "artifacts", "install", "start", "stop", "repair", "status"):
+            from lifecycle import artifacts
+            root = artifacts.root_path()
+            local = lambda *a: podman(run, *a)
+            query = lambda *a: checked(run, "systemctl", "--user", *a)
+            system = lambda *a: checked(run, *a)
+            show = lambda value: print(json.dumps(value, indent=2, sort_keys=True), flush=True)
+            interactive = sys.stdin.isatty() and sys.stdout.isatty() and sys.stderr.isatty()
+            ask = lambda phrase: input("Type "+phrase+" to approve: ")
+            if args.command == "pull-bases":
+                return artifacts.pull_bases(local, lambda ref: exists(run, "image", ref),
+                    lambda: host(run), ask, show, apply=args.apply, interactive=interactive)
+            if args.command == "artifacts":
+                host(run)
+                show({"artifacts": artifacts.list_records(root, local), "read_only": True})
+                return 0
+            if args.command == "install":
+                import getpass
+                from lifecycle import portable_install
+                images = {c:getattr(args,c+"_image") for c in configuration.COMPONENTS}
+                def credentials():
+                    email = input("Administrator email: ").strip()
+                    password = getpass.getpass("Administrator password: ")
+                    if getpass.getpass("Confirm administrator password: ") != password:
+                        raise PreflightError("Passwords differ")
+                    return email,password
+                return portable_install.run_install(root,config,args.mode,images,
+                    lambda: inventory(config,run),query,local,system,lambda: host(run),
+                    ask,credentials,show,apply=args.apply,interactive=interactive)
+            if os.path.lexists(root / "installation.json"):
+                from lifecycle import portable_install
+                return portable_install.routine(root,config,args.command,query,local,system,
+                    lambda: host(run),ask,show,apply=getattr(args,"apply",False),interactive=interactive)
         if args.command in ("uninstall", "reinstall"):
             from lifecycle import local_installation, migration_registry, package_operations
             base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
@@ -526,7 +568,11 @@ def main(argv=None):
                                      show=lambda data: print(json.dumps(data, indent=2, sort_keys=True), flush=True))
         if args.command == "build-execution":
             inspect_base = lambda ref: core_build.image_info(lambda *a: podman(run, *a), ref)
-            show = lambda data: print(json.dumps(data, indent=2, sort_keys=True), flush=True)
+            from lifecycle import artifacts
+            def show(data):
+                if data.get("kind") == "local-controlled-build-record":
+                    artifacts.publish(data, lambda *a: podman(run, *a))
+                print(json.dumps(data, indent=2, sort_keys=True), flush=True)
             if args.dry_run:
                 plan, _, _ = execution_build.prepare(inspect_base)
                 show({"read_only": True, "acquisition_allowed": False, "plan": plan})
@@ -553,9 +599,13 @@ def main(argv=None):
             components = core_build.CORE if args.component == "all" else (args.component,)
             def inspect_base(ref):
                 return core_build.image_info(lambda *a: podman(run, *a), ref)
+            from lifecycle import artifacts
+            def show(data):
+                if data.get("kind") == "local-controlled-build-record":
+                    artifacts.publish(data, lambda *a: podman(run, *a))
+                print(json.dumps(data, indent=2, sort_keys=True), flush=True)
             core_build.run_build(components, inspect_base, lambda name: exists(run, "image", name),
-                core_build.execute_podman, lambda: input("Type the exact BUILD phrase: "),
-                lambda data: print(json.dumps(data, indent=2, sort_keys=True), flush=True), args.dry_run)
+                core_build.execute_podman, lambda: input("Type the exact BUILD phrase: "), show, args.dry_run)
             return 0
         if args.command in ("preview", "preflight"):
             refs = {c: getattr(args, c + "_image") for c in configuration.COMPONENTS}
