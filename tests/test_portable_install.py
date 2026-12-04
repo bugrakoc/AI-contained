@@ -13,7 +13,7 @@ NEW = "d"*64
 class PortableTests(unittest.TestCase):
     def fixture(self, config):
         return {"schema":1,"identity":"e"*32,"namespace":"f"*64,"mode":"cpu",
-                "images":dict(IMAGES),"previous":{k:None for k in IMAGES},
+                "images":dict(IMAGES),"previous":{k:None for k in IMAGES},"volumes":dict(p.VOLUMES),
                 "files":p.render(config,IMAGES,"cpu")}
 
     def test_standard_sources_not_migration_dependent(self):
@@ -61,6 +61,7 @@ class PortableTests(unittest.TestCase):
         runner=Mock()
         with patch.object(p,"read_installation",return_value=value), \
              patch.object(p,"verify_loaded"), patch.object(p,"snapshot",return_value="active"), \
+             patch("lifecycle.portable_data.detached_state",return_value="installed"), \
              patch.object(p.install_checks,"hardware",return_value=({},[])),patch.object(a,"read"):
             args=(Path("/fixture"),Path("/fixture/config"),"update",Mock(),Mock(),Mock(),Mock(),lambda _:"NO",Mock())
             self.assertEqual(p.routine(*args,component="execution",image=NEW,run=runner,lock=nullcontext),0)
