@@ -54,7 +54,7 @@ def restore(root, name, manifest, podman, approved_ids=(), *, run=commands.invok
     if not isinstance(token, str) or not mapping.TOKEN.fullmatch(token):
         raise Error("Invalid restore identity")
     targets = {key: "ai-contained-m3-restore-" + token + "-" + key for key in vol.KEYS}
-    mapping.checked(dict(manifest["volumes"], **targets), portable=True) if portable else mapping.checked(dict(manifest["volumes"], **targets))
+    mapping.checked(dict(manifest["volumes"], **targets), portable=portable)
     if set(targets.values()) & set(manifest["volumes"].values()):
         raise Error("Restore target overlaps source")
     directory = cfg.safe_dir(root / name, private=True)
@@ -100,7 +100,7 @@ def restore(root, name, manifest, podman, approved_ids=(), *, run=commands.invok
             if result != {"inventory_sha256": receipt["inventory_sha256"]}:
                 raise Error("Restored volume inventory changed: " + key)
         reference = {"installation": manifest["installation"]} if portable else {"transaction": manifest["transaction"]}
-        record = {"schema": 1, "backup": name, "backup_sha256": core_build.canonical(manifest),
+        record = {"schema": 1, "backup": name, "backup_sha256": manifest["backup_sha256"] if portable else core_build.canonical(manifest),
                   **reference, "namespace": namespace,
                   "restored_volumes": targets, "active_mapping_changed": False}
         reg.write(root / (("portable-restore-" if portable else "manual-restore-") + token + ".json"), record)
