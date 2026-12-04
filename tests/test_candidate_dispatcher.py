@@ -6,6 +6,7 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -19,6 +20,19 @@ loader.exec_module(cli)
 
 
 class CandidateDispatcherTests(unittest.TestCase):
+    def setUp(self):
+        # Never discover a real user's installation or package cache in a mocked CLI test.
+        xdg = tempfile.TemporaryDirectory()
+        self.addCleanup(xdg.cleanup)
+        root = Path(xdg.name)
+        env = patch.dict("os.environ", {
+            "XDG_DATA_HOME": str(root / "data"),
+            "XDG_CONFIG_HOME": str(root / "config"),
+            "XDG_CACHE_HOME": str(root / "cache"),
+        })
+        env.start()
+        self.addCleanup(env.stop)
+
     def test_candidates_dispatches_and_propagates_blockers(self):
         for blockers in ([], ["fixture blocker"]):
             with self.subTest(blockers=blockers), patch.object(cli, "host"), \
