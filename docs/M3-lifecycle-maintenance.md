@@ -151,3 +151,22 @@ Implementation regression gate: 467/467 passed in 17.076 seconds at
 Twelve new tests cover approval, drift, inspected policy, cleanup, interruption,
 and terminal history. Native read-only candidate review and disposable Python/APT
 qualification remain pending; no deployment authority granted.
+
+### Native candidate review checkpoint (2026-12-04)
+
+At de9afa5, native regression passed 467/467 in 10.939s, but the
+candidates CLI failed with UnboundLocalError at line 368: redundant
+execution_build import in the cache branch shadowed the module-level
+binding. Fixed at 0373bec; added actual candidates and qualify dispatcher
+regressions at cc6cb925faf8d9b665a177f6975ce88eef9fea3d.
+Exact-revision CI run [47407877095](https://github.com/bugrakoc/AI-contained/actions/runs/47407877095)
+passed. Native 469/469 in 10.356s at cc6cb92; candidates report verified
+all five local candidates, zero blockers, two historical and three
+published-journal builds, including two disposed-archive receipts.
+Deployment stopped; transaction d3c3fae228764cf1aa2d82248531fd50,
+plan 05204d189ec9965dfa9793a5bd4fa571095634aae6db6a62af83cfa1f247cfe8
+unchanged. No activation or runtime qualification yet.
+Next native gate: individually approved disposable smoke of the managed
+Python slot 6c005d64d6a89d741f748053c6e240ea8ed5b531e04c6bd361388a5008c7b5f0
+and APT slot a497fa0cd273ac9f9c3a160d3356302a7404023b34b8f2600283bd81a0cd2cb9.
+Stop on any failure; retain attempt evidence. No live deployment startup.
