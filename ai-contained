@@ -240,7 +240,7 @@ def parser():
     p = argparse.ArgumentParser(description=__doc__)
     sub = p.add_subparsers(dest="command", required=True)
     sub.add_parser("status", help="Inspect both deployment roles and migration state")
-    for name in ("start", "stop", "repair", "activate", "rollback-image"):
+    for name in ("start", "stop", "repair", "activate", "rollback-image", "backup"):
         routine = sub.add_parser(name, help="Review routine M3 "+name+"; explicit apply required")
         if name == "activate":
             routine.add_argument("slot", metavar="SLOT_SHA256|base")
@@ -345,7 +345,7 @@ def main(argv=None):
     try:
         if not config.is_absolute():
             raise PreflightError("XDG_CONFIG_HOME must be absolute")
-        if args.command in ("start", "stop", "repair", "activate", "rollback-image"):
+        if args.command in ("start", "stop", "repair", "activate", "rollback-image", "backup"):
             from lifecycle import maintenance, migration_registry, package_operations
             base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
             if not base.is_absolute():
