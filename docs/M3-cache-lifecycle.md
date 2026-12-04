@@ -756,3 +756,34 @@ because the command echo contained the prompt literal before actual
 output; correct to match actual last prompt occurrence. Real native
 prompt display already passed. No production code changes. Expiry
 and successful no-cache Python build remain open.
+
+### Native expiry and rotation checkpoint passed
+
+At dcb0152229a339c7ad4cf93f8d03070179bbc739, CI run 47404035621,
+job 145289714608: 444/444 tests in 16.454s. Native continuation
+verified both preceding checkpoints. Explicit timestamp simulation
+approved; only isolated APT acquisition receipt aged 172800s and
+diagnostic for operation 3c174d18d80b45018d6fc4645a5b1645 aged
+2678400s, with byte digest and inode checks. Helper verified exactly
+one expired diagnostic. Scoped archive cleanup plan
+1363b06644b8339830086b221f06017172794ace54e75aa0b4275b0abeb11c57
+approved and completed: exact 59392-byte APT archive removed, verified
+build/acquisition evidence retained, no image/persistent deletion.
+Helper checked clean dry-run and disposed-verified-receipt.
+Fresh no-cache Humanize 4.17.0 acquisition
+eac7bdebb9e0e23f6b8134d5041b26032c8331161ac795da773ec74de07d70ee,
+operation 4af95e32032d97a84b73e6921016b6f9, journal digest
+49fd912d1287ed2216b43d91987b48b12ad492543d682e4630cd67f9e4df1c4c,
+verified 133715-byte wheel, cleanup complete. Before proceeding to
+build helper checked diagnostic count=3, expired_count=0 and aged
+record absent, demonstrating expiry and bounded rotation.
+Build plan 43073594b22ec9f3a4ca6846ba92e4cea0c4551640a28b083da7e98f263e9f64
+for localhost/ai-contained-execution:pkg-v1-b08f94e29c0bc3065a05f95c
+reached approval prompt, but approval not authorized/expired. Phrase
+duplication did not appear at this prompt; exact cause unconfirmed.
+No build reached. Recalculated all three approval envelope digests
+from operator output and matched. Finish only the pending build via
+ordinary CLI with fresh exact approval, no helper replay; then compare
+final isolated/normal inventories and candidate presence. No production
+implementation changes or activation. Native successful no-cache build
+and final inventory verification remain pending.
