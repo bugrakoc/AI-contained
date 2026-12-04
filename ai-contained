@@ -372,7 +372,7 @@ def main(argv=None):
     try:
         if not config.is_absolute():
             raise PreflightError("XDG_CONFIG_HOME must be absolute")
-        if args.command in ("pull-bases", "artifacts", "install", "start", "stop", "repair", "status", "backup", "update", "rollback-image", "remove-image", "uninstall", "reinstall", "restore", "select-restore"):
+        if args.command in ("pull-bases", "artifacts", "install", "start", "stop", "repair", "status", "backup", "update", "rollback-image", "remove-image", "uninstall", "reinstall", "restore", "select-restore", "activate"):
             from lifecycle import artifacts
             root = artifacts.root_path()
             local = lambda *a: podman(run, *a)
@@ -417,6 +417,7 @@ def main(argv=None):
                 return portable_install.routine(root,config,args.command,query,local,system,
                     lambda: host(run),ask,show,component=getattr(args,"component",None),
                     image=getattr(args,"image",None),slot=getattr(args,"slot",None),
+                    container_exists=lambda name: exists(run,"container",name),
                     apply=getattr(args,"apply",False),interactive=interactive)
             if args.command in ("update", "remove-image"):
                 raise PreflightError("This command requires the portable installation manifest")
@@ -462,6 +463,23 @@ def main(argv=None):
             from lifecycle import package_operations
             host(run)
             local = lambda *a: podman(run, *a)
+            from lifecycle import artifacts
+            portable = artifacts.root_path()
+            if os.path.lexists(portable / "installation.json"):
+                from lifecycle import portable_packages, candidate_qualification
+                query = lambda *a: checked(run,"systemctl","--user",*a)
+                show = lambda data: print(json.dumps(data,indent=2,sort_keys=True),flush=True)
+                if args.command == "qualify":
+                    def portable_plan():
+                        host(run)
+                        return portable_packages.plan(portable,config,query,local,args.slot)
+                    return candidate_qualification.run(portable_plan,local,
+                        lambda name: exists(run,"container",name),lambda phrase: input("Type "+phrase+" to approve: "),show,
+                        apply=args.apply,interactive=sys.stdin.isatty() and sys.stdout.isatty() and sys.stderr.isatty())
+                with migration_diagnostics.lock_runtime():
+                    result=portable_packages.candidates(portable,config,query,local,execution_build.cache_path())
+                show(result)
+                return 1 if result["blockers"] else 0
             if args.command == "qualify":
                 from lifecycle import candidate_qualification
                 def current():
