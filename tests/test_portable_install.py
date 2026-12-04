@@ -13,7 +13,7 @@ NEW = "d"*64
 class PortableTests(unittest.TestCase):
     def fixture(self, config):
         return {"schema":1,"identity":"e"*32,"namespace":"f"*64,"mode":"cpu",
-                "images":dict(IMAGES),"previous":{k:None for k in IMAGES},"volumes":dict(p.VOLUMES),
+                "images":dict(IMAGES),"previous":{k:None for k in IMAGES},"volumes":dict(p.VOLUMES),"package_slots":{},
                 "files":p.render(config,IMAGES,"cpu")}
 
     def test_standard_sources_not_migration_dependent(self):
@@ -74,7 +74,7 @@ class PortableTests(unittest.TestCase):
             root=Path(tmp)
             value=self.fixture(Path("/fixture/config"))
             value["previous"]["execution"]=NEW
-            with patch.object(p,"read_installation",return_value=value),patch.object(p,"verify_loaded"),patch.object(p,"snapshot"):
+            with patch.object(p,"read_installation",return_value=value),patch.object(p,"verify_loaded"),patch.object(p,"snapshot"),patch("lifecycle.cache_inventory.inventory",return_value={"blockers":[],"slots":[]}):
                 for image in (IMAGES["execution"],NEW):
                     with self.assertRaisesRegex(p.Error,"Image protected"):
                         p.retention_plan(root,None,image,None,None)
