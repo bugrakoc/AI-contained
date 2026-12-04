@@ -83,6 +83,43 @@ class PrerequisiteTests(unittest.TestCase):
                     m.check_prerequisites(context, operation, Mock(), Mock())
 
 
+class ColdNetworkTests(unittest.TestCase):
+    def test_only_existing_inactive_network_is_allowed(self):
+        report = {"quiescent": False, "quiescence_blockers": ["Retained network not active"],
+                  "unit_states": {tx.KEEP: {"load": "loaded", "active": "inactive"}}}
+        podman = Mock(return_value="ai-contained-m1-net")
+        with patch.object(m.guard, "verify", return_value=None), \
+             patch.object(m.quiet, "check", return_value=report), \
+             patch.object(m.storage, "protected_names", return_value={"volume"}), \
+             patch.object(m.storage.old_rollback, "no_target_consumers") as consumers:
+            args = (None, Mock(), podman, {}, [])
+            with self.assertRaisesRegex(m.Error, "Retained network not active"):
+                m.storage.stopped(*args)
+            self.assertTrue(m.storage.stopped(*args, allow_inactive_network=True))
+            consumers.assert_called_once_with(podman, {"volume"}, [])
+            report["quiescence_blockers"].append("Named volume consumers still exist")
+            with self.assertRaisesRegex(m.Error, "Named volume consumers"):
+                m.storage.stopped(*args, allow_inactive_network=True)
+            report["quiescence_blockers"].pop()
+            for state in ("failed", "activating"):
+                report["unit_states"][tx.KEEP]["active"] = state
+                with self.assertRaises(m.Error):
+                    m.storage.stopped(*args, allow_inactive_network=True)
+            report["unit_states"][tx.KEEP]["active"] = "inactive"
+            podman.return_value = "different"
+            with self.assertRaises(m.Error):
+                m.storage.stopped(*args, allow_inactive_network=True)
+
+    def test_policy_verification_propagates_cold_network_option(self):
+        observed = ({"network": {"fragment": "/network"}}, {"network": "expected"})
+        with patch.object(m.policy, "observe", return_value=observed) as observe, \
+             patch.object(m.policy, "match_generated", return_value=True):
+            self.assertTrue(m.policy.verify(None, {}, None, check=lambda: True,
+                            native=lambda _: True, allow_inactive_network=True)["passed"])
+            self.assertEqual(observe.call_count, 2)
+            self.assertTrue(all(c.kwargs["allow_inactive_network"] for c in observe.call_args_list))
+
+
 class BackupTests(unittest.TestCase):
     def test_single_verified_backup_and_no_restore_copy(self):
         with tempfile.TemporaryDirectory() as tmp:
