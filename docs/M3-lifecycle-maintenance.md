@@ -491,3 +491,67 @@ requires inspection; it does not delete existing data to retry. The
 retirement command does not impose automatic retention quotas. Backups
 protect writable data but exclude model content and secrets. No host
 package installation, policy modification, release or acceptance.
+
+## M3.6 — Unified portable lifecycle integration
+
+The previous portable-path limitations regarding restore, reversible
+uninstall/reinstall and packages are superseded by this implementation.
+The portable manifest records the active volume mapping and, at most,
+the package slot references for current and previous Execution images.
+One private start.permit file is required by the reviewed application
+units; remove it before stopping or changing sources. This cooperative
+fence is not a boundary against arbitrary same-UID host code.
+
+The existing archive worker restores a verified portable backup to four
+fresh writable volumes. It never overwrites the current data or model
+volume; the portable restore receipt is bound to the installation ID and
+backup digest. Selection changes only the reviewed volume directives and
+validates the restarted runtime. Return to the standard volume names
+with select-restore original. Backup uses the currently selected mapping.
+Uninstall removes only the six reviewed application source files, keeping
+the network source, manifest, volumes, secrets, images and backups.
+Reinstall restores absent exact source files, verifies effective policy
+and leaves the startup permit absent until explicit start. Status
+distinguishes installed, detached and partially detached configurations.
+No separate uninstall journal or data copy is introduced.
+
+The same Python and APT package commands now work against the verified
+portable Execution artifact. A portable package plan names its actual
+installation identity and immutable build base, not a fabricated migration
+transaction. Cache inventory validates the recorded base binding; runtime
+candidate verification also checks the local base artifact and the exact
+candidate receipt, labels and inherited image configuration. Candidates
+from another base/installation are not selectable. Activation runs the
+existing fixed disposable qualification before stopping the stack, and
+records the selected slot in the manifest. Package sets are complete
+requested additions against the base, not cumulative changes to a running
+container. Rollback preserves original data. Image retirement also
+protects bases referenced by retained portable package receipts.
+
+The existing migrated path remains supported; its historical base and
+record formats are unchanged. Portable and migrated installations must
+not coexist in the same rootless store/configuration namespace. No
+automatic image deletion, data purge, model download, host policy
+change or upstream version upgrade is introduced. A power loss during
+multi-file source publication can require manual inspection; mixed
+unreviewed source bytes fail closed. Fresh host native testing is still
+required; source regression tests do not establish actual Podman,
+Quadlet, SELinux or application compatibility on a new host.
+
+### Clean-host validation sequence
+
+Use a clean Fedora VM with rootless Podman, the user systemd manager
+and SELinux Enforcing. Start with CPU mode. From the repository on
+m3-lifecycle, run the regression suite and the pinned acquisition,
+offline builds and install commands in the preceding section. Choose
+exact local artifact IDs listed by artifacts; do not reuse development
+machine IDs. On a successfully installed stack, test start/status,
+repair, backup and restore using the printed backup name and restore
+token, select-restore original, uninstall/reinstall/start. Test actual
+Python and APT package acquisition, offline builds, candidate
+qualification, activation and rollback in that fresh deployment.
+Confirm ordinary WebUI data and workspace persistence. Actual generation
+requires separately provisioned model content; the empty-inventory
+startup probe is not model generation evidence. Do not run install on
+the already migrated development machine. Native Core update and image
+retirement require an additional distinct reviewed build artifact.
