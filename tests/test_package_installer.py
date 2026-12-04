@@ -230,7 +230,7 @@ class CLITests(unittest.TestCase):
 
     def test_running_image_drift_blocks_plan(self):
         self.path.write_text(json.dumps(locked()))
-        with patch.object(package_cli.build_evidence, "check", return_value=evidence()), \
+        with patch.object(package_cli, "local_evidence", return_value=evidence()), \
              patch.object(package_cli.migration_status, "report", return_value=observed()):
             with self.assertRaises(ops.Error):
                 package_cli.run("plan", self.path, self.root, host_check=Mock(),
@@ -241,7 +241,7 @@ class CLITests(unittest.TestCase):
         self.path.write_text(json.dumps(locked()))
         image = adoption_preview.REVIEWED["execution"][0]
         show = Mock()
-        with patch.object(package_cli.build_evidence, "check", return_value=evidence()), \
+        with patch.object(package_cli, "local_evidence", return_value=evidence()), \
              patch.object(package_cli.migration_status, "report", return_value=observed()):
             result = package_cli.run("plan", self.path, self.root, host_check=Mock(),
                                     query=Mock(), podman=Mock(return_value=image),
