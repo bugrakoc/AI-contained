@@ -68,6 +68,17 @@ class HelperTests(unittest.TestCase):
 
 class HostTests(unittest.TestCase):
     def setUp(self):
+        # Never discover a real user's installation or package cache in a mocked CLI test.
+        xdg = tempfile.TemporaryDirectory()
+        self.addCleanup(xdg.cleanup)
+        root = Path(xdg.name)
+        env = patch.dict("os.environ", {
+            "XDG_DATA_HOME": str(root / "data"),
+            "XDG_CONFIG_HOME": str(root / "config"),
+            "XDG_CACHE_HOME": str(root / "cache"),
+        })
+        env.start()
+        self.addCleanup(env.stop)
         tmp=tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root=Path(tmp.name)/"ai-contained"/"packages-v1"
@@ -169,6 +180,19 @@ class HostTests(unittest.TestCase):
 
 
 class ResolutionTests(unittest.TestCase):
+    def setUp(self):
+        # Never discover a real user's installation or package cache in a mocked CLI test.
+        xdg = tempfile.TemporaryDirectory()
+        self.addCleanup(xdg.cleanup)
+        root = Path(xdg.name)
+        env = patch.dict("os.environ", {
+            "XDG_DATA_HOME": str(root / "data"),
+            "XDG_CONFIG_HOME": str(root / "config"),
+            "XDG_CACHE_HOME": str(root / "cache"),
+        })
+        env.start()
+        self.addCleanup(env.stop)
+
     def test_resolve_simulation_and_hash(self):
         found=helper.resolve_simulation("Inst tree (2.2.1-1 Debian [amd64])\nInst libfoo (1 Debian [amd64])",{})
         self.assertEqual(found,{"tree":"2.2.1-1","libfoo":"1"})
