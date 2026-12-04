@@ -85,7 +85,7 @@ def run_cli(env, *args, expect_failure=False):
             pending += chunk
             while b"\n" in pending:
                 line, pending = pending.split(b"\n", 1)
-                match = re.fullmatch(rb'\s*"approval_phrase": "([A-Z-]+ [0-9a-f]{64} [0-9a-f]{32})",?\s*', line)
+                match = re.fullmatch(rb'\s*"approval_phrase": "([A-Z-]+(?: [0-9a-f]{64} [0-9a-f]{32})?)",?\s*', line)
                 if match:
                     phrase = match.group(1)
             if phrase and b"Type the exact approval phrase:" in pending:
