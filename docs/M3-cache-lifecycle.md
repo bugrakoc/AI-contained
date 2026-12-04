@@ -368,3 +368,52 @@ Failure retention/count, fresh reacquisition after expiry, --no-cache,
 aggregate cache limits, diagnostics and failed candidate/builder cleanup
 remain open. These limits are not filesystem quotas. No legacy receipts
 or historical source inputs changed.
+
+Checkpoint 5a exact CI: [423/423 tests](https://github.com/bugrakoc/AI-contained/actions/runs/47388118961), 15.824s at 5ef18e5f1df698692f967747b0346dba2470947f. All 414 prior tests retained; nine new successful archive disposal and keep-policy tests pass, including both ecosystems, expiry, size cap, legacy protection, approval drift, tampering, and interrupted disposal.
+
+### Checkpoint 5b — unbuilt archive retirement and no-cache attempts
+
+`cache clean --dry-run` previews retirement of verified, uniquely owned
+managed unbuilt archives older than seven days, or older resolved failed
+build bundles beyond the newest one. The 2 GiB per-bundle verification
+cap remains in force. Only unbuilt acquisitions whose related build
+stages are all disposed and whose failed candidate tags are absent
+qualify. Use `cache clean --discard-slot FULL_PLAN_SHA256` (preview first)
+to explicitly retire an otherwise eligible unbuilt managed bundle.
+The ordinary clean command needs fresh approval for deletion. Historical,
+corrupt, incomplete and unresolved resources are not adopted or deleted.
+Successful build archive disposal uses its distinct intent/completion
+receipts. Unbuilt retirement preserves the original acquisition receipt,
+journal and separate retirement intent/completion records. An interrupted
+retirement is retained, never automatically reconciled. A new CLI plan
+after verified retirement incorporates its predecessor receipt digest;
+this is a fresh acquisition, not resumption. Chain length capped at 32
+to fail closed rather than overwrite evidence.
+
+`packages acquire REVIEW --no-cache` selects a distinct fresh acquisition
+identity without reusing a normal cached bundle. Repeat --no-cache on
+packages plan/build-plan/build for that acquisition. If that no-cache
+acquisition already exists awaiting build, a duplicate acquire refuses
+reuse and requires explicit cache clean --discard-slot before another
+download. On known build failure the same approved invocation attempts
+to retire its own verified bundle after its disposable stage is cleaned;
+if blocked, manual cleanup remains available. Success disposes archives
+by default. No-cache cannot be combined with keep-cache or age/size
+overrides. Completed build receipts are not overwritten, and no-cache
+does not grant permission to create duplicate candidates or bypass fresh
+acquisition/build approval. New plans are source-hash-bound; all earlier
+unmarked plans remain protected.
+
+Exact checkpoint 5b CI: [430/430 tests](https://github.com/bugrakoc/AI-contained/actions/runs/47388709113), 16.227s at e478345e4708268171b006a3cd6454081b6f099d. All 423 prior tests retained; seven new retirement tests passed (expired-to-fresh generation, newest failed-bundle retention, no-cache failure cleanup, APT explicit discard, legacy and unresolved protection, tamper and flag conflict). No native validation yet. Native gate: 430 tests and protected 326822-byte inventory; new APT tree acquisition, repeat exact cache hit, separately approved offline build with keep-cache size limit deliberately below the archive size to exercise disposal, and a new Python Humanize no-cache acquisition and offline build with matching flags. Successful build receipts must remain verified with bundle_integrity=disposed-verified-receipt and archive_bytes=0; final present verified archive bytes should return to 326822. Keep DaVinciBox stopped during mutating commands and specify its approved full ID, no activation. Actual failed-build retry, explicit retirement, and runtime smoke on real Podman remain separate gates.
+
+Limitations: currently retention of earlier eligible bundles is enforced on
+explicit approved cache clean, not an automatic cross-operation sweep.
+The one-failed-bundle policy covers safely disposable managed failed
+bundles; unresolved or unverified resources stay protected even if limits
+are exceeded. No global aggregate quota across all protected, pending or
+explicitly kept bundles; size limits are per verified bundle, not peak
+download disk quotas. Managed archive age uses local receipt mtime;
+successful keep policy age overrides 1–365 days and size up to 2 GiB.
+Diagnostic logs, automatic subsequent-invocation retention integration,
+safe failed candidate and builder cleanup, final native validation and
+M3.5 readiness remain open. No M3.6 changes.
