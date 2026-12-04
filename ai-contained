@@ -317,6 +317,9 @@ def parser():
     packages.add_argument("--cache-max-age", type=int, metavar="DAYS", help="With --keep-cache: retention days (1–365)")
     packages.add_argument("--cache-max-size", type=int, metavar="BYTES", help="With --keep-cache: archive bytes (1–2147483648)")
     sub.add_parser("candidates", help="Review retained local Execution candidates; never activate")
+    qualify = sub.add_parser("qualify", help="Review or explicitly approve disposable candidate smoke; no activation")
+    qualify.add_argument("slot", metavar="SLOT_SHA256")
+    qualify.add_argument("--apply", action="store_true", help="Request fresh approval for isolated smoke")
     cache = sub.add_parser("cache", help="Inspect or explicitly clean installer-owned disposable resources")
     cache.add_argument("operation", choices=("status", "clean"))
     cache.add_argument("--discard-slot", action="append", default=[], metavar="PLAN_SHA256", help="Explicitly retire an unbuilt managed acquisition; preserve receipt")
@@ -337,7 +340,7 @@ def main(argv=None):
     try:
         if not config.is_absolute():
             raise PreflightError("XDG_CONFIG_HOME must be absolute")
-        if args.command == "candidates":
+        if args.command in ("candidates", "qualify"):
             from lifecycle import candidate_review, migration_diagnostics, migration_registry, migration_status
             from lifecycle import package_operations
             host(run)
@@ -347,6 +350,18 @@ def main(argv=None):
             registered = migration_registry.Registry(base / "ai-contained/backups/migration-transactions")
             query = lambda *a: checked(run, "systemctl", "--user", *a)
             local = lambda *a: podman(run, *a)
+            if args.command == "qualify":
+                from lifecycle import candidate_qualification
+                def current():
+                    host(run)
+                    observed = migration_status.report(config, registered, query, local)
+                    return candidate_qualification.plan(args.slot, package_operations.cache_path(),
+                        execution_build.cache_path(), observed, query, local)
+                return candidate_qualification.run(current, base / "ai-contained/backups/qualifications-v1",
+                    local, lambda name: exists(run, "container", name),
+                    lambda phrase: input("Type the exact approval phrase: "),
+                    lambda data: print(json.dumps(data, indent=2, sort_keys=True), flush=True),
+                    apply=args.apply, interactive=sys.stdin.isatty() and sys.stdout.isatty() and sys.stderr.isatty())
             with migration_diagnostics.lock_runtime():
                 observed = migration_status.report(config, registered, query, local)
                 result = candidate_review.report(package_operations.cache_path(),
