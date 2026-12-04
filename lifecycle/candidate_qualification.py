@@ -28,7 +28,7 @@ def probe_hash():
     return preview.digest((ROOT / PROBE).read_bytes())
 
 
-def plan(slot, root, podman):
+def plan(slot, root, podman, *, installation=None):
     if not isinstance(slot, str) or not package_review.HASH.fullmatch(slot):
         raise Error("Select an exact candidate slot digest")
     # A disposable smoke never touches deployment resources. Review only its
@@ -40,7 +40,12 @@ def plan(slot, root, podman):
     operations, blockers = cache_ownership.records(root)
     if any(not b.startswith("Unresolved owned operation: ") for b in blockers):
         raise Error("Candidate ownership records invalid")
-    _, base_config = candidate_review.reviewed_base(podman)
+    if installation is None:
+        _, base_config = candidate_review.reviewed_base(podman)
+    else:
+        from lifecycle import package_state
+        package_state.portable_binding(installation)
+        base_config = ops.image_config(podman, installation["base"]["image_id"])[0]
     ownership = candidate_review.inspect_candidate(summary, operations, podman, base_config)
     row = {"slot": slot, "ecosystem": summary["kind"], "image_id": summary["image_id"],
            "candidate": summary["candidate"], "build_plan_sha256": summary["build_plan_sha256"],
@@ -52,7 +57,11 @@ def plan(slot, root, podman):
             or cache_inventory.checked_digest(build["plan"]) != row["build_plan_sha256"]
             or cache_inventory.checked_digest(acquisition["plan"]) != slot):
         raise Error("Candidate receipts changed during qualification planning")
+    if acquisition["plan"].get("installation") != installation:
+        raise Error("Candidate belongs to a different installation or Execution base")
     review = acquisition["plan"]["review"]
+    if installation is not None and review["base"] != installation["base"]:
+        raise Error("Candidate base differs from portable selection")
     request, locked = package_review.parse_review({"schema": 1, "request": review["request"],
                                                    "lock": review["lock"]})
     if request["ecosystem"] != row["ecosystem"]:
