@@ -630,3 +630,33 @@ post-build abort does not demonstrate actual package build failure
 retry; no-cache, keep override, retirement/fresh generation and
 diagnostic rotation native gates remain. Unknown intermediate
 builders remain protected. M3.6 not started.
+
+### Final native batch helper
+
+`scripts/m3-final-cache-validation.py [full stopped external container ID]`
+uses a newly created private XDG_CACHE_HOME but leaves the real deployment
+registry unchanged. It executes the ordinary CLI with interactive approvals
+for each acquisition, build and cleanup. No production package inputs,
+runner overrides or deployment changes. Negative fixture cowsay 6.1 is
+pinned to the PyPI wheel SHA-256
+274b1e6fc1b966d53976333eb90ac94cb07a450a700b455af9fbdf882244b30a
+(https://pypi.org/project/cowsay/6.1/); it has a console entry point
+(https://github.com/VaasuDevanS/cowsay-python/blob/main/pyproject.toml),
+outside the v1 wheel policy. The helper checks the actual wheel metadata
+without importing it. Expect a real failed offline build, fresh approval
+and second failed build using verified cached bytes, explicit retirement,
+fresh acquisition, no-cache duplicate refusal and failed-build retirement.
+The persistent rejection is not evidence of successful retry following
+a transient build failure; that distinction remains documented.
+APT tree tests standalone cache hit and keep-cache (1 day, 65536 bytes).
+An independently acknowledged time fixture ages only the isolated kept
+acquisition receipt and one existing diagnostic timestamp; bytes and
+inode must remain unchanged. Scoped cache clean disposes the expired
+kept archive. Humanize no-cache success tests removal plus diagnostic
+age/count rotation. The normal cache inventory and presence of all prior
+candidate image IDs are compared before and after. No global prune,
+manual image deletion, production timestamp changes or activation.
+Two successful test candidates and isolated evidence remain for review.
+This helper is opt-in, not part of ordinary installation; native execution
+pending. Failed-bundle count across multiple independent failed slots
+remains regression-tested rather than a separate native fault fixture.
