@@ -27,6 +27,19 @@ def query(*args):
 
 
 class StoppedMaintenanceTests(unittest.TestCase):
+    def setUp(self):
+        # Never discover a real user's installation or package cache in a mocked CLI test.
+        xdg = tempfile.TemporaryDirectory()
+        self.addCleanup(xdg.cleanup)
+        root = Path(xdg.name)
+        env = patch.dict("os.environ", {
+            "XDG_DATA_HOME": str(root / "data"),
+            "XDG_CONFIG_HOME": str(root / "config"),
+            "XDG_CACHE_HOME": str(root / "cache"),
+        })
+        env.start()
+        self.addCleanup(env.stop)
+
     def test_stopped_all_backends_and_distinct_digest(self):
         before=observed()
         after=stopped()
