@@ -495,3 +495,31 @@ secrets. Never rotate journals/receipts, unknown entries, future-dated
 or unsafe diagnostic files. Status reads records without mutation.
 Diagnostic failure does not replace the original operation outcome.
 No claim of full builder cleanup or aggregate archive quota.
+
+Checkpoint 5c exact CI: [438/438 tests](https://github.com/bugrakoc/AI-contained/actions/runs/47393086270), 16.855s at ae1001f846090ccd20a57a69a7a8f40ad66422f0.
+Eight new tests cover explicit exact candidate removal followed by
+separate stage approval, consumer/unknown builder/tag/label drift,
+automatic image removal refusal, missing iidfile, untagged image
+preservation, diagnostic count/expiry, journal preservation and
+unknown/linked diagnostic files. First implementation CI at 6fbf5a9
+failed due to a malformed source-hash string literal; fixed at ae1001f8.
+Subsequent mutating package invocations report eligible prior unbuilt
+retirement candidates, not an implicit deletion authorization. Diagnostic
+rotation happens only after a newly approved operation; no raw package
+output is retained. Diagnostic expiry is not a background timer.
+Native gates: full regression, protected and disposed receipt status,
+fresh Python no-cache acquisition/build, explicit retirement and fresh
+generation, keep policy, native exact candidate deletion. New opt-in
+`scripts/m3-failed-candidate-probe.py` creates one unique offline
+FROM-only image using the reviewed local base and an isolated cache,
+then leaves the synthetic returned journal unpublished. No RUN,
+production bind, image pull, activation, or deletion. Preview exact
+candidate removal, approve it, then preview/approve stage cleanup
+separately, specifying the full stopped DaVinciBox ID for stage cleanup
+if needed. Nonforced image rm --no-prune must refuse image dependencies
+(https://docs.podman.io/en/latest/markdown/podman-rmi.1.html).
+The probe is a native validation helper, not proof of real package
+failure recovery. Unidentified intermediate builders, candidate
+without exact iidfile, renamed images and interrupted publications
+remain protected. No aggregate quota, no automatic cross-operation
+deletion, no M3.6 changes. Native validation remains pending.
