@@ -79,11 +79,13 @@ def seal(body):
 
 def acquisition_plan(value, evidence, observed, source=inputs):
     state = package_state.mode(observed)
-    review = package_review.plan_report(value, evidence, inputs=source)
+    binding = package_state.binding(observed)
+    review = package_review.plan_report(value, evidence, inputs=source,
+        **({"expected_base":binding["installation"]["base"]} if "installation" in binding else {}))
     if review["request"]["ecosystem"] != "python":
         raise Error("APT acquisition is not implemented; request review only")
     return seal({"schema": 1, "operation": "python-wheel-acquisition-v1",
-                 "review": review, "transaction": observed["transaction"],
+                 "review": review, **binding,
                  "deployment_state": state,
                  "acquisition": {"index": "https://pypi.org/simple", "binary_only": True,
                                  "dependencies": "operator-supplied complete exact lock; no online resolution",
