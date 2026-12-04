@@ -2,6 +2,7 @@
 import copy
 from contextlib import nullcontext
 import json
+from pathlib import Path
 import unittest
 from unittest.mock import patch
 
@@ -73,6 +74,32 @@ class QualificationTests(unittest.TestCase):
 
     def terminal(self):
         return self.messages[-1]
+
+    def test_plan_checks_only_selected_candidate(self):
+        request = {"schema": 1, "ecosystem": "python",
+                   "packages": [{"name": "humanize", "version": "4.17.0"}]}
+        locked = [{"name": "humanize", "version": "4.17.0", "sha256": "a" * 64}]
+        acquisition = ops.seal({"review": {"request": request, "lock": locked}})
+        slot = acquisition["plan_sha256"]
+        build = ops.seal({"acquisition": acquisition})
+        summary = {"id": slot, "kind": "python", "image_id": IMAGE, "candidate": "fixture",
+                   "build_plan_sha256": build["plan_sha256"], "build_record": "verified",
+                   "bundle_integrity": "disposed-verified-receipt"}
+        root = Path("/fixture")
+        with patch.object(ops, "private_root"), \
+             patch.object(q.cache_inventory, "acquisition", return_value=summary) as selected, \
+             patch.object(q.cache_inventory, "inventory", side_effect=AssertionError("whole cache scan")), \
+             patch.object(q.cache_ownership, "records", return_value=([], ["Unresolved owned operation: unrelated"])), \
+             patch.object(q.candidate_review, "reviewed_base", return_value=("base", {})), \
+             patch.object(q.candidate_review, "inspect_candidate", return_value="published-journal"), \
+             patch.object(q.cache_inventory, "record", side_effect=[
+                 {"output_image_id": IMAGE, "plan": build}, {"plan": acquisition}]):
+            result = q.plan(slot, root, self.podman)
+            selected.assert_called_once_with(root / slot)
+            self.assertEqual(result["lock"], locked)
+            self.assertEqual(result["candidate"]["image_id"], IMAGE)
+            self.assertNotIn("transaction", result)
+            self.assertFalse(result["activation_authorized"])
 
     def test_preview_has_no_side_effects(self):
         self.assertEqual(self.run_q(apply=False), 0)
