@@ -243,3 +243,57 @@ ending this pass and proceeding to functional lifecycle management.
 Existing historical evidence retained, no candidate activation or full
 M3.6 acceptance. No further generalized recovery work required for
 disposable qualification.
+
+## M3.6 — Routine lifecycle implementation (first functional batch)
+
+For the existing accepted local M3 deployment, the following commands
+preview by default and request the displayed short action word with
+`--apply`:
+
+```sh
+./ai-contained start --apply
+./ai-contained stop --apply
+./ai-contained repair --apply
+./ai-contained activate SLOT_SHA256 --apply
+./ai-contained rollback-image --apply
+./ai-contained backup --apply
+```
+
+Start, stop, repair and image changes use the existing lifecycle lock,
+verified migration configuration, guard, quiescence, generated-unit
+comparison and runtime validation adapters. Repair restarts the complete
+stack with the current images; it does not download missing images.
+A candidate is smoke-tested in a disposable container under the same
+explicit activation approval, before the existing deployment is stopped.
+Only the Execution Quadlet Image directive and a single previous-image
+comment change, atomically, preserving all other source bytes and modes.
+No independent maintenance journal, image deletion or data restoration.
+An activation failure attempts scoped shutdown and exact source reversal
+if stopped; it never starts a fallback automatically. An interrupted
+operation may require a fresh stop/start or rollback-image; unknown
+source or loaded policy blocks operation. Existing historical migration
+rollback remains separate and must not overwrite a modified image
+selection: `activate base --apply` explicitly restores the original
+Execution source. Image rollback consumes the previous selection;
+the accepted base is the fallback if no previous selection remains.
+
+The active derivative and build base are separate: package plans continue
+to build complete requested locks against the accepted base, not
+cumulative modifications of the active derivative. Candidate listing
+and package planning can recognize a verified active derivative.
+Select the complete intended package set when replacing an image.
+The status report identifies the selected and previous image.
+
+Backup stops the current stack, creates one private uniquely named
+manual-backup directory under the existing backup root, and reuses
+the verified archive worker for four mapped writable volumes. It
+publishes backup.json only after archive verification. No duplicate
+restore reserve is created, and no prior backup is deleted. The
+existing capacity check conservatively reserves restore space as well.
+The model volume and secret contents are not archived; this is a local
+writable-data backup, not full disaster recovery. A partial backup is
+retained and must not be restored. Backup leaves the stack stopped.
+Restore to fresh volumes, portable installation, explicit upstream
+update, image retention and data-preserving uninstall remain to be
+implemented. Native compatibility and live data-preservation tests
+are pending; no production mutation performed by CI.
