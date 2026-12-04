@@ -1,4 +1,4 @@
-# M3.5 — Build cache and clean failure recovery (scoped validation complete; maintainer acceptance pending)
+# M3.5 — Build cache and clean failure recovery (scoped acceptance closed 2026-12-04)
 
 ## Baseline and ownership boundary
 
@@ -864,3 +864,18 @@ runtime validation of new candidates, portable provenance, fresh
 install and broader release gates remain open. No M3.6 changes, no
 main merge, no production release acceptance. Stop at maintainer
 review; await explicit direction before starting M3.6.
+
+## Maintainer acceptance (2026-12-04)
+
+The maintainer explicitly accepted M3.5 within the scope of the final
+readiness review (e47837bffe11c9ed52358d4c8df82b7dd808903b).
+The milestone is closed; the historical checkpoint and readiness
+records above are retained unchanged as evidence. The exact-revision
+444/444 CI result and last full native 442/442 regression are distinct;
+no fresh native run is claimed by this documentation-only finalization.
+All review limitations remain in force. No new production implementation,
+test execution, deletion, activation, host changes, main merge or
+release is authorized by this closeout. Preserve existing local and
+isolated evidence. M3.6 is not started; await explicit maintainer
+instructions. M3.8 guided operator experience remains a mandatory
+release gate.
