@@ -34,12 +34,21 @@ def protected_names(podman, plan):
     return result
 
 
-def stopped(config, query, podman, plan, approved_ids):
+def stopped(config, query, podman, plan, approved_ids, *, allow_inactive_network=False):
     if guard.verify(config) is not None:
         raise Error("Both roles must remain fenced")
     report = quiet.check(query,podman,allow_stopped=approved_ids)
     if not report["quiescent"]:
-        raise Error("Deployment is not quiescent")
+        blockers = report["quiescence_blockers"]
+        # The existing bridge can be inactive after reboot. It is not a
+        # data writer. Permit only this exact exception in routine
+        # maintenance; the migration workflow retains its strict default.
+        if not (allow_inactive_network
+                and blockers == ["Retained network not active"]
+                and report["unit_states"][quiet.tx.KEEP] == {"load": "loaded", "active": "inactive"}
+                and podman("network", "inspect", "--format", "{{.Name}}",
+                           "ai-contained-m1-net") == "ai-contained-m1-net"):
+            raise Error("Deployment is not quiescent: " + "; ".join(blockers))
     old_rollback.no_target_consumers(podman,protected_names(podman,plan),approved_ids)
     if guard.verify(config) is not None:
         raise Error("Fence changed during dynamic consumer check")
