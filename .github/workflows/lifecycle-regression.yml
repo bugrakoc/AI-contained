@@ -1,7 +1,7 @@
 name: Lifecycle regression
 on:
   push:
-    branches: [m3-lifecycle]
+    branches: [main, m3-lifecycle]
   pull_request:
     branches: [main, m3-lifecycle]
   workflow_dispatch:
