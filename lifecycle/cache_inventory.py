@@ -64,7 +64,13 @@ def acquisition(slot):
     if req != rev["request"] or rows != rev["lock"]:
         raise Error("Noncanonical package lock")
     base, digest = adoption_preview.REVIEWED["execution"]
-    if rev.get("base") != {"image_id": base, "plan_sha256": digest, "platform": "linux/amd64"}:
+    expected_base = {"image_id": base, "plan_sha256": digest, "platform": "linux/amd64"}
+    if "installation" in plan:
+        from lifecycle import package_state
+        if "transaction" in plan:
+            raise Error("Ambiguous package installation binding")
+        expected_base = package_state.portable_binding(plan["installation"])["base"]
+    if rev.get("base") != expected_base:
         raise Error("Unknown reviewed base")
     kind = req["ecosystem"]
     if plan.get("operation") != {"python":"python-wheel-acquisition-v1","apt":"apt-acquisition-v1"}[kind]:
