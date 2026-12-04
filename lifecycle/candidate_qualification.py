@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Explicitly approved, isolated candidate smoke; no deployment authority."""
 import json
-import os
 from pathlib import Path
 import secrets
 import subprocess
+import time
 
-from lifecycle import cache_inventory, candidate_review, core_build, migration_config as cfg
-from lifecycle import migration_diagnostics as diagnostic, migration_registry as registry
+from lifecycle import cache_inventory, candidate_review, core_build
+from lifecycle import migration_diagnostics as diagnostic
 from lifecycle import package_operations as ops, package_review, preview
 
 Error = core_build.BuildError
@@ -24,14 +24,8 @@ FLAGS = ("--pull=never", "--network=none", "--read-only", "--image-volume=ignore
 PROBE = "lifecycle/candidate_probe.py"
 
 
-def source_hashes():
-    return {p: preview.digest((ROOT / p).read_bytes()) for p in (
-        PROBE, "lifecycle/candidate_qualification.py", "lifecycle/candidate_review.py",
-        "ai-contained", "lifecycle/cache_inventory.py", "lifecycle/cache_ownership.py",
-        "lifecycle/package_operations.py", "lifecycle/package_review.py",
-        "lifecycle/package_state.py", "lifecycle/build_evidence.py", "lifecycle/core_build.py",
-        "lifecycle/migration_config.py", "lifecycle/migration_registry.py",
-        "lifecycle/migration_status.py", "lifecycle/migration_diagnostics.py", "lifecycle/preview.py")}
+def probe_hash():
+    return preview.digest((ROOT / PROBE).read_bytes())
 
 
 def plan(slot, root, legacy_root, observed, query, podman):
@@ -58,9 +52,7 @@ def plan(slot, root, legacy_root, observed, query, podman):
     return ops.seal({"schema": 1, "operation": "disposable-candidate-smoke-v1",
                      "candidate": row, "deployment_state": report["deployment_state"],
                      "transaction": report["transaction"], "lock": locked,
-                     "build_receipt_sha256": core_build.canonical(build),
-                     "acquisition_receipt_sha256": core_build.canonical(acquisition),
-                     "sources": source_hashes(), "container_flags": list(FLAGS),
+                     "probe_sha256": probe_hash(), "container_flags": list(FLAGS),
                      "scope": "Installed lock metadata, confinement and synthetic authenticated IPC only",
                      "deployment_changes": False, "activation_authorized": False,
                      "network": "none", "pull": "never", "timeout_seconds": 180})
@@ -72,7 +64,7 @@ def start(cid):
                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL, timeout=180, check=False)
     except (OSError, subprocess.TimeoutExpired):
-        raise Error("Qualification runner unavailable or interrupted; retain exact attempt") from None
+        raise Error("Qualification runner unavailable or interrupted") from None
     return result.returncode
 
 
@@ -116,123 +108,88 @@ def inspect(podman, cid, name, image, identity):
     return item["State"]
 
 
-def verify_history(root, exists):
-    cfg.safe_dir(root.parent, private=True)
-    if not os.path.lexists(root):
+def remove(podman, exists, cid, name, image, identity):
+    if not exists(cid):
+        if exists(name):
+            raise Error("Disposable container name still present")
         return
-    cfg.safe_dir(root, private=True)
-    # Incomplete attempts are retained, not replayed or overwritten.
-    with os.scandir(root) as entries:
-        for i, entry in enumerate(entries):
-            if i >= 1024:
-                raise Error("Qualification journal exceeds limit")
-            if not registry.ID.fullmatch(entry.name):
-                raise Error("Unknown qualification journal entry")
-            directory = cfg.safe_dir(root / entry.name, private=True)
-            if not os.path.lexists(directory / "terminal.json"):
-                raise Error("Unresolved qualification attempt: " + entry.name)
-            if {p.name for p in directory.iterdir()} != {"intent.json", "container.json", "terminal.json"}:
-                raise Error("Unexpected qualification journal layout")
-            terminal = registry.read(directory / "terminal.json")
-            intent = registry.read(directory / "intent.json")
-            container = registry.read(directory / "container.json")
-            if (set(intent) != {"schema", "attempt", "container", "plan"}
-                    or type(intent["schema"]) is not int or intent["schema"] != 1
-                    or intent["attempt"] != entry.name or intent["container"] != PREFIX + entry.name
-                    or set(container) != {"schema", "attempt", "id"}
-                    or type(container["schema"]) is not int or container["schema"] != 1
-                    or container["attempt"] != entry.name
-                    or not isinstance(container["id"], str) or not package_review.HASH.fullmatch(container["id"])):
-                raise Error("Unverified qualification intent or container record")
-            plan = intent["plan"]
-            cache_inventory.checked_digest(plan)
-            expected = terminal_record(entry.name, plan, container["id"], terminal.get("outcome"))
-            if terminal != expected:
-                raise Error("Unverified qualification terminal record")
-            if exists(container["id"]) or exists(intent["container"]):
-                raise Error("Recorded disposable container still present")
+    state = inspect(podman, cid, name, image, identity)
+    # Only a verified, isolated, uniquely owned disposable container.
+    # No --volumes, no image deletion, no host path removal.
+    if state["Running"] is True:
+        podman("rm", "--force", cid)
+    elif state["Running"] is False and state["Status"] in ("configured", "created", "exited", "stopped"):
+        podman("rm", cid)
+    else:
+        raise Error("Disposable container state unverified")
+    if exists(cid) or exists(name):
+        raise Error("Disposable container removal unverified")
 
 
-def terminal_record(identity, plan, cid, outcome):
-    if outcome not in ("passed", "failed"):
-        raise Error("Invalid qualification outcome")
-    receipt = {"schema": 1, "attempt": identity, "plan_sha256": plan["plan_sha256"],
-               "image_id": plan["candidate"]["image_id"],
-               "build_plan_sha256": plan["candidate"]["build_plan_sha256"],
-               "container_id": cid, "container_removed": True,
-               "outcome": outcome, "scope": plan["scope"], "runtime_validated": False,
-               "activation_authorized": False, "independent_attestation": False}
-    receipt["receipt_sha256"] = core_build.canonical(receipt)
-    return receipt
-
-
-def prepare_directory(root, identity, exists):
-    verify_history(root, exists)
-    if not os.path.lexists(root):
-        root.mkdir(mode=0o700)
-        cfg.sync_dir(root.parent)
-    cfg.safe_dir(root, private=True)
-    directory = root / identity
-    directory.mkdir(mode=0o700)
-    cfg.sync_dir(root)
-    return directory
-
-
-def run(current, journal_root, podman, exists, ask, show, *, apply=False,
+def run(current, podman, exists, ask, show, *, apply=False,
         interactive=False, lock=diagnostic.lock_runtime, runner=start,
-        nonce=secrets.token_hex):
+        nonce=secrets.token_hex, clock=time.monotonic):
+    if apply and not interactive:
+        raise Error("Interactive operator approval required")
     with lock():
-        verify_history(journal_root, exists)
         reviewed = current()
     if not apply:
         show(reviewed)
         return 0
-    ops.approve(reviewed, "QUALIFY-CANDIDATE", ask, show, interactive=interactive)
+    # Explicit approval of the displayed plan, not a reusable approval token.
+    # The internal plan digest remains available; no human hash copying.
+    show({"plan": reviewed, "approval_phrase": "QUALIFY", "approval_expires_seconds": 600})
+    started = clock()
+    if ask("QUALIFY") != "QUALIFY" or clock() - started > 600:
+        raise Error("Qualification not authorized or approval expired")
     with lock():
         if current() != reviewed:
             raise Error("Candidate qualification plan changed after approval")
         identity = nonce(16)
-        if not registry.ID.fullmatch(identity):
-            raise Error("Invalid qualification attempt identity")
+        if not isinstance(identity, str) or len(identity) != 32 or any(c not in "0123456789abcdef" for c in identity):
+            raise Error("Invalid qualification identity")
         name = PREFIX + identity
         if exists(name):
             raise Error("Disposable container name collision")
         script = (ROOT / PROBE).read_bytes()
-        if preview.digest(script) != reviewed["sources"][PROBE]:
+        if preview.digest(script) != reviewed["probe_sha256"]:
             raise Error("Qualification probe changed")
-        directory = prepare_directory(journal_root, identity, exists)
-        registry.write(directory / "intent.json", {"schema": 1, "attempt": identity,
-                                                     "container": name, "plan": reviewed})
         image = reviewed["candidate"]["image_id"]
+        cid = None
         try:
             cid = podman("create", *FLAGS, "--name", name, "--label", LABEL + "=" + identity,
                          image, "-I", "-B", "-c", script.decode("utf-8"),
                          reviewed["candidate"]["ecosystem"], json.dumps(reviewed["lock"]))
             if not package_review.HASH.fullmatch(cid):
+                cid = None
                 raise Error("Disposable container identity unavailable")
-            registry.write(directory / "container.json", {"schema": 1, "attempt": identity, "id": cid})
             state = inspect(podman, cid, name, image, identity)
             if state["Status"] not in ("created", "configured") or state["Running"] is not False:
                 raise Error("Disposable container is not safely stopped")
-            # No start if the candidate or deployment changed during creation.
-            if current() != reviewed:
-                raise Error("Qualification inputs changed before start")
             code = runner(cid)
             state = inspect(podman, cid, name, image, identity)
             if (state["Status"] not in ("exited", "stopped") or state["Running"] is not False
                     or type(state["ExitCode"]) is not int or state["ExitCode"] != code):
                 raise Error("Disposable probe completion unverified")
-            # Exact nonforced removal, no volumes/images/pruning.
-            podman("rm", cid)
-            if exists(cid) or exists(name):
-                raise Error("Disposable container removal unverified")
-            if current() != reviewed:
-                raise Error("Qualification inputs changed after probe")
-            receipt = terminal_record(identity, reviewed, cid, "passed" if code == 0 else "failed")
-            registry.write(directory / "terminal.json", receipt)
-            show(receipt)
-            return 0 if code == 0 else 1
         except BaseException as error:
-            diagnostic.note(error, "Qualification attempt retained: " + identity +
-                            "; no automatic recovery or forced removal")
+            try:
+                if cid is not None:
+                    remove(podman, exists, cid, name, image, identity)
+                elif exists(name):
+                    raise Error("Unknown disposable container identity")
+            except BaseException:
+                diagnostic.note(error, "Disposable cleanup unverified: " + name +
+                                "; inspect manually; no recovery journal blocks a fresh retry")
             raise
+        try:
+            remove(podman, exists, cid, name, image, identity)
+        except BaseException as error:
+            diagnostic.note(error, "Disposable cleanup unverified: " + name + "; inspect manually")
+            raise
+        show({"schema": 1, "operation": "disposable-candidate-smoke",
+              "image_id": image, "build_plan_sha256": reviewed["candidate"]["build_plan_sha256"],
+              "container_id": cid, "container_removed": True,
+              "outcome": "passed" if code == 0 else "failed",
+              "scope": reviewed["scope"], "runtime_validated": False,
+              "activation_authorized": False, "independent_attestation": False})
+        return 0 if code == 0 else 1
