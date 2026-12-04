@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: GPL-3.0-only
-import copy
 import json
 import unittest
 
@@ -90,3 +89,38 @@ class ReleaseManifestTests(unittest.TestCase):
         raw = b" "* (release.LIMIT + 1)
         with self.assertRaises(release.Error):
             release.review(raw, preview.digest(raw))
+
+
+class ReleaseRunnerTests(unittest.TestCase):
+    def test_local_and_untrusted_event_refused_before_podman(self):
+        import importlib.util
+        import os
+        from pathlib import Path
+        from unittest.mock import patch
+        spec = importlib.util.spec_from_file_location("release_ci_fixture",
+            Path(__file__).resolve().parents[1]/"scripts/release-ci-build.py")
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        for event in ("push", "pull_request", ""):
+            with self.subTest(event=event), patch.dict(os.environ, {
+                "GITHUB_ACTIONS":"true", "RUNNER_ENVIRONMENT":"github-hosted",
+                "GITHUB_REPOSITORY": release.REPOSITORY, "GITHUB_EVENT_NAME":event,
+                "GITHUB_SHA":"b"*40,
+                "GITHUB_WORKFLOW_REF":release.REPOSITORY+"/.github/workflows/release-build-preview.yml@refs/heads/main"
+            }, clear=True), patch.object(runner,"podman") as local, patch.object(runner,"command") as cmd:
+                with self.assertRaises(release.Error):
+                    runner.require_runner()
+                local.assert_not_called()
+                cmd.assert_not_called()
+
+    def test_rehearsal_has_no_publish_permission(self):
+        from pathlib import Path
+        workflow = (Path(__file__).resolve().parents[1] /
+                    ".github/workflows/release-build-preview.yml").read_text()
+        self.assertIn("workflow_dispatch:", workflow)
+        self.assertIn("inputs.confirmation == 'REHEARSE'", workflow)
+        self.assertIn("contents: read", workflow)
+        self.assertNotIn("packages: write", workflow)
+        self.assertNotIn("id-token: write", workflow)
+        self.assertNotIn("pull_request:", workflow)
+        self.assertNotIn("push:", workflow)
