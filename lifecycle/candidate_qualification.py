@@ -6,7 +6,7 @@ import secrets
 import subprocess
 import time
 
-from lifecycle import cache_inventory, candidate_review, core_build
+from lifecycle import cache_inventory, cache_ownership, candidate_review, core_build
 from lifecycle import migration_diagnostics as diagnostic
 from lifecycle import package_operations as ops, package_review, preview
 
@@ -28,16 +28,24 @@ def probe_hash():
     return preview.digest((ROOT / PROBE).read_bytes())
 
 
-def plan(slot, root, legacy_root, observed, query, podman):
+def plan(slot, root, podman):
     if not isinstance(slot, str) or not package_review.HASH.fullmatch(slot):
         raise Error("Select an exact candidate slot digest")
-    report = candidate_review.report(root, legacy_root, observed, query, podman)
-    matches = [row for row in report["candidates"] if row["slot"] == slot]
-    if report["blockers"] or len(matches) != 1:
-        raise Error("Candidate review blocked or selected slot unavailable; inspect candidates")
-    row = matches[0]
-    if row["image_review"] != "local-identity-and-config-verified":
-        raise Error("Candidate review not verified")
+    # A disposable smoke never touches deployment resources. Review only its
+    # own receipt and local image; unrelated abandoned stages are not a gate.
+    ops.private_root(root)
+    summary = cache_inventory.acquisition(root / slot)
+    if summary["build_record"] != "verified":
+        raise Error("Selected slot has no verified completed build")
+    operations, blockers = cache_ownership.records(root)
+    if any(not b.startswith("Unresolved owned operation: ") for b in blockers):
+        raise Error("Candidate ownership records invalid")
+    _, base_config = candidate_review.reviewed_base(podman)
+    ownership = candidate_review.inspect_candidate(summary, operations, podman, base_config)
+    row = {"slot": slot, "ecosystem": summary["kind"], "image_id": summary["image_id"],
+           "candidate": summary["candidate"], "build_plan_sha256": summary["build_plan_sha256"],
+           "bundle_integrity": summary["bundle_integrity"], "ownership": ownership,
+           "image_review": "local-identity-and-config-verified"}
     build = cache_inventory.record(root / slot / "build.json")
     acquisition = cache_inventory.record(root / slot / "acquisition.json")
     if (build["output_image_id"] != row["image_id"]
@@ -50,8 +58,7 @@ def plan(slot, root, legacy_root, observed, query, podman):
     if request["ecosystem"] != row["ecosystem"]:
         raise Error("Candidate ecosystem changed")
     return ops.seal({"schema": 1, "operation": "disposable-candidate-smoke-v1",
-                     "candidate": row, "deployment_state": report["deployment_state"],
-                     "transaction": report["transaction"], "lock": locked,
+                     "candidate": row, "lock": locked,
                      "probe_sha256": probe_hash(), "container_flags": list(FLAGS),
                      "scope": "Installed lock metadata, confinement and synthetic authenticated IPC only",
                      "deployment_changes": False, "activation_authorized": False,
@@ -136,12 +143,7 @@ def run(current, podman, exists, ask, show, *, apply=False,
     if not apply:
         show(reviewed)
         return 0
-    # Explicit approval of the displayed plan, not a reusable approval token.
-    # The internal plan digest remains available; no human hash copying.
-    show({"plan": reviewed, "approval_phrase": "QUALIFY", "approval_expires_seconds": 600})
-    started = clock()
-    if ask("QUALIFY") != "QUALIFY" or clock() - started > 600:
-        raise Error("Qualification not authorized or approval expired")
+    ops.approve(reviewed, "QUALIFY", ask, show, interactive=interactive, clock=clock)
     with lock():
         if current() != reviewed:
             raise Error("Candidate qualification plan changed after approval")
