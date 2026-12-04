@@ -86,6 +86,40 @@ class CandidateTests(unittest.TestCase):
         self.assertEqual(self.run_clean(),0)
         self.assertFalse(self.op.stage.exists())
 
+    def test_native_local_manifest_digest_allows_exact_cleanup(self):
+        # Native Podman FROM-only probe returned a manifest digest distinct
+        # from the immutable image ID, with the same sole local repository.
+        self.data["digests"]=["localhost/ai-contained-execution@sha256:"+"5"*64]
+        self.assertEqual([a["action"] for a in self.preview()["actions"]],["remove-failed-candidate"])
+        self.assertEqual(self.run_clean(),1)
+        self.assertEqual(self.removed,[("image","rm","--no-prune",IMAGE)])
+        self.assertTrue(self.op.stage.exists())
+        self.assertEqual(self.run_clean(),0)
+
+    def test_foreign_malformed_or_multiple_digests_preserve_candidate(self):
+        local="localhost/ai-contained-execution@sha256:"+"5"*64
+        foreign="example.org/ai-contained-execution@sha256:"+"5"*64
+        for digests in ([foreign],[local,foreign],[local,local],
+                        [local,"localhost/ai-contained-execution@sha256:"+"6"*64],
+                        [local[:-1]], [local+"x"], [local.replace("@sha256:","@sha512:")],
+                        [local.replace("execution@","execution-other@")],
+                        local, {}, [None], [5]):
+            with self.subTest(digests=digests):
+                self.data["digests"]=digests
+                self.assertEqual(self.preview()["actions"],[])
+                self.assertTrue(self.op.stage.exists())
+        self.assertEqual(self.removed,[])
+
+    def test_local_manifest_digest_change_invalidates_approval(self):
+        self.data["digests"]=["localhost/ai-contained-execution@sha256:"+"5"*64]
+        def drift(phrase):
+            self.data["digests"]=["localhost/ai-contained-execution@sha256:"+"6"*64]
+            return phrase
+        with self.assertRaises(ops.Error):
+            self.run_clean(ask=drift)
+        self.assertEqual(self.removed,[])
+        self.assertTrue(self.op.stage.exists())
+
     def test_candidate_consumer_tag_label_or_unknown_builder_blocks(self):
         self.containers[CID]=IMAGE
         self.assertEqual(self.preview()["actions"],[])

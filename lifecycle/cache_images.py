@@ -33,6 +33,22 @@ def inspect(query, ref):
     return dict(value,id=image)
 
 
+def local_digests(candidate, digests):
+    """Podman may synthesize a repository digest even for a local build.
+
+    Permit no digest or exactly one SHA-256 manifest reference for the
+    sole candidate's repository. This is not image identity or provenance;
+    the full observed metadata remains bound to the cleanup approval.
+    """
+    if digests is None or digests == []:
+        return True
+    if not isinstance(digests, list) or len(digests) != 1 or not isinstance(digests[0], str):
+        return False
+    prefix = candidate.rsplit(":", 1)[0] + "@sha256:"
+    return (digests[0].startswith(prefix)
+            and own.HASH.fullmatch(digests[0][len(prefix):]) is not None)
+
+
 def container_images(query):
     def ids():
         value = query("ps", "--all", "--external", "--no-trunc", "--format", "{{.ID}}").splitlines()
@@ -99,7 +115,7 @@ def action(root,row,query,exists):
     observed = inspect(query,row["candidate"])
     if (observed != inspect(query,image) or observed["id"] != image
             or observed["tags"] != [row["candidate"]]
-            or observed["digests"] not in ([],None)
+            or not local_digests(row["candidate"],observed["digests"])
             or not isinstance(observed["labels"],dict)
             or observed["labels"].get(own.LABEL)!=row["id"]
             or observed["labels"].get("io.ai-contained.package-plan")!=row["plan_sha256"]

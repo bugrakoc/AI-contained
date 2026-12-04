@@ -583,3 +583,7 @@ inspection arguments in the mock, including a dedicated regression.
 No changes to ownership, image consumer, immutable identity or removal
 approval checks. Existing probe can be reused; no new image necessary.
 Native removal is not yet validated.
+
+### Native local repository digest correction
+
+439/439 native tests passed (10.418s) at 21d7bc220a442da21af1efe1ce86f68b083d654e; corresponding CI run 47395246256 succeeded. The template now works, but the native read-only preview still refused the candidate because Podman reported the synthesized local manifest reference localhost/ai-contained-execution@sha256:505ffb0101a56feffa8db370e12e25b395cbace90bc7dbd96bb8388612b5c58f. The inspected image ID, sole candidate tag, operation ID, plan digest and component label exactly matched the isolated probe. Accept an absent/empty digest list or exactly one well-formed SHA-256 manifest reference in the sole candidate's repository. Foreign, malformed, duplicate and multiple digest references remain protected. The complete metadata is still hashed into the reviewed action; changed digests invalidate approval. Manifest digest is not image identity or provenance. All iidfile, receipt, ownership, sole-tag, consumer and nonforced --no-prune removal requirements remain in effect. No native deletion has yet occurred. Reuse the existing probe.
