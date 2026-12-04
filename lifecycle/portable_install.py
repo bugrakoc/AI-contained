@@ -20,7 +20,7 @@ from lifecycle import migration_diagnostics as diagnostic, migration_commands as
 from lifecycle import migration_transaction as tx, migration_quiescence as quiet
 from lifecycle import migration_runtime as runtime, migration_rollback as rollback
 from lifecycle import migration_volume_backup as vol, adoption_checks, adoption_preview
-from lifecycle import package_operations as ops
+from lifecycle import package_operations as ops, migration_mapping as mapping
 
 Error = cfg.Error
 MANIFEST = "installation.json"
@@ -44,21 +44,63 @@ def sources(config):
             for rel in sorted(PATHS)}
 
 
-def render(config, images, mode):
+def render(config, images, mode, volumes=None):
     files = preview.render({k: {"id": v} for k,v in images.items()}, mode, config)
     rel = path_for_unit("ai-contained-execution.service")
     files[rel] = pub.record(activation.amendment(files[rel]["content"].encode()), 0o600)
+    volumes = VOLUMES if volumes is None else mapping.checked(volumes, portable=True)
+    if volumes != VOLUMES:
+        changes = mapping.remap(pub.components(files, "new"), "new", VOLUMES, volumes, portable=True)
+        for rel, content in changes.items():
+            files[rel] = pub.record(content.encode(), pub.unpack(files[rel])[1])
+    # One cooperative start permit, not a migration registry or journal.
+    permit = str(permit_path(config))
+    for unit in tx.NEW:
+        rel = path_for_unit(unit)
+        data, mode = pub.unpack(files[rel])
+        if data.count(b"[Unit]\n") != 1:
+            raise Error("Unexpected application unit template")
+        files[rel] = pub.record(data.replace(b"[Unit]\n",
+            ("[Unit]\nAssertPathExists="+permit+"\n").encode(),1), mode)
     return files
+
+
+def permit_path(config):
+    return config / "ai-contained/m3/start.permit"
+
+
+def permit_state(config):
+    path = permit_path(config)
+    if not os.path.lexists(path):
+        return False
+    if cfg.read_file(path, private=True) != (b"", 0o600):
+        raise Error("Invalid portable startup permit")
+    return True
+
+
+def fence(config):
+    if permit_state(config):
+        path = permit_path(config)
+        path.unlink()
+        cfg.sync_dir(path.parent)
+
+
+def permit(config):
+    if not permit_state(config):
+        cfg.write_exclusive(permit_path(config), b"")
 
 
 def validate_manifest(root, value, podman):
     if (not isinstance(value, dict)
-            or set(value) != {"schema", "identity", "mode", "images", "previous", "files", "namespace"}
+            or set(value) != {"schema", "identity", "mode", "images", "previous", "files", "namespace", "volumes"}
             or value["schema"] != 1 or not isinstance(value["identity"], str) or not reg.ID.fullmatch(value["identity"])
             or value["mode"] not in ("cpu", "nvidia")
             or set(value["images"]) != set(NAMES) or set(value["previous"]) != set(NAMES)
             or set(value["files"]) != PATHS or not reg.valid_digest(value["namespace"])):
         raise Error("Invalid portable installation manifest")
+    mapping.checked(value["volumes"], portable=True)
+    from lifecycle import portable_data
+    portable_data.validate_mapping(root, value)
     for component, image in value["images"].items():
         artifacts.read(root, image, component, podman)
         previous = value["previous"][component]
@@ -79,7 +121,7 @@ def initial_review(root, config, mode, images, inventory, query, podman, system_
         raise Error("Existing local installation or migration records")
     if any(os.path.lexists(config / rel) for rel in cfg.OLD | PATHS):
         raise Error("Existing project source collision")
-    if os.path.lexists(config / "ai-contained/m3-deployment"):
+    if os.path.lexists(config / "ai-contained/m3-deployment") or os.path.lexists(permit_path(config)):
         raise Error("Existing migration guard")
     for component, image in images.items():
         artifacts.read(root, image, component, podman)
@@ -147,7 +189,8 @@ def install(root, config, reviewed, podman, query, email, password, *,
     if not reg.ID.fullmatch(identity):
         raise Error("Invalid installation identity")
     value = {"schema": 1, "identity": identity, "mode": reviewed["mode"], "images": reviewed["images"],
-             "previous": {k: None for k in NAMES}, "files": reviewed["files"], "namespace": reviewed["namespace"]}
+             "previous": {k: None for k in NAMES}, "files": reviewed["files"], "namespace": reviewed["namespace"],
+             "volumes": dict(VOLUMES)}
     try:
         for name in VOLUMES.values():
             if name in quiet.names(podman("volume", "ls", "--format", "{{.Name}}")):
@@ -230,11 +273,18 @@ def verify_loaded(config, value, query):
     return True
 
 
+def volumes_of(value):
+    return value["volumes"]
+
+
 def check_resources(podman, value):
     if vol.namespace_digest(podman) != value["namespace"]:
         raise Error("Rootless namespace changed")
-    for name in VOLUMES.values():
-        if podman("volume","inspect","--format",'{{index .Labels "'+LABEL+'"}}',name) != value["identity"]:
+    from lifecycle import manual_restore
+    for key, name in volumes_of(value).items():
+        label, identity = (LABEL, value["identity"]) if name == VOLUMES[key] else (
+            manual_restore.LABEL, name.split("-")[-2])
+        if podman("volume","inspect","--format",'{{index .Labels "'+label+'"}}',name) != identity:
             raise Error("Volume ownership mismatch: "+name)
     if not set(SECRETS) <= quiet.names(podman("secret","ls","--format","{{.Name}}")):
         raise Error("Retained secrets missing")
@@ -267,7 +317,7 @@ def stopped(podman, query, value):
     if snapshot(podman,query,value)!="stopped":
         raise Error("Deployment not fully stopped")
     check_resources(podman,value)
-    rollback.no_target_consumers(podman,set(VOLUMES.values()),[])
+    rollback.no_target_consumers(podman,set(volumes_of(value).values()),[])
     if query("show", NETWORK_UNIT, "-p", "ActiveState", "--value") not in ("active","inactive"):
         raise Error("Network service transitioning or failed")
     return True
@@ -298,18 +348,25 @@ def live(root, config, value, query, podman, *, run=commands.invoke):
         if any(query("show",unit,"-p","ActiveState","--value")!="active" for unit in UNITS):
             raise Error("Incomplete active unit set")
         check_network(podman,active=True)
-        expected={VOLUMES[k]:NAMES[c] for c,mounts in adoption_preview.MOUNTS.items() for k in mounts}
-        rollback.no_target_consumers(podman,set(VOLUMES.values()),[],expected_named=expected)
-    return runtime.validate_components(root,"new",NAMES,value["images"],VOLUMES,
+        expected={volumes_of(value)[k]:NAMES[c] for c,mounts in adoption_preview.MOUNTS.items() for k in mounts}
+        rollback.no_target_consumers(podman,set(volumes_of(value).values()),[],expected_named=expected)
+    return runtime.validate_components(root,"new",NAMES,value["images"],volumes_of(value),
         Path(os.environ["XDG_RUNTIME_DIR"])/"ai-contained-ipc",query,podman,check,
         mode=value["mode"],network_name=NETWORK,allow_empty_models=True,run=run)
 
 
-def read_installation(root, config, podman):
+def read_installation(root, config, podman, *, allow_detached=False):
     cfg.safe_dir(root,private=True)
     value=validate_manifest(root,reg.read(root/MANIFEST),podman)
-    if sources(config)!=value["files"] or render(config,value["images"],value["mode"])!=value["files"]:
-        raise Error("Installed configuration differs from reviewed templates or manifest; inspect before mutation")
+    if render(config,value["images"],value["mode"],volumes_of(value))!=value["files"]:
+        raise Error("Manifest configuration differs from reviewed templates")
+    actual = sources(config)
+    if actual != value["files"]:
+        from lifecycle import portable_data
+        if not allow_detached:
+            raise Error("Installed configuration detached or differs; inspect status before mutation")
+        portable_data.allowed_mixture(actual, value["files"])
+    permit_state(config)
     check_resources(podman,value)
     return value
 
@@ -439,13 +496,13 @@ def create_backup(root,value,podman,query,run):
             if key not in vol.KEYS or Path(args[8])!=directory/"archives"/(key+".tar"):
                 raise Error("Unexpected archive path")
             check()
-            if Path(args[7])!=vol.path_for(podman,VOLUMES[key])[0]:
+            if Path(args[7])!=vol.path_for(podman,volumes_of(value)[key])[0]:
                 raise Error("Unexpected archive source")
             return run(("podman","--remote=false",*args),root,1800)
         return podman(*args)
     class LocalBackups(vol.Backups):
         def source(self,key):
-            return vol.path_for(self.podman,VOLUMES[key])
+            return vol.path_for(self.podman,volumes_of(value)[key])
     worker=LocalBackups(directory,scoped,check,value["namespace"],core_build.canonical(value))
     worker.create()
     if worker.verify() is not True:
