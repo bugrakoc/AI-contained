@@ -49,3 +49,26 @@ Test outbound content review, background tasks, privacy, cross-container credent
 
 ## Later
 Additional Linux distributions, AMD GPU profiles, optional conventional API providers, desktop integration and packaging. No automatic software downloads/updates.
+
+### M3.8 — Guided operator experience (mandatory release gate)
+
+Routine installation, package maintenance, repair, update, rollback and
+uninstall must offer guided human-readable workflows with safe defaults,
+clear plans and explicit meaningful confirmations; users must not hunt
+for or manually copy cryptographic hashes. Default to human-readable
+output for interactive use; retain full structured plans, exact evidence,
+and machine-readable JSON through an explicit --json mode. Present
+recognizable resource names, scope, network access, impact, persistence,
+and risk before approval. The interactive frontend may bind a concise
+affirmative confirmation to the exact in-memory reviewed plan and fresh
+approval internally; never auto-answer prompts or authorize a changed
+plan. Recheck under the existing lock, preserve expiry, cancellation,
+noninteractive exact-plan authorization, default-deny and audit evidence.
+Combine only actions whose entire scope is already reviewed; newly
+discovered risk or expanded authorization requires fresh explicit consent.
+Use stronger, meaningful typed confirmations for irreversible data
+deletion. Provide concise progress, actionable sanitized failures and
+diagnostic export. Test normal user workflows on native Fedora without
+manual hash copying; no release until usability and security gates pass.
+This is M3.8 scope, not permission to weaken M3.5 validation or change
+the current operation approval protocol.

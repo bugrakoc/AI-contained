@@ -675,3 +675,38 @@ transaction with the normal-cache plan. No production implementation
 or historical evidence modification, no symlink or verification bypass.
 First attempt created only isolated setup files; no acquisition or
 build was reached. Native rerun remains pending.
+
+### Native final batch: negative phases passed; continuation required
+
+Operator log from isolated /tmp/ai-contained-m35-final-sp6nzux8:
+normal cowsay slot 7f7316263546926e2c2f0ebf60196c313ee91bd094e6c2b4e05ada598dc5d813
+verified wheel 25560 bytes, exact repeated acquisition cache_hit=true,
+download_required=false. Separate fresh build approvals produced known
+failed runner operations eaaca387fc825a778b992b96b52793c9 and
+3727a5f69cc65263bb915a1ea1a0fcb7; both automatic stage cleanups complete.
+Explicit retirement plan d173b198d65f10af94a2a38834443fd2f0406d2aea63e91df974c72e18cc47ad
+completed, fresh acquisition 89e706627a372988899a55d593793d1f75a32d543b9c48abae2e8369fd33ca63
+has archive_predecessor, then explicitly retired under plan
+9bec09d8e0a94185943e49695d272172aec391cade0ec05c745f4cf5b784d862.
+No-cache acquisition aeffb59f13fb1c350632b41edb30accb5c37264a5d9c957a0fe0ebdbb7d4133a
+completed; repeat rejected without mutation; failed build
+3c174d18d80b45018d6fc4645a5b1645 automatically removed stage and retired
+bundle, cleanup complete. Native known failure/retry, explicit retirement,
+fresh generation, and no-cache failure gates passed; actual underlying
+runner failure reason is not retained (metadata fixture has console
+entry point, but sanitized logs do not independently prove why runner
+failed). APT planning stopped before acquisition due to helper's
+65-character typo in tree checksum. Correct Debian official checksum
+123f5e15790fee551c52f56bb930e3eadd77f74af0819c8bec243e26521e98f5
+(https://packages.debian.org/trixie/amd64/tree/download), 59392 bytes.
+Validate all fixture locks before any mutation. Continuation validates
+the three retired slots, six journals, three cleaned failed builds,
+absence of their candidate tags, and diagnostics; creates a new
+corrected review file without overwriting original. No replay of failed
+operations. Retain exact approvals but echo the phrase beside the prompt
+in the test helper using a stdout PTY, never write child input.
+M3.8 guided approval UX added to roadmap as mandatory release gate.
+Remaining native APT keep/expiry, successful no-cache and diagnostic
+rotation/expiry. Normal-cache equality compares before/after continuation;
+historical inventory baseline also checked against previously observed
+five receipts, 326822 bytes and two diagnostics. No production code changed.

@@ -7,11 +7,15 @@ the reviewed base and transaction evidence. No runner replacement, package
 code execution, activation, prune, host policy change, or receipt rewriting.
 The successful derivative images and isolated journal remain for review.
 """
+import argparse
 import configparser
+import errno
 import hashlib
 import json
 import os
 from pathlib import Path
+import pty
+import re
 import shlex
 import stat
 import subprocess
@@ -32,7 +36,7 @@ CLI = str(ROOT / "ai-contained")
 FIXTURES = {
     "cowsay": ("python", "6.1", "274b1e6fc1b966d53976333eb90ac94cb07a450a700b455af9fbdf882244b30a"),
     "humanize": ("python", "4.17.0", "02d0899527760efe18011944f882df4970943b4cdff7b5a0ba7fed43a576ef98"),
-    "tree": ("apt", "2.2.1-1", "123f5e15790fee551c52f56bb930e3eadd77f074af0819c8bec243e26521e98f5"),
+    "tree": ("apt", "2.2.1-1", "123f5e15790fee551c52f56bb930e3eadd77f74af0819c8bec243e26521e98f5"),
 }
 
 
@@ -55,10 +59,45 @@ def read_cli(env, *args):
 
 def run_cli(env, *args, expect_failure=False):
     print("\n$ " + shlex.join((CLI, *args)), flush=True)
-    result = subprocess.run((CLI, *args), env=env, check=False)
-    require((result.returncode != 0) if expect_failure else result.returncode == 0,
+    # Preserve the child's real interactive stdin and stderr. Give stdout
+    # a PTY so the CLI's own interactive guard and exact approval remain.
+    # Echo the exact generated phrase next to its prompt; never supply input.
+    master, slave = pty.openpty()
+    try:
+        process = subprocess.Popen((CLI, *args), env=env, stdout=slave)
+    finally:
+        os.close(slave)
+    pending = b""
+    phrase = None
+    try:
+        while True:
+            try:
+                chunk = os.read(master, 8192)
+            except OSError as error:
+                if error.errno == errno.EIO:
+                    break
+                raise
+            if not chunk:
+                break
+            sys.stdout.buffer.write(chunk)
+            sys.stdout.buffer.flush()
+            pending += chunk
+            while b"\n" in pending:
+                line, pending = pending.split(b"\n", 1)
+                match = re.fullmatch(rb'\s*"approval_phrase": "([A-Z-]+ [0-9a-f]{64} [0-9a-f]{32})",?\s*', line)
+                if match:
+                    phrase = match.group(1)
+            if phrase and b"Type the exact approval phrase:" in pending:
+                sys.stdout.buffer.write(b"\nCopy this approval phrase:\n"+phrase+b"\nApproval: ")
+                sys.stdout.buffer.flush()
+                phrase = None
+            pending = pending[-65536:]
+    finally:
+        os.close(master)
+    code = process.wait()
+    require((code != 0) if expect_failure else code == 0,
             "Unexpected CLI exit; inspect above and preserve isolated evidence")
-    emit("CLI exit", result.returncode)
+    emit("CLI exit", code)
 
 
 def copy_regular(source, target, limit, expected_digest=None):
@@ -149,12 +188,20 @@ def verified(status, digest, *, integrity="verified", built=False, size=None):
     return s
 
 
-def request_file(directory, name):
+def fixture(name):
     ecosystem, version, digest = FIXTURES[name]
+    require(own.HASH.fullmatch(digest) is not None, "Invalid fixture digest: "+name)
     selection = {"name":name, "version":version}
     data = {"schema":1, "request":{"schema":1,"ecosystem":ecosystem,"packages":[selection]},
             "lock":[dict(selection,sha256=digest)]}
-    path = directory / (name+".json")
+    from lifecycle import package_review
+    package_review.parse_review(data)
+    return data
+
+
+def request_file(directory, name, filename=None):
+    data = fixture(name)
+    path = directory / (filename or name+".json")
     fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "w") as stream:
         json.dump(data,stream)
@@ -194,11 +241,51 @@ def age_fixture(path, seconds):
     emit("Aged isolated fixture", {"name":path.name,"bytes_sha256":old_hash,"age_seconds":seconds})
 
 
+def continuation_checkpoint(root, status):
+    """Validate the completed negative-test phases before continuing.
+    No failed operation is resumed; only later independent tests run.
+    """
+    require(len(status["slots"])==3 and len(status["operations"])==6
+            and not (status["blockers"] or status["unknown_entries"] or status["unverified_stages"])
+            and status["verified_archive_bytes"]==0
+            and status["diagnostics"]["count"]==3
+            and status["diagnostics"]["expired_count"]==0,
+            "Unexpected continuation checkpoint")
+    from lifecycle import cache_eviction
+    phases=[]
+    for item in status["slots"]:
+        digest=item["id"]
+        verified(status,digest,integrity="retired-verified-receipt",size=0)
+        rec=inv.record(root/digest/"acquisition.json")
+        plan=rec["plan"]
+        require(plan["review"]["request"]==fixture("cowsay")["request"]
+                and plan["review"]["lock"]==fixture("cowsay")["lock"],
+                "Continuation negative fixture differs")
+        owner, builds=cache_eviction.related(root,root/digest,"python")
+        require(all(r["phase"]=="failed" and r["stage_cleanup"]=="done"
+                    and not podman_exists(r["candidate"]) for r in builds),
+                "Continuation failed-build state differs")
+        intent=inv.record(root/digest/cache_eviction.INTENT)
+        phases.append((plan.get("archive_reuse") is False,
+                       "archive_predecessor" in plan,len(builds),intent["reason"]))
+    require(set(phases)=={(False,False,2,"explicit-discard"),
+                         (False,True,0,"explicit-discard"),
+                         (True,False,1,"no-cache")},
+            "Continuation retirement/retry evidence differs")
+    emit("PASS existing negative-test checkpoint",{"retired_slots":3,
+         "failed_builds":3,"diagnostic_records":3,"archive_bytes":0})
+
+
 def main():
     require(os.getuid()!=0 and all(s.isatty() for s in (sys.stdin,sys.stdout,sys.stderr)),
             "Use an ordinary rootless interactive terminal")
-    require(len(sys.argv)<=2, "Usage: script [full stopped external container ID]")
-    approved = sorted(quiet.approved_ids(sys.argv[1:]))
+    parser=argparse.ArgumentParser()
+    parser.add_argument("stopped_container",nargs="?")
+    parser.add_argument("--continue-from",type=Path,help="Existing isolated cache checkpoint after negative tests")
+    args=parser.parse_args()
+    for name in FIXTURES:
+        fixture(name)
+    approved = sorted(quiet.approved_ids([args.stopped_container] if args.stopped_container else []))
     allow = tuple(a for cid in approved for a in ("--allow-stopped-container",cid))
     print("Native final validation: isolated cache, normal CLI approvals for every mutation.\n"
           "Expected real offline build failures: cowsay console entry point rejected.\n"
@@ -212,25 +299,48 @@ def main():
     baseline = read_cli(baseline_env,"cache","status")
     require(not baseline["blockers"], "Normal cache has blockers")
     prior_images = {s["image_id"]:podman_exists(s["image_id"]) for s in baseline["slots"] if "image_id" in s}
-    directory = Path(tempfile.mkdtemp(prefix="ai-contained-m35-final-")).resolve()
-    cache = directory / "cache"
-    cache.mkdir(mode=0o700)
+    if args.continue_from is None:
+        directory = Path(tempfile.mkdtemp(prefix="ai-contained-m35-final-")).resolve()
+        cache = directory / "cache"
+        cache.mkdir(mode=0o700)
+    else:
+        directory=args.continue_from
+        require(directory.parent==Path("/tmp") and directory.resolve()==directory
+                and re.fullmatch(r"ai-contained-m35-final-[a-z0-9_]{8}",directory.name),
+                "Continuation requires an exact isolated directory")
+        historical.private(directory)
+        cache=directory/"cache"
+        historical.private(cache)
+        require(len(baseline["slots"])==5 and baseline["verified_archive_bytes"]==326822
+                and all(r["build_record"]=="verified" for r in baseline["slots"])
+                and baseline["diagnostics"]["count"]==2
+                and all(prior_images.values()),
+                "Normal cache differs from previously validated baseline")
     root = cache / "ai-contained/packages-v1"
     env = dict(baseline_env,XDG_CACHE_HOME=str(cache))
     print("Isolated validation directory:",directory,flush=True)
     print("Inspect with: XDG_CACHE_HOME="+shlex.quote(str(cache))+" "+shlex.quote(CLI)+" cache status",flush=True)
-    cow, human, tree = (request_file(directory,name) for name in ("cowsay","humanize","tree"))
+    if args.continue_from is None:
+        cow, human, tree = (request_file(directory,name) for name in ("cowsay","humanize","tree"))
+    else:
+        cow, human = (str(directory/(name+".json")) for name in ("cowsay","humanize"))
+        for name,path in (("cowsay",cow),("humanize",human)):
+            require(ops.read_review(Path(path))==fixture(name),"Existing fixture differs")
+        continuation_checkpoint(root,read_cli(env,"cache","status"))
+        tree=request_file(directory,"tree","tree-reviewed.json")
     # XDG_CACHE_HOME also selects historical Execution build evidence.
     # Verify the real base first, then copy only that evidence and let the
     # ordinary package planner independently revalidate the copy.
     normal_plan=read_cli(baseline_env,"packages","plan",cow)
-    seed_historical(cache)
+    if args.continue_from is None:
+        seed_historical(cache)
     isolated_plan=read_cli(env,"packages","plan",cow)
     require(normal_plan["review"]==isolated_plan["review"]
             and normal_plan["transaction"]==isolated_plan["transaction"]
             and isolated_plan["deployment_state"]=="stopped",
             "Isolated reviewed base or deployment differs")
-    require(not read_cli(env,"cache","status")["slots"],"Isolated cache not empty")
+    if args.continue_from is None:
+        require(not read_cli(env,"cache","status")["slots"],"Isolated cache not empty")
 
     def status():
         s=read_cli(env,"cache","status")
@@ -289,32 +399,33 @@ def main():
         require(read_cli(env,"cache","clean","--dry-run")["cleanup_complete"],
                 "Cleanup not complete")
 
-    # 1. Real persistent failure + verified cache reuse + explicit retirement.
-    p=acquire(cow)
-    digest=p["plan_sha256"]
-    inspect_cowsay_wheel(root,digest)
-    first=fail_build(cow,p)
-    verified(first,digest)
-    exact_hit(cow)
-    second=fail_build(cow,p)
-    verified(second,digest)
-    clean_exact(digest,"retire-archive-bundle",discard=True)
-    verified(status(),digest,integrity="retired-verified-receipt",size=0)
-    fresh=acquire(cow)
-    require(fresh["plan_sha256"]!=digest and "archive_predecessor" in fresh,
-            "Fresh acquisition generation not established")
-    clean_exact(fresh["plan_sha256"],"retire-archive-bundle",discard=True)
+    if args.continue_from is None:
+        # 1. Real persistent failure + verified cache reuse + explicit retirement.
+        p=acquire(cow)
+        digest=p["plan_sha256"]
+        inspect_cowsay_wheel(root,digest)
+        first=fail_build(cow,p)
+        verified(first,digest)
+        exact_hit(cow)
+        second=fail_build(cow,p)
+        verified(second,digest)
+        clean_exact(digest,"retire-archive-bundle",discard=True)
+        verified(status(),digest,integrity="retired-verified-receipt",size=0)
+        fresh=acquire(cow)
+        require(fresh["plan_sha256"]!=digest and "archive_predecessor" in fresh,
+                "Fresh acquisition generation not established")
+        clean_exact(fresh["plan_sha256"],"retire-archive-bundle",discard=True)
 
-    # 2. No-cache duplicate acquisition refusal and real failed-build retirement.
-    p=acquire(cow,"--no-cache")
-    require(p.get("archive_reuse") is False,"No-cache plan not bound")
-    before=status()
-    run_cli(env,"packages","acquire",cow,"--no-cache",*allow,expect_failure=True)
-    require(status()==before,"Repeated no-cache acquire changed inventory")
-    failed=fail_build(cow,p,"--no-cache")
-    verified(failed,p["plan_sha256"],integrity="retired-verified-receipt",size=0)
-    require(plan(cow,"--no-cache")["plan_sha256"]!=p["plan_sha256"],
-            "No-cache fresh generation unavailable")
+        # 2. No-cache duplicate acquisition refusal and real failed-build retirement.
+        p=acquire(cow,"--no-cache")
+        require(p.get("archive_reuse") is False,"No-cache plan not bound")
+        before=status()
+        run_cli(env,"packages","acquire",cow,"--no-cache",*allow,expect_failure=True)
+        require(status()==before,"Repeated no-cache acquire changed inventory")
+        failed=fail_build(cow,p,"--no-cache")
+        verified(failed,p["plan_sha256"],integrity="retired-verified-receipt",size=0)
+        require(plan(cow,"--no-cache")["plan_sha256"]!=p["plan_sha256"],
+                "No-cache fresh generation unavailable")
 
     # 3. APT standalone exact hit and explicit keep-cache overrides.
     p=acquire(tree)
@@ -363,7 +474,7 @@ def main():
     emit("Final isolated inventory",final)
     emit("Final normal inventory",normal)
     emit("PASS M3.5 final native batch",{"isolated_cache":str(cache),
-         "normal_cache_unchanged":True,"prior_image_presence_unchanged":True,
+         "normal_cache_unchanged_during_this_invocation":True,"prior_image_presence_unchanged":True,
          "activation_authorized":False,"successful_test_candidates":[kept["image_id"],out["image_id"]],
          "note":"Expected repeated failure is persistent policy rejection, not successful transient recovery."})
     return 0
