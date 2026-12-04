@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import stat
 import subprocess
 import sys
 import tempfile
@@ -25,6 +26,7 @@ sys.path.insert(0, str(ROOT))
 from lifecycle import cache_diagnostics as diag, cache_inventory as inv
 from lifecycle import cache_ownership as own, migration_diagnostics, package_operations as ops
 from lifecycle import migration_quiescence as quiet
+from lifecycle import build_evidence, execution_build as historical
 
 CLI = str(ROOT / "ai-contained")
 FIXTURES = {
@@ -44,8 +46,10 @@ def emit(label, value):
 
 
 def read_cli(env, *args):
+    # Let the CLI's own error message reach the operator. Only its JSON
+    # stdout is captured, never raw package runner output.
     result = subprocess.run((CLI, *args), env=env, text=True,
-                            capture_output=True, check=True, timeout=300)
+                            stdout=subprocess.PIPE, check=True, timeout=300)
     return json.loads(result.stdout)
 
 
@@ -55,6 +59,80 @@ def run_cli(env, *args, expect_failure=False):
     require((result.returncode != 0) if expect_failure else result.returncode == 0,
             "Unexpected CLI exit; inspect above and preserve isolated evidence")
     emit("CLI exit", result.returncode)
+
+
+def copy_regular(source, target, limit, expected_digest=None):
+    """Copy a bounded, owned regular file, never a symlink or hardlink."""
+    fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as reader:
+        before = os.fstat(reader.fileno())
+        require(stat.S_ISREG(before.st_mode) and before.st_uid == os.getuid()
+                and before.st_nlink == 1 and not before.st_mode & 0o022
+                and 0 < before.st_size <= limit, "Unsafe historical evidence file")
+        out = os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+        h = hashlib.sha256()
+        total = 0
+        with os.fdopen(out, "wb") as writer:
+            while chunk := reader.read(1024*1024):
+                total += len(chunk)
+                require(total <= before.st_size, "Historical evidence grew while copying")
+                h.update(chunk)
+                writer.write(chunk)
+            require(total == before.st_size, "Historical evidence size changed")
+            after = os.fstat(reader.fileno())
+            require((before.st_dev,before.st_ino,before.st_size,before.st_mtime_ns,before.st_ctime_ns)
+                    == (after.st_dev,after.st_ino,after.st_size,after.st_mtime_ns,after.st_ctime_ns),
+                    "Historical evidence changed while copying")
+            require(expected_digest is None or h.hexdigest()==expected_digest,
+                    "Historical archive digest changed while copying")
+        return total
+
+
+def seed_historical(cache):
+    """Copy only necessary verified base evidence into the private test cache.
+
+    The real historical cache is read-only here. No symlinks, shared files,
+    logs, source rewrites or verification bypasses.
+    """
+    def query(*args):
+        return subprocess.check_output(("podman","--remote=false",*args),
+                                       text=True,timeout=60).strip()
+    with migration_diagnostics.lock_runtime():
+        evidence = build_evidence.check(query)
+        source = historical.cache_root(historical.cache_path()) / "verified"
+        historical.private(source)
+        bundle = source / "bundle"
+        historical.directory(bundle)
+        acquisition = historical.read_json(source / "acquisition.json")
+        archives = acquisition["bundle"]["archives"]
+        total_expected = acquisition["bundle"]["archive_bytes"]
+        require(isinstance(archives,dict) and len(archives)<=4096
+                and type(total_expected) is int and 0<total_expected<=historical.MAX_BYTES
+                and total_expected==evidence["components"]["execution"]["verified_archive_bytes"]
+                and len(archives)==evidence["components"]["execution"]["verified_archive_count"],
+                "Unexpected historical archive evidence")
+        target = cache / "ai-contained-execution-m3" / "verified"
+        target.parent.mkdir(mode=0o700)
+        target.mkdir(mode=0o700)
+        (target/"bundle").mkdir(mode=0o700)
+        for name in ("debs","wheels"):
+            historical.directory(bundle/name)
+            (target/"bundle"/name).mkdir(mode=0o700)
+        for name in ("acquisition.json","build-record.json"):
+            copy_regular(source/name,target/name,2*1024**2)
+        for name in ("apt.lock","requirements.lock","acquire.sh","archives.sha256"):
+            copy_regular(bundle/name,target/"bundle"/name,1024*1024)
+        total=0
+        for name,digest in sorted(archives.items()):
+            require(historical.ARCHIVE.fullmatch(name) is not None
+                    and own.HASH.fullmatch(digest) is not None,
+                    "Unexpected historical archive identity")
+            total+=copy_regular(bundle/name,target/"bundle"/name,
+                                historical.MAX_BYTES-total,digest)
+        require(total==total_expected and build_evidence.check(query)==evidence,
+                "Historical evidence changed during snapshot")
+    emit("Verified historical evidence copied",{"archives":len(archives),"bytes":total,
+         "logs_copied":False,"source_modified":False})
 
 
 def slot(status, digest):
@@ -126,6 +204,7 @@ def main():
           "Expected real offline build failures: cowsay console entry point rejected.\n"
           "Successful test candidates remain inactive; no image deletion or global prune.\n"
           "Keep any approved external container stopped throughout.\n"
+          "The approved setup copies verified historical base evidence, not logs.\n"
           "Later, explicitly approve aging two isolated fixture timestamps (not receipt bytes).",flush=True)
     require(input("Type START-M35-FINAL-VALIDATION: ")=="START-M35-FINAL-VALIDATION",
             "Validation not approved")
@@ -141,6 +220,16 @@ def main():
     print("Isolated validation directory:",directory,flush=True)
     print("Inspect with: XDG_CACHE_HOME="+shlex.quote(str(cache))+" "+shlex.quote(CLI)+" cache status",flush=True)
     cow, human, tree = (request_file(directory,name) for name in ("cowsay","humanize","tree"))
+    # XDG_CACHE_HOME also selects historical Execution build evidence.
+    # Verify the real base first, then copy only that evidence and let the
+    # ordinary package planner independently revalidate the copy.
+    normal_plan=read_cli(baseline_env,"packages","plan",cow)
+    seed_historical(cache)
+    isolated_plan=read_cli(env,"packages","plan",cow)
+    require(normal_plan["review"]==isolated_plan["review"]
+            and normal_plan["transaction"]==isolated_plan["transaction"]
+            and isolated_plan["deployment_state"]=="stopped",
+            "Isolated reviewed base or deployment differs")
     require(not read_cli(env,"cache","status")["slots"],"Isolated cache not empty")
 
     def status():

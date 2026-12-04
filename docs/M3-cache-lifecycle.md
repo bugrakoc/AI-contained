@@ -660,3 +660,18 @@ Two successful test candidates and isolated evidence remain for review.
 This helper is opt-in, not part of ordinary installation; native execution
 pending. Failed-bundle count across multiple independent failed slots
 remains regression-tested rather than a separate native fault fixture.
+
+Native final helper first attempt stopped before acquisition: isolated
+XDG_CACHE_HOME also changes historical Execution build evidence lookup,
+so an empty isolated cache cannot satisfy ordinary package planning.
+The initial helper hid stderr of read-only CLI commands. Corrected the
+helper to expose CLI errors and, under the existing lifecycle lock,
+verify and copy only required historical receipt/lock/manifest/archive
+bytes into a fresh isolated namespace. Copies are bounded, private,
+exclusive, no-follow regular files; archive hashes and source evidence
+are checked, logs excluded. The ordinary CLI independently verifies
+the copied historical evidence and compares the reviewed base and
+transaction with the normal-cache plan. No production implementation
+or historical evidence modification, no symlink or verification bypass.
+First attempt created only isolated setup files; no acquisition or
+build was reached. Native rerun remains pending.
