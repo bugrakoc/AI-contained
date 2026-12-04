@@ -3,6 +3,7 @@
 from contextlib import nullcontext
 from pathlib import Path
 import unittest
+import tempfile
 from unittest.mock import Mock, patch
 
 from lifecycle import maintenance as m, migration_publication as pub
@@ -53,6 +54,24 @@ class SourceTests(unittest.TestCase):
             m.unit_snapshot(Path("/fixture"),
                             lambda *a: "7 ai-contained.target start waiting" if a[0] == "list-jobs" else "inactive",
                             podman, {}, "new", {})
+
+
+class BackupTests(unittest.TestCase):
+    def test_single_verified_backup_and_no_restore_copy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            plan = {"id": "a"*32, "plan_sha256": "b"*64, "source_volumes": {"workspace": "existing"}}
+            context = {"namespace": "c"*64, "mode": "nvidia"}
+            archive = Mock()
+            archive.create_archives.return_value = True
+            archive.backups.receipts = {"workspace": {"logical_bytes": 12}}
+            with patch.object(m.storage, "Storage", return_value=archive):
+                result = Path(m.create_backup(Path(tmp), plan, context, {}, {"execution": BASE}, Mock(), Mock()))
+            receipt = m.reg.read(result / "backup.json")
+            self.assertEqual(receipt["volumes"], plan["source_volumes"])
+            self.assertEqual(receipt["archives"], archive.backups.receipts)
+            self.assertFalse(receipt["models_and_secrets_archived"])
+            archive.create_archives.assert_called_once()
+            archive.create_reserve.assert_not_called()
 
 
 class MaintenanceTests(unittest.TestCase):
