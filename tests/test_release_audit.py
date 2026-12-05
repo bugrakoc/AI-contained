@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: GPL-3.0-only
+import hashlib
+import importlib.util
+import io
+import json
+from pathlib import Path
+import tarfile
+import tempfile
+import unittest
+
+spec = importlib.util.spec_from_file_location("audit_fixture",
+    Path(__file__).resolve().parents[1]/"scripts/release-ci-audit.py")
+audit = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(audit)
+
+
+class AuditTests(unittest.TestCase):
+    def test_checksum_requires_unique_exact_filename_and_digest(self):
+        digest = "a"*64
+        self.assertEqual(audit.checksum(digest+"  binary.tar.gz\n","binary.tar.gz"),digest)
+        for bad in ("",digest+"  other.tar.gz", "x"*64+"  binary.tar.gz",
+                    (digest+"  binary.tar.gz\n")*2):
+            with self.subTest(bad=bad), self.assertRaises(audit.ERROR):
+                audit.checksum(bad,"binary.tar.gz")
+
+    def test_summary_preserves_matches_and_missing_license(self):
+        sbom = {"artifacts":[{"type":"deb","licenses":[]},
+                             {"type":"python","licenses":[{"value":"MIT"}]}]}
+        scan = {"matches":[
+            {"vulnerability":{"severity":"High","fix":{"state":"fixed"}},
+             "artifact":{"name":"fixture","version":"1"}},
+            {"vulnerability":{"severity":"Critical","fix":{"state":"not-fixed"}},
+             "artifact":{"name":"fixture","version":"1"}}],"ignoredMatches":[]}
+        result = audit.summarize(sbom,scan)
+        self.assertEqual(result["packages_without_detected_license"],1)
+        self.assertEqual(result["severity_matches"],{"high":1,"critical":1})
+        self.assertEqual(result["matches_with_known_fix"],{"high":1})
+        self.assertEqual(result["top_high_critical_packages"][0]["matches"],2)
+        with self.assertRaises(audit.ERROR):
+            audit.summarize({"artifacts":[]},scan)
+        with self.assertRaises(audit.ERROR):
+            audit.summarize(sbom,{})
+
+    def test_oci_config_identity_platform_and_manifest_integrity(self):
+        def blob(value):
+            raw = json.dumps(value).encode()
+            digest = hashlib.sha256(raw).hexdigest()
+            return {"digest":"sha256:"+digest,"size":len(raw)},("blobs/sha256/"+digest,raw)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"image.tar"
+            config,c = blob({"os":"linux","architecture":"amd64"})
+            manifest,m = blob({"config":config,"layers":[]})
+            entries = [c,m,("index.json",json.dumps({"manifests":[manifest]}).encode())]
+            with tarfile.open(path,"w") as tar:
+                for name,raw in entries:
+                    info = tarfile.TarInfo(name)
+                    info.size = len(raw)
+                    tar.addfile(info,io.BytesIO(raw))
+            identity = audit.verify_archive(path,config["digest"][7:])
+            self.assertEqual(identity["archive_manifest_digest"],manifest["digest"])
+            with self.assertRaises(audit.ERROR):
+                audit.verify_archive(path,"b"*64)
+
+    def test_workflow_only_uploads_json_metadata(self):
+        workflow = (Path(__file__).resolve().parents[1]/
+                    ".github/workflows/release-build-preview.yml").read_text()
+        self.assertIn("scripts/release-ci-audit.py",workflow)
+        self.assertIn("ai-contained-release-audit/*.json",workflow)
+        self.assertIn("retention-days: 7",workflow)
+        self.assertNotIn("packages: write",workflow)
