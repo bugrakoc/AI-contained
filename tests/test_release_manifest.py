@@ -85,6 +85,15 @@ class ReleaseManifestTests(unittest.TestCase):
             with self.assertRaises(release.Error):
                 release.review(*encode(value))
 
+    def test_experimental_build_cannot_be_release_manifest(self):
+        value = fixture()
+        plan = value["components"]["inference"]["build_record"]["plan"]
+        plan["experimental"] = True
+        plan["plan_sha256"] = core_build.canonical(
+            {k:v for k,v in plan.items() if k!="plan_sha256"})
+        with self.assertRaisesRegex(release.Error, "Experimental"):
+            release.review(*encode(value))
+
     def test_size_bound(self):
         raw = b" "* (release.LIMIT + 1)
         with self.assertRaises(release.Error):
