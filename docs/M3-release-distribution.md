@@ -301,3 +301,69 @@ Next: a bounded security/base refresh and re-audit, then release
 provenance and installer integration. No changes to image pins,
 runtime code, host configuration or active deployments were made
 in this audit-review batch.
+
+## Bounded remediation batch (maintainer approved)
+
+Execution keeps its existing Open Terminal 0.18.8 pinned base and
+all 330 previous APT additions, plus six explicitly reviewed upgrades:
+openssl, libssl3t64, openssl-provider-legacy to 3.5.10-1~deb13u1;
+libzstd1 to 1.5.7+dfsg-1+deb13u1; login.defs and passwd to
+1:4.17.4-2+deb13u1. The exact six old versions are required in the
+offline inventory difference; no other installed package may be
+removed or replaced. The acquisition and offline APT simulations
+understand Inst rows with an existing version. Total archive lock
+336 Debian packages and 12 Python wheels. Signed APT metadata and
+exact acquisition/offline installation are retained. Repository drift
+still stops the build rather than silently changing the lock.
+Re-audit the new runtime and inherited layers before release; the
+fixes have not yet been installed or scanned on a hosted runner.
+
+Upstream review on 2026-12-05:
+- https://github.com/open-webui/open-webui/releases/latest identifies
+  v0.13.5 as the latest stable release. 0.13.6 CI builds exist but
+  are not a qualified stable release. Keep the reviewed WebUI pin.
+  Do not silently switch to a slim or dev build; offline document,
+  embedding and authenticated Execution compatibility are relevant.
+- https://github.com/open-webui/open-terminal/releases/latest identifies
+  v0.18.9 (2026-11-29), including agent and command cleanup changes.
+  Its compatibility and updated pinned standard image have not
+  been qualified. Use the narrowly scoped known Debian security
+  fixes first, without changing the reviewed Open Terminal API.
+- Official Ollama 0.40.18 (same version expected by GPU discovery)
+  https://hub.docker.com/layers/ollama/ollama/0.40.18/images/sha256-84d68bb7ca1328fdd8b60f03504bd0d87b31e230f9bd248dd520100e385429ed
+  identifies index 1cabd20e1762a7a8444bf4a7110b346d923cd77ab6c97c984434140638c913ec,
+  with /usr/bin/ollama and /usr/lib/ollama in the upstream layer.
+  Python 3.12.16 slim-trixie index
+  5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+  from https://hub.docker.com/layers/library/python/3.12-slim .
+  Both are selected as linux/amd64 and checked by immutable ID.
+  These are experiment inputs, not promoted installer pins.
+
+The manual REHEARSE workflow offers lean_inference (default true).
+When selected, the Inference job instead builds an experimental
+candidate from pinned official Python and the Ollama binary/library
+tree copied from its separately pinned upstream image. The existing
+supervisor, API allowlist, health script, CUDA policy and environment
+remain unchanged; no APT or pip installation or network access during
+the build. Both upstream image identities and source hashes are in
+the experimental plan. No WebUI dependencies or model weights are
+intentionally copied. This does not prove that the copied runtime
+has all system libraries it needs or that NVIDIA licensing is cleared.
+The hosted loopback-only CPU smoke verifies startup, exact Ollama
+version, empty model inventory and blocked mutation requests in a
+disposable read-only container; no host mounts, model pulls or GPU.
+The same audit helper then scans the candidate and retains its
+metadata. A release manifest explicitly rejects experimental plans;
+normal source-build pins and existing deployments are unchanged.
+Uncheck lean_inference to rebuild the original Inference baseline.
+
+This is an evaluation, not a production Inference switch. Compare
+actual compressed size, packages, advisories and model asset inventory
+with the first hosted audit. If viable, integrate it into the normal
+builder with both digest-pinned inputs, then native CPU and NVIDIA
+generation, GPU discovery, model volume and rollback tests before
+promotion. No GPU or model-generation test has occurred in this batch.
+The WebUI high/critical findings and exact distribution obligations
+remain open; no general CVE suppression, broad upgrade, paid runner,
+registry publication or host changes. Dispatch another REHEARSE run
+on main with lean_inference selected to test the remediation batch.
