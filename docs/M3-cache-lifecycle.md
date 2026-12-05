@@ -950,3 +950,23 @@ deletion authority. New regressions simulate device-number drift for
 completed disposal/candidate review, retained archive, APT retirement,
 and exact cache reuse with tamper rejection. Native reboot recovery
 and subsequent rollback remain required; this is not yet M3.6 acceptance.
+
+### Native post-reboot recovery — passed (2026-12-05)
+
+At 927aaa23be85f7e431ae96b4ce2d5827121d336e, maintainer ran 560
+native tests in 10.149s, OK (558 passed, two skipped). Status on the
+already rebooted portable CPU VM succeeded, deployment stopped,
+configuration afe879084ade58e13707a6e08ee8235a4f65437013a89c84eefbdd35ff7eb5fc
+unchanged. Candidate review zero blockers, completed disposal receipt
+verified, local candidate identity/config and published journal verified.
+Explicit START passed with existing derivative be539dfbb711ff98b707fa82de310f60237a3f9fc6afb92a23b905218b937bd6,
+no reacquisition, rebuild, reinstall or receipt rewrite. Humanize 4.17.0
+returned 12,345; workspace SHA-256
+0926a28f9a40c136dd63127d3548e16e38567955b5ac3916fe06e4083a8ad4c7
+unchanged. All five volume mappings and all image selections preserved;
+all three containers healthy, authenticated WebUI Execution, mounts,
+model inventory, security/network passed, SELinux Enforcing. No actual
+model generation or NVIDIA test in this CPU gate. Explicit startup after
+reboot, not automatic boot service enablement. Strict cleanup behavior
+on this rebooted host not yet rechecked. Scoped durable receipt recovery
+passed; portable Python rollback and APT lifecycle remain pending.
