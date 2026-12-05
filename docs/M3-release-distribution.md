@@ -878,3 +878,54 @@ provider integration or native lifecycle. Record both system and
 cryptography OpenSSL versions. Expected remaining 84 fixable
 high/critical if no new findings (not yet measured).
 No installer changes, publication or deployment.
+
+## Cumulative WebUI Python hosted gate — passed (2026-12-05)
+
+Exact revision 19cf165af6524169969a813bf50a558e1412bef7:
+lifecycle regression 47535862514 and WebUI-only experimental rehearsal
+47536965756 (job 145726449149) passed. Rehearsal ran 545 tests in
+18.537s. Job log confirms signed Debian metadata and archive hashes,
+exact five hash-locked wheels, exact four-package Debian replacement,
+exact five Python inventory replacements, baseline and remaining
+pip check conflicts both empty. Smoke passed exact versions, relay
+imports, JWT (including wrong signing key and expired token rejection),
+JOSE, AES, Fernet and encrypted PDF tests. System Python ssl reports
+OpenSSL 3.5.10 (1 Dec 2026); cryptography backend reports OpenSSL 4.0.2
+(25 Aug 2026). This does not establish full application compatibility.
+
+Build plan 810f291e9cc21774df509dcb36b24cdc6c580d5d4611d01b0f9afdf687178f47;
+image 2692806a5bb62a6ee36aab1ae62aa62a26a92c71f0474e7e1dbcf6e279746b51,
+4699120907 bytes; OCI archive 1735876608 bytes, 21 layers, manifest
+sha256:18a4e737bbe29faa7f0c74820878e7391500b0393f84b3755201bd7c451b1690.
+
+| Squashed scope | Original | OpenSSL refresh | Cumulative |
+| --- | ---: | ---: | ---: |
+| Packages | 733 | 733 | 733 |
+| Critical matches | 66 | 66 | 64 |
+| High matches | 1044 | 1008 | 987 |
+| Medium matches | 1767 | 1755 | 1743 |
+| Fixable critical | 11 | 11 | 9 |
+| Fixable high | 132 | 96 | 75 |
+| Fixable critical + high | 143 | 107 | 84 |
+
+Projected 23-match reduction confirmed in the effective runtime
+filesystem. All-layers scope still has 742 packages, 66 critical,
+1008 high, 1766 medium, 11 fixable critical and 96 fixable high:
+old Python versions remain in inherited image layers, not the
+installed runtime inventory. Do not present this as deletion from
+the distribution artifact; retain both audit scopes. No new project
+suppression; both scopes report 1323 built-in ignored matches.
+Audit ZIP artifact 15939508537, 11496648 bytes, GitHub-reported SHA-256
+5e7ef8a47377859af718d095e11c6a6193089ca8165bc71bbeab15039fdf4c0b.
+This checkpoint uses job logs and artifact metadata, not an
+independently rehashed copy of this new ZIP.
+https://github.com/bugrakoc/AI-contained/actions/runs/47536965756
+
+Remaining expected fixable runtime groups: bundled FFmpeg (60),
+Playwright Node (16), other Python (8); confirm identities against
+full reports before changes. Upstream deliberate PyAV and Playwright
+pins remain relevant. Prefer bounded compatible upstream wheel review
+and residual risk assessment over unsupported binary substitutions.
+Candidate remains experimental: no full WebUI startup/authentication,
+offline document workflow, native update/rollback or release
+qualification. No deployment, registry publication or Inference changes.
