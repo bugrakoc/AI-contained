@@ -415,3 +415,22 @@ Retry only inference on main with REHEARSE and lean_inference=true;
 re-running a failed job on the original run would use the old
 workflow and scanner path. Existing successful evidence remains
 valid for its original inputs. No publication or host changes.
+
+## Scoped lean audit retry: export-option correction
+
+Run 47517112290 on 68f2a336ea3f3d70c16f82414828e4608b0d8200
+passed all 534 regressions and repeated the lean CPU startup,
+exact Ollama version, empty inventory and proxy mutation checks.
+Output image 58834b6c77b5a711617f4ca3753a13ccc16343398ea566895b2b582de6f19c0b,
+4803492868 local bytes. The audit stopped before scanner execution:
+Podman rejects --compress with --format oci-dir. Its current save
+documentation limits that option to docker-dir:
+https://docs.podman.io/en/stable/markdown/podman-save.1.html
+Removed only the incompatible flag; retain the verified OCI directory,
+both scan scopes and existing scanner/budget protections. The
+directory export and scanner have not yet passed together on a real
+lean image. Retry the single Inference component on the new main
+revision, not the old run. The updated Node 24 checkout and
+upload-artifact actions completed successfully without the previous
+Node 20 deprecation warning. No runtime, GPU, model generation,
+publication or host configuration change.
