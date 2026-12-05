@@ -588,3 +588,28 @@ probe did not perform model generation; manual generation confirmed
 on restored mapping only. No NVIDIA test in this CPU gate. Backup,
 restore and reversible selection native scoped pass; uninstall/reinstall
 and retirement remain pending. M3.6 remains open.
+
+### Portable reversible uninstall/reinstall — native scoped pass (2026-12-05)
+
+Maintainer-provided CPU Fedora VM output: UNINSTALL plan
+8a61f01d536e63888b6f4beb4598c79b8433af07a48bd82e886f633d8ba95483
+passed, detached/stopped, startup fenced, network and manifest retained.
+No containers remaining; all 14 named volumes and existing local images
+retained. REINSTALL plan
+5a327c7bebf6178d0a80bf5f69b0120929bf54f730c15077d4f3a2039618e5ca
+passed without downloads, installed/stopped, startup still fenced.
+Explicit START b406e5b115f871660dfe18d6a8432ae12439409e44c794cc1ab6aaf74c0376e7
+passed; exact configuration
+7413cd994229728ca7e016a24e7eefe68de94988d5a33a6f8a2ca9e629b0e825
+and original image/volume selections unchanged. All 14 volumes retained,
+workspace proof digest
+0926a28f9a40c136dd63127d3548e16e38567955b5ac3916fe06e4083a8ad4c7
+unchanged, both current-base Python/APT candidates verified, zero blockers.
+All three containers healthy, authenticated Execution, mounts, model
+inventory and security/network checks passed; SELinux Enforcing.
+Maintainer reports Open WebUI works perfectly after sequence; no specific
+new generation transcript or separate post-return chat inventory supplied.
+Automated probe did not test model generation or NVIDIA. Portable
+backup/restore and reversible uninstall/reinstall scoped qualification
+passed. No purge or cleanup applied. Image retirement and remaining
+M3.6 distribution and migrated-host gates still open.
