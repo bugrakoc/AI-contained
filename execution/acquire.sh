@@ -6,7 +6,10 @@ export LC_ALL=C DEBIAN_FRONTEND=noninteractive
 cd /bundle
 apt-get -o APT::Update::Error-Mode=any update
 apt list --upgradable
-apt-get -s --no-install-recommends install file poppler-utils tesseract-ocr tesseract-ocr-eng tesseract-ocr-tur ffmpeg pandoc fonts-dejavu-core libreoffice-nogui > /tmp/plan
+# Only these reviewed upgrades may replace packages already on the pinned base.
+mapfile -t security < <(grep -E '^(libssl3t64|openssl|openssl-provider-legacy|libzstd1|login\.defs|passwd)=' apt.lock)
+test "${#security[@]}" -eq 6
+apt-get -s --no-install-recommends install file poppler-utils tesseract-ocr tesseract-ocr-eng tesseract-ocr-tur ffmpeg pandoc fonts-dejavu-core libreoffice-nogui "${security[@]}" > /tmp/plan
 if grep -q '^Remv ' /tmp/plan; then
     echo 'Unexpected package removal' >&2; exit 1
 fi
