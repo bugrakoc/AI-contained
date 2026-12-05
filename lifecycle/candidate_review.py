@@ -66,7 +66,8 @@ def reviewed_base(podman):
 
 def report(root, legacy_root, observed, query, podman,
            *, inventory=cache_inventory.inventory, base_review=reviewed_base, active_image=None):
-    cache = inventory(root, legacy_root)
+    # Candidate listing is metadata/image review, not cache deletion.
+    cache = inventory(root, legacy_root, receipt_only=True)
     result = {"schema": 1, "operation": "candidate-review",
               "read_only": True, "activation_authorized": False,
               "independent_attestation": False, "runtime_validated": False,

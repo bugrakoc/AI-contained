@@ -243,7 +243,8 @@ class Operation:
         self.advance("published", image_id=image)
 
 
-def records(root, *, slot=None, operation_id=None, candidate=None, image_id=None):
+def records(root, *, slot=None, operation_id=None, candidate=None, image_id=None,
+            receipt_only=False):
     """Observe only the selected resources, or all for explicit inventory.
 
     Validate record headers before using their scope. A sealed record for a
@@ -251,6 +252,13 @@ def records(root, *, slot=None, operation_id=None, candidate=None, image_id=None
     unreadable headers cannot establish scope and remain blockers in a slot
     scan. Exact-operation observation does not inspect unrelated records.
     Never infer deletion authority from scope alone.
+
+    receipt_only is for non-destructive verification of completed evidence.
+    Published records are validated as sealed metadata, not as live
+    disposable resources. In particular st_dev can change across reboot
+    (including Btrfs subvolumes). Actual receipts, archive bytes and image
+    labels must be checked by the caller. Unfinished operations retain
+    normal resource checks. Never use receipt-only rows to authorize deletion.
     """
     if slot is not None and (not isinstance(slot, str) or not HASH.fullmatch(slot)):
         raise Error("Invalid ownership slot scope")
@@ -294,6 +302,10 @@ def records(root, *, slot=None, operation_id=None, candidate=None, image_id=None
                     row["slot"] == slot
                     or candidate is not None and row["candidate"] == candidate
                     or image_id is not None and row["image_id"] == image_id):
+                continue
+            if receipt_only and row["phase"] == "published":
+                rows.append(dict(row, observation="receipt-only", container_id=None,
+                                 cleanup_eligible=False))
                 continue
             stage = root / row["stage"]
             if row["phase"] == "published" and row["kind"].endswith("-acquire"):

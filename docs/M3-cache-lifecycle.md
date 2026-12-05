@@ -911,3 +911,42 @@ Regression additions cover Python/APT unrelated missing stages, related
 missing stages, unclassifiable records, exact cleanup and retention of
 damaged evidence. CI and native retry pending. Keep the acquired slot;
 no reacquisition or host cleanup required if scoped verification passes.
+
+### Native scoped verification and reboot defect — follow-up (2026-12-05)
+
+At 052e20c native 556 tests ran, 554 passed and two skipped; hosted
+regression 47561365610 passed. Existing Humanize wheel reused; offline
+build d9ccfcf3d91d1bf4b03eee2a9deee1e8f0c68614c61231dea86eefee2cf60b66,
+image be539dfbb711ff98b707fa82de310f60237a3f9fc6afb92a23b905218b937bd6.
+Both disposable context and archive disposal passed, receipt retained;
+unrelated historical records continued to be reported. Disposable
+qualification and activation-time qualification passed, containers
+removed, activation and repair passed on portable CPU VM. Humanize
+4.17.0 returned 12,345; workspace SHA-256 unchanged, all five volume
+mappings unchanged, all three components healthy, SELinux Enforcing.
+Before reboot, maintainer inspected the two older acquisition records:
+both sealed headers validated, directories existed, inode numbers
+277357 and 242038 unchanged, device numbers 52 recorded versus 54
+observed. /home is Btrfs /dev/vda3[/home], subvolid 256. New acquisition
+recorded [54,431628]. After reboot with derivative selected, status
+and candidates both failed "Invalid ownership evidence for disposed
+archive". No rollback or rebuild attempted. This confirms live device
+identity is an inappropriate dependency for durable receipt evidence.
+
+Follow-up separates completed metadata observation from live cleanup:
+published records in receipt-only mode validate their sealed metadata,
+without observing ephemeral stage identities or cidfiles; caller must
+validate exact receipt layout, digest, archive bytes (when present),
+current reviewed base and candidate identity/config/labels as applicable.
+Unfinished operations still receive strict resource checks. Reuse of a
+verified complete archive no longer requires its original device/inode
+identity; completed disposal/retirement receipt verification and candidate
+review/qualification use receipt-only observation. Explicit cache
+inventory and every deletion path retain strict live resource checks;
+old identity mismatches can still prevent cleanup and are reported.
+No rewriting, rebinding, reconciliation, data deletion, or new journal
+format. It is acceptable to retain an old bundle rather than infer
+deletion authority. New regressions simulate device-number drift for
+completed disposal/candidate review, retained archive, APT retirement,
+and exact cache reuse with tamper rejection. Native reboot recovery
+and subsequent rollback remain required; this is not yet M3.6 acceptance.

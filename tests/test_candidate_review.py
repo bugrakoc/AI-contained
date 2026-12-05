@@ -99,7 +99,9 @@ class CandidateReviewTests(unittest.TestCase):
 
     def report(self, blockers=(), ops=(OP,), slots=(ROW,)):
         observed = {"transaction": {"reference": {"id": "fixture"}}}
-        inventory = lambda *_: {"blockers": blockers, "slots": slots, "operations": ops}
+        def inventory(*_, receipt_only=False):
+            self.assertTrue(receipt_only)
+            return {"blockers": blockers, "slots": slots, "operations": ops}
         return review.report(None, None, observed, None, self.podman,
                              inventory=inventory, base_review=lambda _: (BASE, CONFIG))
 

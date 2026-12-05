@@ -73,14 +73,15 @@ def verify_disposed(slot, acquisition):
             or done != seal({"schema":1, "intent_sha256":intent["record_sha256"], "state":"disposed"})):
         raise Error("Archive disposal evidence differs")
     # Completed disposal is receipt verification, not a new deletion.
-    owners, owner_blockers = own.records(slot.parent, operation_id=intent["acquisition_operation_id"])
-    builds, build_blockers = own.records(slot.parent, operation_id=intent["build_operation_id"])
+    owners, owner_blockers = own.records(slot.parent, operation_id=intent["acquisition_operation_id"],
+                                         receipt_only=True)
+    builds, build_blockers = own.records(slot.parent, operation_id=intent["build_operation_id"],
+                                         receipt_only=True)
     if owner_blockers or build_blockers:
         raise Error("Invalid ownership evidence for disposed archive")
     if (len(owners) != 1 or len(builds) != 1
             or owners[0]["kind"] != acquisition["plan"]["review"]["request"]["ecosystem"]+"-acquire"
             or owners[0]["phase"] != "published" or owners[0]["slot"] != slot.name
-            or owners[0]["observation"] != "identity-matches"
             or builds[0]["kind"] != acquisition["plan"]["review"]["request"]["ecosystem"]+"-build"
             or builds[0]["phase"] != "published" or builds[0]["slot"] != slot.name
             or builds[0]["stage_cleanup"] != "done"

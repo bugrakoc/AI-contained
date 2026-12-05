@@ -8,7 +8,7 @@ from pathlib import Path
 import tempfile
 import time
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from lifecycle import cache_cleanup, cache_ownership as own, cache_reuse
 from lifecycle import package_operations as python, package_apt_operations as apt
@@ -148,6 +148,21 @@ class ReuseTests(unittest.TestCase):
                 clean = cache_cleanup.plan(self.root, self.podman, lambda *args:False)
                 self.assertFalse(any(a["operation_id"] == operation.record["id"]
                                      for a in clean["actions"]))
+
+    def test_verified_archive_reuse_survives_device_identity_change(self):
+        self.setup_backend(python)
+        self.acquire()
+        slot = python.slot_path(self.root,self.plan)
+        original_identity = own.identity
+        def remounted(path):
+            device,inode = original_identity(path)
+            return [device+1000,inode]
+        with patch.object(own,"identity",side_effect=remounted):
+            self.assertTrue(own.records(self.root)[1])
+            self.assertTrue(cache_reuse.verified(self.root,self.plan,python)["cache_hit"])
+            (slot/"bundle"/self.rel).write_bytes(b"tampered")
+            with self.assertRaises(python.Error):
+                cache_reuse.verified(self.root,self.plan,python)
 
     def test_related_missing_stage_still_blocks_exact_cache(self):
         self.setup_backend(python)

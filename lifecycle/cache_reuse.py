@@ -24,14 +24,17 @@ def verified(root, plan, backend, *, clock=time.time):
     # Unrelated sealed historical records are inventory concerns, not
     # dependencies of a verified current acquisition.
     rows, blockers = own.records(root, slot=slot.name,
-                                 candidate=backend.build_plan(root, plan)["candidate"])
+                                 candidate=backend.build_plan(root, plan)["candidate"],
+                                 receipt_only=True)
     if any(not blocker.startswith("Unresolved owned operation: ") for blocker in blockers):
         raise Error("Invalid or unknown ownership record; cache reuse refused")
     owners = [row for row in rows if row["kind"] == plan["review"]["request"]["ecosystem"] + "-acquire"
               and row["phase"] == "published" and row["slot"] == slot.name
-              and row["plan_sha256"] == plan["plan_sha256"]
-              and row["observation"] == "identity-matches"]
-    if len(owners) != 1 or own.identity(slot) != owners[0]["stage_identity"]:
+              and row["plan_sha256"] == plan["plan_sha256"]]
+    # cached() and acquisition() checked the exact private slot, receipt
+    # and archive bytes. Historical inode/device numbers are not package
+    # integrity evidence and confer no deletion authority.
+    if len(owners) != 1:
         raise Error("No unique completed acquisition ownership; historical or interrupted slot retained")
     for row in rows:
         if (plan.get("archive_reuse") is False and row["slot"] == slot.name and row["kind"].endswith("-build")):
@@ -40,7 +43,7 @@ def verified(root, plan, backend, *, clock=time.time):
                 and row["phase"] != "published" and row.get("stage_cleanup") != "done"):
             raise Error("Prior build resources unresolved; use cache clean --dry-run before retry")
     # Receipt is already validated using strict decoding and full byte
-    # verification. Re-read its filesystem identity without following links.
+    # verification. Read its local retention timestamp without following links.
     stat = (slot / "acquisition.json").lstat()
     age = clock() - stat.st_mtime
     if age < 0 or age > MAX_AGE_SECONDS:

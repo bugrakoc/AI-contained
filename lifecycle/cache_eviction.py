@@ -23,13 +23,14 @@ def seal(body):
     return dict(body, record_sha256=core_build.canonical(body))
 
 
-def related(root, slot, kind):
-    rows, blockers = own.records(root, slot=slot.name)
+def related(root, slot, kind, *, receipt_only=False):
+    rows, blockers = own.records(root, slot=slot.name, receipt_only=receipt_only)
     if any(not b.startswith("Unresolved owned operation: ") for b in blockers):
         raise Error("Invalid ownership records; archive retirement refused")
     owners = [r for r in rows if r["slot"] == slot.name and r["kind"] == kind+"-acquire"
-              and r["phase"] == "published" and r["observation"] == "identity-matches"]
-    if len(owners) != 1 or own.identity(slot) != owners[0]["stage_identity"]:
+              and r["phase"] == "published"
+              and (receipt_only or r["observation"] == "identity-matches")]
+    if len(owners) != 1 or (not receipt_only and own.identity(slot) != owners[0]["stage_identity"]):
         raise Error("Unique acquisition ownership not established")
     builds = [r for r in rows if r["slot"] == slot.name and r["kind"].endswith("-build")]
     if any(r["kind"] != kind+"-build" or r["phase"] == "published"
@@ -58,7 +59,8 @@ def verify_retired(slot, acquisition):
             or any(type(x) is not int or x < 0 for x in intent["bundle_identity"])
             or done != seal({"schema":1,"intent_sha256":intent["record_sha256"],"state":"retired"})):
         raise Error("Retirement evidence differs")
-    owner, builds = related(slot.parent,slot,acquisition["plan"]["review"]["request"]["ecosystem"])
+    owner, builds = related(slot.parent,slot,acquisition["plan"]["review"]["request"]["ecosystem"],
+                            receipt_only=True)
     if (intent["owner_id"] != owner["id"] or intent["owner_sha256"] != owner["record_sha256"]
             or intent["build_records"] != [r["record_sha256"] for r in builds]):
         raise Error("Retired archive ownership differs")

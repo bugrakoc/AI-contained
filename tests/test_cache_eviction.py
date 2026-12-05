@@ -6,7 +6,7 @@ from pathlib import Path
 import tempfile
 import time
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from lifecycle import cache_cleanup as clean, cache_inventory as inv, cache_eviction as ev
 from lifecycle import cache_ownership as own, cache_reuse, cache_retention as ret
@@ -87,6 +87,21 @@ class EvictionTests(unittest.TestCase):
         self.assertNotEqual(slot,next_slot)
         self.assertTrue((next_slot/"bundle").is_dir())
         self.assertEqual(inv.inventory(self.root,self.legacy)["blockers"],[])
+
+    def test_retired_apt_receipt_survives_device_identity_change(self):
+        plan=self.managed(apt)
+        slot=self.acquire(plan,apt)
+        self.run_clean([slot.name])
+        original={p.name:p.read_bytes() for p in slot.iterdir()}
+        original_identity=own.identity
+        def remounted(path):
+            device,inode=original_identity(path)
+            return [device+1000,inode]
+        with patch.object(own,"identity",side_effect=remounted):
+            self.assertEqual(inv.acquisition(slot)["bundle_integrity"],"retired-verified-receipt")
+            self.assertNotEqual(ev.current_plan(self.root,plan),plan)
+            self.assertEqual(self.preview()["actions"],[])
+        self.assertEqual({p.name:p.read_bytes() for p in slot.iterdir()},original)
 
     def test_failed_bundle_count_preserves_latest_and_receipts(self):
         first=self.managed(variant="first")

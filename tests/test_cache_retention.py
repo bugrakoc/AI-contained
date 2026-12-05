@@ -99,6 +99,52 @@ class RetentionTests(unittest.TestCase):
         self.assertEqual(inv.acquisition(slot)["kind"],"apt")
         self.assertEqual(inv.inventory(self.root,self.legacy)["blockers"],[])
 
+    def test_completed_disposal_and_candidate_survive_device_identity_change(self):
+        from lifecycle import candidate_qualification as qualify
+        slot = self.build()
+        original = {p.name:p.read_bytes() for p in slot.iterdir()}
+        original_identity = own.identity
+        def remounted(path):
+            device, inode = original_identity(path)
+            return [device + 1000, inode]
+        build = inv.record(slot / "build.json")
+        owner_id = inv.record(slot / ret.INTENT)["build_operation_id"]
+        image = build["output_image_id"]
+        tag = build["plan"]["candidate"]
+        plan = build["plan"]["plan_sha256"]
+        config = {"User":"1001:0"}
+        def query(*args):
+            self.assertIn(args[-1], (image, tag))
+            if args[-2] == "{{json .Config}}":
+                return json.dumps(dict(config, Labels={
+                    "io.ai-contained.component":"execution",
+                    "io.ai-contained.package-plan":plan, own.LABEL:owner_id}))
+            return image + " linux amd64 []"
+        with patch.object(own, "identity", side_effect=remounted), \
+             patch.object(qualify.candidate_review, "reviewed_base", return_value=("base",config)):
+            self.assertEqual(inv.acquisition(slot)["bundle_integrity"],"disposed-verified-receipt")
+            self.assertEqual(qualify.plan(slot.name,self.root,query)["candidate"]["image_id"],image)
+            report = inv.inventory(self.root,self.legacy,receipt_only=True)
+            self.assertEqual(report["blockers"],[])
+            self.assertEqual(report["slots"][0]["build_record"],"verified")
+            # Strict cleanup still does not adopt the old filesystem identity.
+            self.assertTrue(own.records(self.root)[1])
+            self.assertEqual(self.actions(),[])
+        self.assertEqual({p.name:p.read_bytes() for p in slot.iterdir()},original)
+
+    def test_remounted_kept_archive_is_readable_but_not_deletable(self):
+        slot = self.build(pol=ret.policy(True,1))
+        os.utime(slot/"acquisition.json",(time.time()-2*86400,)*2)
+        original_identity = own.identity
+        def remounted(path):
+            device, inode = original_identity(path)
+            return [device + 1000, inode]
+        with patch.object(own,"identity",side_effect=remounted):
+            self.assertEqual(inv.acquisition(slot)["bundle_integrity"],"verified")
+            self.assertEqual(self.actions(),[])
+            self.assertTrue((slot/"bundle").exists())
+            self.assertFalse((slot/ret.INTENT).exists())
+
     def test_keep_cache_expiry_explicit_clean_and_receipts_unchanged(self):
         slot = self.build(pol=ret.policy(True,1))
         self.assertTrue((slot/"bundle").exists())

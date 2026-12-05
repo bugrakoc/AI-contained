@@ -38,7 +38,8 @@ def plan(slot, root, podman, *, installation=None):
     if summary["build_record"] != "verified":
         raise Error("Selected slot has no verified completed build")
     operations, blockers = cache_ownership.records(
-        root, slot=slot, candidate=summary["candidate"], image_id=summary["image_id"])
+        root, slot=slot, candidate=summary["candidate"], image_id=summary["image_id"],
+        receipt_only=True)
     if any(not b.startswith("Unresolved owned operation: ") for b in blockers):
         raise Error("Candidate ownership records invalid")
     if installation is None:

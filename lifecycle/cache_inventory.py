@@ -157,7 +157,7 @@ def resolution(stage):
             "record_integrity":"verified","retention":"protected-v1","cleanup_eligible":False}
 
 
-def inventory(root, legacy_root):
+def inventory(root, legacy_root, *, receipt_only=False):
     result = {"schema":1, "read_only":True, "cleanup_authorized":False,
               "policy_provisional":POLICY.copy(), "verified_archive_bytes":0,
               "slots":[], "unknown_entries":0, "unverified_stages":[], "resolution_records":[],
@@ -176,7 +176,7 @@ def inventory(root, legacy_root):
         return result
     python_ops.private_root(root)
     try:
-        result["operations"], blockers = ownership.records(root)
+        result["operations"], blockers = ownership.records(root, receipt_only=receipt_only)
         result["blockers"].extend(blockers)
     except (OSError, Error, ValueError, TypeError):
         result["blockers"].append("Unsafe operation journal; retained")
