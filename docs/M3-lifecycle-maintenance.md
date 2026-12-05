@@ -555,3 +555,36 @@ requires separately provisioned model content; the empty-inventory
 startup probe is not model generation evidence. Do not run install on
 the already migrated development machine. Native Core update and image
 retirement require an additional distinct reviewed build artifact.
+
+### Portable backup and restore — native scoped pass (2026-12-05)
+
+On portable CPU Fedora VM at 3bdede7120d17f45f14423eacbbd2312e8317771,
+BACKUP plan cf19eb54d2751c9f89532fc634197a12d9800724375b7bc3b32fc8cddf53258f
+passed, portable-backup-23enyrmb retained, deployment left stopped.
+RESTORE plan 089367278df1a81bfeee7751796c0326447c28f9bbba6ed5867464fdd8a0aaf3
+passed, backup digest 9b47fb3adbe36319cdacee63a2219e4d555047c39e8914ebb12cb09437be5de5,
+restore token 7c318998ebc4063f137594ab. Four fresh writable volumes
+created; original mapping and configuration unchanged, no containers
+running, startup fenced. Archive sizes cache 10240, Ollama state 10240,
+UI 279848960, workspace 194560 bytes. Existing model volume reused.
+SELECT-RESTORE plan 16159e15f58437b5b2a8832241194498b72ebb3e5f8728bc67d4a281f00b7c3c
+passed and started the restored deployment. Configuration
+94e63001365d8fdc21e927bdfce0a9e9bb43dfa7b542dc8f41ded51f2712a3ea.
+Redundant START correctly refused already active deployment. Maintainer
+confirmed existing WebUI login, old conversations, model availability
+and a normal answer to a simple question (manual generation smoke).
+SELECT-RESTORE original plan 841550f44757f29631721cc3a8377572ec637975f74945166e2e09ff29e13fb8
+passed, exact original configuration
+7413cd994229728ca7e016a24e7eefe68de94988d5a33a6f8a2ca9e629b0e825
+restored. Workspace proof digest
+0926a28f9a40c136dd63127d3548e16e38567955b5ac3916fe06e4083a8ad4c7
+unchanged on both mappings. Both switches retained exact selected
+images, all three healthy, authenticated Execution connectivity, mount,
+model inventory and security/network checks passed; SELinux Enforcing.
+Original five volumes, two four-volume restore sets and separate test
+model volume all retained. No cleanup applied. Original WebUI chat
+access after return not yet explicitly confirmed. Automated runtime
+probe did not perform model generation; manual generation confirmed
+on restored mapping only. No NVIDIA test in this CPU gate. Backup,
+restore and reversible selection native scoped pass; uninstall/reinstall
+and retirement remain pending. M3.6 remains open.
