@@ -797,3 +797,41 @@ conversation preservation or rollback. Before promotion qualify those
 on the disposable portable Fedora VM. Expected reduction of 36
 fixable high matches is a hypothesis, not measured until rescanned.
 No image publication, host changes or M3.6 acceptance.
+
+## WebUI OpenSSL experimental hosted gate — passed (2026-12-05)
+
+Revision dad4d517064c4943290aeb8ca51a340fd7780454; lifecycle regression
+47532361800 passed; WebUI-only experimental rehearsal 47533371684
+(job 145715317351) passed 544 tests, signed metadata/archive verification,
+exact four-package offline replacement, installed version checks and
+relay imports. Python ssl reported OpenSSL 3.5.10 (1 Dec 2026).
+Image 9ba9f396b3864a7b3385babcba0e34033be29ade3f4e567fadd46566ac9cd94d,
+4680775375 bytes, OCI archive 1730211328 bytes, 21 layers, manifest
+sha256:f9390f10a5c2605e847968a2f793418c48b98b8159155321a7b84d00a05c27aa.
+
+| Squashed scope | Original | OpenSSL experiment |
+| --- | ---: | ---: |
+| Packages | 733 | 733 |
+| Critical matches | 66 | 66 |
+| High matches | 1044 | 1008 |
+| Medium matches | 1767 | 1755 |
+| Fixable critical | 11 | 11 |
+| Fixable high | 132 | 96 |
+| Fixable high + critical | 143 | 107 |
+
+Expected reduction of 36 fixable high matches confirmed. All-layers
+scope 737 packages, 66 critical, 1008 high, 1763 medium, 11 fixable
+critical and 96 fixable high. Both scopes report 1323 existing
+scanner-ignored matches; no new project suppression. Audit artifact
+15938960054, 11506503 bytes, GitHub-reported SHA-256
+96db696d92d9dd806b6358dd8313a5b3724b1ad2b069e468e522d5b28cdb2c29.
+Evidence in this checkpoint is exact job logs and artifact metadata,
+not a separately rehashed download of the new ZIP.
+https://github.com/bugrakoc/AI-contained/actions/runs/47533371684
+
+Keep experimental until remaining Python/wheel/embedded-runtime
+remediation review, then qualify a consolidated candidate rather than
+repeating native update/rollback for every dependency change. Do not
+change the qualified Inference recipe or historical Core receipts.
+Application startup/login, document workflows, relay integration and
+native rollback are still required. No deploy or publication.
