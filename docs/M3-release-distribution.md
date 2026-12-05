@@ -1487,3 +1487,25 @@ persistence across the complete rollback cycle not separately confirmed.
 Native flattened image not qualified. M3.6 remains open; next review
 portable Execution security refresh and remaining package/lifecycle gates.
 No image deletion, publication or acceptance.
+
+## Execution native acquisition drift — bounded lock correction (2026-12-05)
+
+Native portable acquisition at 8d9b5f90c34830422a94c440c71978d5d836e061
+stopped on signed APT metadata resolution mismatch, before verified
+bundle publication. Plan 830acac5acce46b50647f46123cc1b07f46e46fcde382c76f78ad4706a7a7d07;
+retained stage stage-tfoetauw and acquisition.log in its portable slot.
+Subsequent build correctly refused unresolved staging. Operator log
+shows exactly nine FFmpeg-family resolution changes from
+7:7.1.5-0+deb13u1 to 7:7.1.6-0+deb13u1: ffmpeg, libavcodec61,
+libavdevice61, libavfilter10, libavformat61, libavutil59, libpostproc58,
+libswresample5, libswscale8. Public Debian pages checked still list
+7.1.5; newer version evidence is the native APT resolver transcript,
+not an independently verified advisory or changelog. Update only these
+nine existing lock entries; keep 336 Debian packages, 12 wheels,
+six base security replacements, signed metadata, exact inventory checks
+and offline installation. New acquisition digest gives a separate
+portable cache slot; preserve old failed staging, no global cleanup.
+Fresh hosted Execution build/audit and native acquisition/build needed;
+previous scan does not qualify new output. No activation, publication,
+security clearance or host changes. If repository resolution differs
+again, stop and inspect rather than loosen verification.
