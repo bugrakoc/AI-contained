@@ -1046,3 +1046,56 @@ Retain source and model licensing notices for eventual distribution;
 release notes list MIT, not independent clearance of training assets.
 No runtime network, writable root, downloader bypass or skipped test.
 Retry the manually dispatched WebUI security experiment on new main.
+
+## Third cumulative WebUI hosted gate — passed (2026-12-05)
+
+Revision 5076956fb9f24595398b93bab4a0b24b69039429, lifecycle regression
+47539370124 and hosted rehearsal 47540391286 (job 145737134048)
+passed. Rehearsal ran 546 tests in 17.223s. Signed metadata and
+archive verification passed; exactly eleven hash-locked wheels,
+four Debian replacements, nine Python replacements and two required
+additions; both baseline and final pip check conflict lists empty.
+Packaged backend import resolution, previous crypto/JWT/JOSE/PDF
+smoke, bundled Node 26.14.0 and Playwright driver handshake passed.
+Preinstalled spaCy model resolved the offline HTML partition failure;
+HTML extraction and sanitizer passed with network none. Both cached
+CPU embedding models (sentence-transformers/all-MiniLM-L6-v2 and
+TaylorAI/bge-micro-v2) successfully encoded two strings each into
+finite nonzero 384-dimensional vectors, local_files_only=True and
+trust_remote_code=False. No browser launch or full application test.
+
+Build plan 245a634c3d1db88ced4948e11e46ffdfc2c9c112de19bea4d726e41f927f1d85;
+image 3bdc86f8229ed34ef970883a46b5fbe78ee5df5c29f1387321d48c760cb8c038,
+4942475021 bytes; OCI archive 1819847680 bytes, 21 layers, manifest
+sha256:6d72641eee63937a3147d8d25787926dbd0bb243d6a7adbeb0be98e284bf23f6.
+
+| Squashed scope | Original | OpenSSL | First Python | Third batch |
+| --- | ---: | ---: | ---: | ---: |
+| Packages | 733 | 733 | 733 | 735 |
+| Critical matches | 66 | 66 | 64 | 61 |
+| High matches | 1044 | 1008 | 987 | 970 |
+| Medium matches | 1767 | 1755 | 1743 | 1727 |
+| Fixable critical | 11 | 11 | 9 | 6 |
+| Fixable high | 132 | 96 | 75 | 59 |
+| Fixable critical + high | 143 | 107 | 84 | 65 |
+
+Expected 19-match reduction confirmed: cumulative 78 fewer fixable
+high/critical runtime matches (54.5%). All-layers scope 750 packages,
+66 critical, 1008 high, 1766 medium, 11 fixable critical and 96
+fixable high. Inherited older wheel/runtime contents remain in
+distribution layers. Both scopes report 1323 built-in ignored
+matches, no project suppression. Audit artifact 15940803599,
+11624937 bytes, GitHub-reported SHA-256
+0bf06c341529ebfb60376f6abc21bb95edff948d8c0109d8f15c5fb227142913.
+Evidence is exact job logs and artifact metadata, not independently
+rehashed latest ZIP.
+https://github.com/bugrakoc/AI-contained/actions/runs/47540391286
+
+Next: review exact FFmpeg wheel findings (expected 60 of 65 remaining
+fixable runtime matches) and feasible upstream compatible releases;
+do not override the deliberate PyAV pin or replace shared libraries
+without explicit multimedia qualification. Five other Python findings
+remain deferred for compatibility/applicability review, not accepted
+exceptions. Preserve the passed candidate as a checkpoint. No
+standard builder promotion, deployment, publication, or full
+application authentication/document/lifecycle qualification yet.
