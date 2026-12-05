@@ -58,6 +58,20 @@ class ExecutionBuildTests(unittest.TestCase):
         self.assertIn('"${security[@]}"', (root/"acquire.sh").read_text())
         self.assertIn('diff -u apt.lock /tmp/resolved', (root/"acquire.sh").read_text())
 
+    def test_apt_simulation_addition_and_upgrade(self):
+        import re
+        import subprocess
+        fixture = ("Inst example (1.0 Debian:stable [amd64])\n"
+                   "Inst openssl [3.5.9-1~deb13u1] (3.5.10-1~deb13u1 Debian:stable-security [amd64])\n"
+                   "Conf example (1.0 Debian:stable [amd64])\n")
+        for name in ("acquire.sh", "install.sh"):
+            script = (m.ROOT/"execution"/name).read_text()
+            expression = re.search(r"sed -nE '([^']+)'", script)[1]
+            result = subprocess.run(("sed", "-nE", expression), input=fixture,
+                                    text=True, check=True, capture_output=True)
+            self.assertEqual(result.stdout,
+                             "example=1.0\nopenssl=3.5.10-1~deb13u1\n")
+
     def test_base_without_digest_fails(self):
         with self.assertRaises(core_build.BuildError):
             m.base(lambda ref: dict(self.inspect(ref), repo_digests=[]))
