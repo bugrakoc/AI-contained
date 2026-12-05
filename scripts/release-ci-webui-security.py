@@ -190,16 +190,49 @@ assert reader.is_encrypted and reader.decrypt('test-password') and len(reader.pa
 print(ssl.OPENSSL_VERSION)
 print(backend.openssl_version_text())
 print('PASS exact OpenSSL and Python versions, relay imports, JWT, JOSE, AES, Fernet and encrypted PDF smoke')
+
+import math, os
+from pathlib import Path
+import numpy as np
+import playwright
+from playwright.sync_api import sync_playwright
+from sentence_transformers import SentenceTransformer
+from unstructured.partition.html import partition_html
+import nh3
+node = Path(playwright.__file__).parent / 'driver' / 'node'
+assert subprocess.check_output([str(node), '--version'], text=True, timeout=10).strip() == 'v26.14.0'
+with sync_playwright() as pw:
+    assert pw.chromium.name == 'chromium'
+    assert pw.firefox.name == 'firefox'
+print('PASS bundled Node 26.14.0 and Playwright driver handshake')
+clean = nh3.clean('<p>Safe text</p><script>bad()</script>')
+assert 'Safe text' in clean and '<script' not in clean
+elements = partition_html(text='<html><body><h1>Qualification</h1><p>Local document parsing works.</p></body></html>', languages=['eng'])
+assert any('Local document parsing works.' in str(e) for e in elements)
+print('PASS local HTML partition and sanitizer')
+for env_name in ('RAG_EMBEDDING_MODEL', 'AUXILIARY_EMBEDDING_MODEL'):
+    model_name = os.environ[env_name]
+    model = SentenceTransformer(model_name, device='cpu', local_files_only=True, trust_remote_code=False)
+    vectors = model.encode(['Local inference', 'Offline document retrieval'], show_progress_bar=False)
+    assert vectors.ndim == 2 and vectors.shape[0] == 2 and vectors.shape[1] > 0
+    assert np.isfinite(vectors).all() and np.linalg.norm(vectors, axis=1).min() > 0
+    print('PASS cached CPU embedding', model_name, vectors.shape)
+    del model, vectors
 """
     output = builder.podman("run", "--rm", "--pull=never", "--network=none", "--read-only",
         "--cap-drop=all", "--security-opt=no-new-privileges", "--http-proxy=false", "--env-host=false",
-        "--image-volume=ignore", "--memory=2g", "--memory-swap=2g", "--pids-limit=128",
+        "--image-volume=ignore", "--memory=6g", "--memory-swap=6g", "--pids-limit=256",
+        "--env", "HF_HUB_OFFLINE=1", "--env", "TRANSFORMERS_OFFLINE=1",
+        "--env", "HF_HUB_DISABLE_TELEMETRY=1", "--env", "OMP_NUM_THREADS=2",
+        "--env", "MKL_NUM_THREADS=2", "--env", "TOKENIZERS_PARALLELISM=false",
         "--entrypoint", "python", image, "-I", "-c", probe, VERSION, *NAMES,
         json.dumps(plan["python_security"]["new"], sort_keys=True))
     print(output, flush=True)
     (evidence/"webui-security-smoke.json").write_text(json.dumps({
         "exact_debian_versions": True, "exact_python_versions": True, "relay_imports": True,
-        "jwt_jose_crypto_pdf_smoke": True, "application_startup_tested": False,
+        "jwt_jose_crypto_pdf_smoke": True, "node_driver_handshake": True,
+        "local_html_partition": True, "cached_cpu_embeddings": True,
+        "browser_launch_tested": False, "application_startup_tested": False,
         "published": False, "output": output}, sort_keys=True)+"\n")
     print(json.dumps({"operation": "webui-security-experiment", "source_commit": source,
         "image_id": image, "image_size_bytes": int(builder.podman(

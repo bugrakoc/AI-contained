@@ -16,8 +16,13 @@ PACKAGES = {
     "joserfc": ("1.7.4", "1.7.5", "joserfc-1.7.5-py3-none-any.whl"),
     "pyjwt": ("2.13.0", "2.14.0", "pyjwt-2.14.0-py3-none-any.whl"),
     "pypdf": ("6.21.2", "6.21.4", "pypdf-6.21.4-py3-none-any.whl"),
+    "nh3": (None, "0.3.8", "nh3-0.3.8-cp39-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"),
+    "playwright": ("1.60.0", "1.65.3", "playwright-1.65.3-py3-none-manylinux1_x86_64.whl"),
+    "sentence-transformers": ("5.5.1", "5.6.0", "sentence_transformers-5.6.0-py3-none-any.whl"),
+    "transformers": ("5.5.4", "5.10.1", "transformers-5.10.1-py3-none-any.whl"),
+    "unstructured": ("0.22.31", "0.24.1", "unstructured-0.24.1-py3-none-any.whl"),
 }
-LIMIT = 16 * 1024**2
+LIMIT = 96 * 1024**2
 
 
 def plan(raw):
@@ -78,7 +83,7 @@ def inventory():
 
 def check_delta(before, after, reviewed):
     for name, version in reviewed["old"].items():
-        if before.get(name) != version:
+        if (version is None and name in before) or (version is not None and before.get(name) != version):
             raise ValueError("Unexpected installed Python baseline: " + name)
     wanted = dict(before)
     wanted.update(reviewed["new"])
@@ -102,10 +107,10 @@ def dependency_check():
 
 def acquire(bundle, reviewed):
     pip("download", "--index-url", "https://pypi.org/simple", "--only-binary=:all:",
-        "--platform", "manylinux_2_34_x86_64", "--no-deps", "--require-hashes",
+        "--no-deps", "--require-hashes",
         "--dest", str(bundle/"wheels"), "-r", str(bundle/"python-requirements.txt"))
     verify(bundle, reviewed)
-    print("PASS exact five hash-locked Python wheels", flush=True)
+    print("PASS exact ten hash-locked Python wheels", flush=True)
 
 
 def install(bundle, reviewed):
@@ -131,7 +136,7 @@ def install(bundle, reviewed):
         "baseline_conflicts":sorted(baseline), "remaining_conflicts":sorted(remaining),
         "new_conflicts":[]}, sort_keys=True)+"\n")
     (evidence/"webui-python-requirements.txt").write_bytes((bundle/"python-requirements.txt").read_bytes())
-    print("PASS exact five Python replacements, no new dependency conflicts", flush=True)
+    print("PASS exact nine Python replacements and one required addition, no new dependency conflicts", flush=True)
 
 
 if __name__ == "__main__":

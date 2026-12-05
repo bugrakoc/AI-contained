@@ -929,3 +929,87 @@ and residual risk assessment over unsupported binary substitutions.
 Candidate remains experimental: no full WebUI startup/authentication,
 offline document workflow, native update/rollback or release
 qualification. No deployment, registry publication or Inference changes.
+
+## Third cumulative WebUI dependency experiment (2026-12-05)
+
+Re-downloaded audit ZIP 15939508537, verified exact metadata SHA-256
+5e7ef8a47377859af718d095e11c6a6193089ca8165bc71bbeab15039fdf4c0b
+and every listed internal checksum. Exact remaining fixable runtime
+matches: PyAV-bundled FFmpeg 7.1 (32, 3 critical), OpenCV-bundled
+FFmpeg 8.0.1 (28, 3 critical), Playwright embedded Node 24.15.0
+(16, 1 critical), eight Python packages (one each, two critical).
+
+Selected next experimental additions to the previous five replacements:
+- Playwright 1.60.0 -> 1.65.3 (16 matches). Upstream release Dec 1
+  bundles Node 26.14.0; scanner listed fixes through 26.13.1.
+  https://github.com/microsoft/playwright-python/releases/tag/v1.65.3
+  New release changes browser pairing; external browser integration
+  remains disabled/unqualified, must be re-qualified before enabling.
+- Sentence-transformers 5.5.1 -> 5.6.0 (critical GHSA-jhr6-gm9c-rqjv,
+  untrusted local custom model code). Upstream dependency ranges
+  accept current Torch and the selected Transformers.
+- Transformers 5.5.4 -> 5.10.1 (GHSA-xrqw-3rrv-vx5w).
+  Minimum scanner fix 5.10.0 is yanked by maintainer; 5.10.1 is not.
+  Source dependency ranges accept installed HF hub 1.33.0 and
+  tokenizers 0.22.2. No blanket ML stack upgrade.
+- Unstructured 0.22.31 -> 0.24.1 (critical GHSA-4mvj-m6j5-pmf7,
+  URL partition SSRF). 0.24.1 additionally requires nh3>=0.3,<1;
+  SBOM confirms nh3 absent. Explicitly add nh3 0.3.8 (HTML sanitizer)
+  only; require absent baseline and exact inventory delta. Do not
+  add unreviewed transitive packages. Both release source manifests
+  retain filelock<4.0.0.
+Exact wheel names/hashes from PyPI:
+https://pypi.org/project/playwright/1.65.3/
+https://pypi.org/project/sentence-transformers/5.6.0/
+https://pypi.org/project/transformers/5.10.1/
+https://pypi.org/project/unstructured/0.24.1/
+https://pypi.org/project/nh3/0.3.8/
+Sentence-transformers and nh3 wheels lack PyPI provenance; hash pins
+do not establish independent publisher attestation. Review before
+distribution. All ten wheels selected from the pinned native amd64
+Python 3.12 base, binary-only, exact locked hash/name, total budget
+96 MiB. Native wheel tag selection avoids rejecting manylinux1
+Playwright or manylinux2014 nh3; still fail on any unexpected file.
+
+Remaining five Python findings not targeted in this batch:
+- Torch 2.9.1+cpu -> >=2.10.0 (GHSA-63cw-57p8-fm3p): untrusted
+  checkpoint loading. Upstream explicitly caps Torch at 2.9.1;
+  coupled torchvision/torchaudio runtime needs separate qualification.
+  Do not allow arbitrary local model checkpoints/custom code.
+- PyArrow 20.0.0 -> >=23.0.1 (GHSA-rgxp-2hwp-jwgg): IPC read
+  memory safety; upstream pins for Pi compatibility. amd64-only
+  experiment possible later with actual Arrow/data test.
+- fsspec 2025.3.0 -> >=2026.6.0 (GHSA-27vj-qcqg-25rc):
+  datasets 4.0.0 explicitly requires fsspec<=2025.3.0
+  (https://github.com/huggingface/datasets/blob/4.0.0/setup.py).
+  Requires a coordinated update.
+- filelock 3.32.7 -> >=4.2.1 (GHSA-v4x8-3wr5-3wq8):
+  Unstructured 0.24.1 requires filelock<4.0.0; risk involves
+  ReadWriteLock SQLite path handling. Review shared writable paths
+  and coordinate upstream constraints; no bypass of pip check.
+- Black 26.5.1 -> >=26.10.1 (GHSA-cg8m-r9f2-5wm2):
+  advisory specifically GitHub Action required-version handling,
+  not established as reachable via WebUI formatting. Do not declare
+  accepted or suppress; assess actual usage.
+
+FFmpeg 60 matches remain separate. PyAV 14.0.1 deliberate FIPS pin,
+new PyAV releases change major/API, and current OpenCV releases
+include a major 5.x transition; exact bundled library versions
+and ABI compatibility still need investigation. Some fixes demand
+FFmpeg 9.1. No arbitrary shared-object replacement or removal.
+Use trusted local embedding assets and restrict untrusted input;
+network isolation and disabled web integrations are mitigations,
+not proof of non-reachability or vulnerability clearance.
+
+Cumulative experiment checks prior cryptographic/PDF smoke, exact
+ten-wheel inventory (nine replacements + nh3 addition), no new
+pip check conflicts, actual bundled Node version and Playwright
+driver handshake (no browser launch), local HTML partition and
+sanitizer, and real CPU embedding using BOTH prebundled model
+names from pinned base environment with local_files_only and
+trust_remote_code=False, network none, no user data or host mounts.
+Read-only runtime, bounded memory and PIDs. If a smoke fails,
+investigate rather than weaken isolation or download assets.
+Expected remaining fixable high/critical 65 if no new findings;
+not measured yet. No normal installer changes, no release
+authorization, no host changes or registry publication.

@@ -23,7 +23,7 @@ class WebUISecurityExperimentTests(unittest.TestCase):
         self.assertEqual(plan["base"]["reference"], core_build.PINS["webui"])
         self.assertEqual(set(plan["security"]["packages"]), set(m.NAMES))
         self.assertEqual(len(plan["security"]["archives"]), 4)
-        self.assertEqual(len(plan["python_security"]["wheels"]), 5)
+        self.assertEqual(len(plan["python_security"]["wheels"]), 10)
         self.assertIn(b"python -I /bundle/python-security.py install", context["Containerfile"])
         self.assertIn(b"RUN /bin/sh /bundle/install.sh", context["Containerfile"])
         self.assertEqual(plan["network"], "none")
@@ -47,9 +47,12 @@ class WebUISecurityExperimentTests(unittest.TestCase):
         for bad in (raw+raw, raw.replace(b"1.9.1",b"1.9.2"), b"\n".join(raw.splitlines()[:-1])+b"\n"):
             with self.assertRaises(ValueError):
                 m.python_security.plan(bad)
-        before = dict(review["old"], unrelated="1")
+        before = {k:v for k,v in review["old"].items() if v is not None}
+        before["unrelated"] = "1"
         after = dict(before, **review["new"])
         m.python_security.check_delta(before, after, review)
+        with self.assertRaises(ValueError):
+            m.python_security.check_delta(dict(before, nh3="0.3.7"), after, review)
         for bad in (dict(after, unrelated="2"), dict(after, extra="1"), before):
             with self.assertRaises(ValueError):
                 m.python_security.check_delta(before, bad, review)
