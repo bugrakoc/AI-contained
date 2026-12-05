@@ -970,3 +970,28 @@ model generation or NVIDIA test in this CPU gate. Explicit startup after
 reboot, not automatic boot service enablement. Strict cleanup behavior
 on this rebooted host not yet rechecked. Scoped durable receipt recovery
 passed; portable Python rollback and APT lifecycle remain pending.
+
+### Portable Python rollback and strict cleanup preview — passed (2026-12-05)
+
+Maintainer-provided native CPU VM output: ROLLBACK-IMAGE plan
+9a0931ed32647a52955a2129f37d5a0975b69d910eb0b84258b6f58de4a02694
+passed, backup portable-backup-ybdewmdh, refreshed standard Execution
+2186ede82f705a7343100efaa95b78404adbb6d41d44176863b97c3903e73358
+selected, previous Execution selection consumed (null). Configuration
+7413cd994229728ca7e016a24e7eefe68de94988d5a33a6f8a2ca9e629b0e825
+reflects consumed previous selection, not byte-identical to preactivation
+configuration. Normal Python cannot find humanize; workspace proof hash
+0926a28f9a40c136dd63127d3548e16e38567955b5ac3916fe06e4083a8ad4c7
+unchanged. All five mappings unchanged; all three components healthy,
+authenticated Execution, mounts, model inventory and security/network
+passed; SELinux Enforcing. No actual model generation in this test.
+Strict cache clean dry-run 94a6d5f1c74d0b482636de76124ff67756cf558b504803cc1661ce1794e273a0
+reported no actions and three invalid historical resource observations
+(8355a6415bc0fac6af58c120cc313ce1, b3e40c9f0fb3ae6ccacddeab68253a60,
+ecd24fbf8c230ef637be27c232d23506); no archive, image or persistent-data
+deletion authorized. Cleanup not complete, intentionally retained; no
+cleanup applied. Durable receipt verification and operational recovery
+are independent of historical transient device identity. Scoped portable
+Python lifecycle and reboot correction passed; retain historical journals
+and derivative, avoid automatic reconciliation. Further general journal
+redesign not claimed complete. Next portable APT qualification; M3.6 open.
