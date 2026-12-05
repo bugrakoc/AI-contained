@@ -13,7 +13,7 @@ apt-get -s --no-install-recommends install file poppler-utils tesseract-ocr tess
 if grep -q '^Remv ' /tmp/plan; then
     echo 'Unexpected package removal' >&2; exit 1
 fi
-sed -nE 's/^Inst ([^ ]+) \(([^ ]+) .*/\1=\2/p' /tmp/plan | sort > /tmp/resolved
+sed -nE 's/^Inst ([^ ]+) (\[[^]]+\] )?\(([^ ]+) .*/\1=\3/p' /tmp/plan | sort > /tmp/resolved
 diff -u apt.lock /tmp/resolved
 echo 'PASS Debian plan matches reviewed lock'
 mapfile -t packages < apt.lock
