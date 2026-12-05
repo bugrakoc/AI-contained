@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       confirmation:
-        description: 'Type REHEARSE to authorize pinned base downloads and isolated builds'
+        description: 'Type REHEARSE to authorize pinned builds, scanner downloads and image audit'
         required: true
         type: string
 
@@ -53,3 +53,19 @@ jobs:
           export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
           python3 -B scripts/release-ci-build.py "$COMPONENT"
           df -h "$HOME"
+      - name: Inventory and vulnerability assessment (no publication)
+        env:
+          COMPONENT: ${{ matrix.component }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B scripts/release-ci-audit.py "$COMPONENT"
+      - name: Retain audit metadata only
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-audit-${{ matrix.component }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ai-contained-release-audit/*.json
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 6
