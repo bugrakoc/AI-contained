@@ -1383,3 +1383,60 @@ remain even if superseded bytes disappear. No image export artifact,
 registry write, host changes, native qualification or publication.
 Hosted compatibility, actual filesystem/config equality and scan results
 are pending. A failure leaves the existing standard recipe qualified.
+
+
+## Flattened WebUI hosted comparison — passed (2026-12-05)
+
+Revision 3dd4ab55946e599bd1ea08f83e7d9da398a01632; lifecycle regression
+47553387042 and standard WebUI + flatten rehearsal 47553566061
+(job 145778488641) passed. Hosted regression 553 tests in 23.832s.
+Original plan 6d73c8206905d983b5b091583022c251f79992b0af0179dc6b0199da261eec75,
+original image 553f2be62bfd2e1762cd891115f30cc61c6b22d779d58071bb7c8bc96e8554d6,
+flattened image 7e48ed2e2ab8174d7a56c566c1b0cc21bc3b032153e4e780f65321cc229793c7.
+Original OCI manifest sha256:a4d905595723a53e1b8bf0b80f640cf9b15db85fa74b65805169785572831f29,
+flattened sha256:c247a6dad191ef9ee3f03eb485ef60706a40b490c6ffc84b33c4281d89d48687.
+Visible filesystem inventory matched 85018 entries,
+SHA-256 2a6e4e24df5c029cd8606db2242303f266bf48047952d8f5ba453db135cb4299;
+OCI config matched with the previously documented exclusions.
+All standard functional probes repeated successfully on the distinct
+flattened ID, including cached embeddings, crypto, PDF, HTML, relay
+imports, driver handshake, PyAV/faster-whisper and OpenCV decoding.
+
+| Metric (all-layers scope) | Standard | Flattened |
+| --- | ---: | ---: |
+| Compressed layer bytes | 1887016106 | 1743955481 |
+| Layers | 21 | 1 |
+| Packages | 752 | 735 |
+| Critical matches | 68 | 60 |
+| High matches | 1049 | 940 |
+| Medium matches | 1888 | 1716 |
+| Fixable critical | 13 | 5 |
+| Fixable high | 107 | 45 |
+
+Same-job Syft/Grype comparison: both flattened scopes match the
+original squashed scope in reported summary counts, including 1323
+scanner-default ignored matches. No suppression introduced. Compressed
+layer bytes reduced by 143060625 (7.58%), not a measurement of registry
+transfer or deduplication across releases. Flattening removes inherited
+superseded content; it does not reduce the remaining runtime matches.
+Artifact 15946723304, 22900226 bytes, GitHub-reported SHA-256
+0457f38549f0a0bb2a84409fc7d333fb53912c1b809e87ceafc92f3ab9bda9dd,
+expires 2026-12-12. Evidence is exact job logs and artifact metadata,
+not independently downloaded/rehashed full reports.
+https://github.com/bugrakoc/AI-contained/actions/runs/47553566061
+
+Recommend flattened WebUI as an optional future distribution derivative,
+retaining layered standard local builds; single-layer images trade
+incremental transfer/deduplication for removal of superseded contents.
+No promotion to installable receipt, automatic flattening, registry
+publication or clearance. Need distinct provenance and native runtime
+qualification before distribution. Stop iterative dependency/layer
+experiments at this checkpoint. Next: native standard WebUI build on
+existing disposable portable CPU Fedora VM, update and rollback using
+exact locally verified artifact IDs, preserve all five volume mappings
+and check actual login, chat persistence, local generation, document
+embedding/retrieval and Execution relay. Full application startup,
+browser launch, transcription and OCR inference were not tested by
+hosted smoke. Native standard success is not evidence of native
+flattened-image startup. Release licensing, residual vulnerability
+review, trusted acquisition and remaining lifecycle gates stay open.
