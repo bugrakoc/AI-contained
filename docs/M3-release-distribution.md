@@ -738,3 +738,62 @@ provenance, WebUI dependency remediation, other portable lifecycle
 gates and supported migrated Core update path remain separate.
 Sustained workloads, performance parity, maximum context, vision
 and tool-call behavior not established by this test. No GHCR publish.
+
+## WebUI dependency remediation — bounded experimental gate (2026-12-05)
+
+Re-downloaded audit artifact 15924058876 from run 47500742379.
+ZIP SHA-256 2be4d26004c6f505c2150faa2edb107befc6879114da12eb7c1969458d1aded1
+matches GitHub metadata; all listed internal report checksums passed.
+Squashed report has 143 fixable high/critical matches (132 high, 11
+critical), allocated as follows:
+
+| Group | Fixable critical | Fixable high |
+| --- | ---: | ---: |
+| FFmpeg 7.1 in PyAV wheel and 8.0.1 in OpenCV wheel | 6 | 54 |
+| Playwright embedded Node 24.15.0 | 1 | 15 |
+| Four Debian OpenSSL packages | 0 | 36 |
+| Python dependencies | 4 | 27 |
+
+FFmpeg fixes need compatible upstream wheels, not replacing arbitrary
+shared libraries or system FFmpeg. Playwright embedded Node needs a
+compatible upstream Playwright release; the GitHub Actions Node runtime
+is unrelated. Python findings include PyJWT 2.13.0 (7 matches),
+pypdf 6.21.2 (7), Authlib 1.7.2 (4), cryptography 48.0.1 (4),
+sentence-transformers and unstructured (one critical each), and other
+single high matches. Review wheel availability, transitive dependency
+constraints and upstream hash locks before changes; no blanket pip
+upgrade. Grype's 1323 ignored matches were existing built-in indirect
+kernel-header rules, not a project exception.
+
+Latest stable remains v0.13.5; GHSA-vmv4-587g-282m published Dec 1
+affects older releases and was fixed in 0.12.0. No dev switch.
+https://github.com/open-webui/open-webui/security/advisories/GHSA-vmv4-587g-282m
+Upstream slim docs describe the significant size reduction but require
+external embeddings, pgvector, document extraction and speech services
+for corresponding functionality. Preserve standard offline capabilities
+for M3.6; slim is a separate architecture evaluation, not an assumed
+drop-in replacement.
+https://docs.openwebui.com/getting-started/quick-start/
+https://github.com/open-webui/docs/blob/main/docs/getting-started/quick-start/tab-docker/ManualDocker.md
+
+First bounded experiment: same exact Open WebUI base, upgrade only
+libssl-dev, libssl3t64, openssl and openssl-provider-legacy from
+3.5.9-1~deb13u1 to 3.5.10-1~deb13u1. libssl-dev depends on the exact
+libssl3t64 version and must be updated together.
+https://packages.debian.org/trixie/amd64/libssl-dev/download
+New four-archive lock retains the three previous reviewed hashes and
+adds Debian's exact libssl-dev amd64 archive hash. Signed APT metadata
+and SHA-256 verification, separate disposable acquisition, no network
+during image build, exact four-version inventory delta, no removals
+or substitutions. Existing Core entrypoint and relay unchanged.
+
+Hosted-only opt-in REHEARSE: component=webui, webui_security=true.
+Experimental receipt is not publishable through normal artifact
+registration; normal installer and qualified Inference inputs are
+unchanged. Hosted build checks exact Debian packages and relay imports
+then runs the existing two-scope audit. It does not establish actual
+WebUI startup, login, offline document handling, execution integration,
+conversation preservation or rollback. Before promotion qualify those
+on the disposable portable Fedora VM. Expected reduction of 36
+fixable high matches is a hypothesis, not measured until rescanned.
+No image publication, host changes or M3.6 acceptance.

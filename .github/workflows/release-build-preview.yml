@@ -22,6 +22,12 @@ on:
         type: boolean
         default: false
 
+      webui_security:
+        description: 'Experimental four-package WebUI OpenSSL refresh (select webui only)'
+        required: true
+        type: boolean
+        default: false
+
 permissions:
   contents: read
 
@@ -31,7 +37,7 @@ concurrency:
 
 jobs:
   build:
-    if: inputs.confirmation == 'REHEARSE'
+    if: inputs.confirmation == 'REHEARSE' && (!inputs.webui_security || inputs.component == 'webui')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -63,12 +69,15 @@ jobs:
         env:
           COMPONENT: ${{ matrix.component }}
           LEAN_INFERENCE: ${{ inputs.lean_inference }}
+          WEBUI_SECURITY: ${{ inputs.webui_security }}
         shell: bash
         run: |
           set -euo pipefail
           export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
           if [[ "$COMPONENT" == inference && "$LEAN_INFERENCE" == true ]]; then
             python3 -B scripts/release-ci-lean.py
+          elif [[ "$COMPONENT" == webui && "$WEBUI_SECURITY" == true ]]; then
+            python3 -B scripts/release-ci-webui-security.py
           else
             python3 -B scripts/release-ci-build.py "$COMPONENT"
           fi

@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: GPL-3.0-only
+import importlib.util
+from pathlib import Path
+import unittest
+from lifecycle import artifacts, core_build, preview
+
+spec = importlib.util.spec_from_file_location("webui_security",
+    Path(__file__).resolve().parents[1]/"scripts/release-ci-webui-security.py")
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+
+
+class WebUISecurityExperimentTests(unittest.TestCase):
+    def inspect(self, ref):
+        self.assertIn(ref, (core_build.PINS["webui"], "a"*64))
+        return {"id":"a"*64, "os":"linux", "arch":"amd64",
+                "repo_digests":[core_build.PINS["webui"]]}
+
+    def test_plan_is_experimental_and_preserves_upstream(self):
+        plan, context, files = m.prepare(self.inspect)
+        self.assertEqual((plan, context, files), m.prepare(self.inspect))
+        self.assertTrue(plan["experimental"])
+        self.assertEqual(plan["base"]["reference"], core_build.PINS["webui"])
+        self.assertEqual(set(plan["security"]["packages"]), set(m.NAMES))
+        self.assertEqual(len(plan["security"]["archives"]), 4)
+        self.assertIn(b"RUN /bin/sh /bundle/install.sh", context["Containerfile"])
+        self.assertEqual(plan["network"], "none")
+        self.assertEqual(plan["pull"], "never")
+        self.assertFalse(plan["deploy"])
+        self.assertEqual(core_build.canonical({k:v for k,v in plan.items()
+            if k != "plan_sha256"}), plan["plan_sha256"])
+        self.assertNotEqual(plan["plan_sha256"], core_build.prepare("webui",self.inspect)[0]["plan_sha256"])
+
+    def test_lock_rejects_duplicate_and_missing_package(self):
+        _, _, files = m.prepare(self.inspect)
+        lock = files["archives.sha256"]
+        for bad in (lock+lock, b"\n".join(lock.splitlines()[:-1])+b"\n"):
+            with self.assertRaises(m.ERROR):
+                m.security_plan(dict(files, **{"archives.sha256":bad}))
+
+
+if __name__ == "__main__":
+    unittest.main()
