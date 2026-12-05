@@ -124,6 +124,52 @@ def verify_archive(archive, image):
                 "archive_bytes":archive.stat().st_size}
 
 
+def verify_layout(layout, image):
+    # Read the OCI directory directly instead of extracting a large outer tar.
+    # The normal scanner protections remain enabled. Validate every referenced
+    # blob, including large layers, with streaming hashes and a finite budget.
+    def regular(path):
+        if path.is_symlink() or not path.is_file():
+            raise ERROR("Unexpected OCI layout file")
+        return path.stat().st_size
+    for directory in (layout, layout/"blobs", layout/"blobs"/"sha256"):
+        if directory.is_symlink() or not directory.is_dir():
+            raise ERROR("Unexpected OCI layout directory")
+    def metadata(path):
+        if regular(path)>8*1024**2:
+            raise ERROR("Oversized OCI metadata")
+        return json.loads(path.read_bytes())
+    def blob(descriptor, is_metadata=False):
+        digest = descriptor["digest"]
+        if not re.fullmatch(r"sha256:[a-f0-9]{64}",digest):
+            raise ERROR("Unexpected OCI descriptor")
+        path=layout/"blobs"/"sha256"/digest[7:]
+        size=regular(path)
+        if size!=descriptor["size"] or not 0<size<=8*1024**3:
+            raise ERROR("OCI blob size differs or exceeds audit budget")
+        if is_metadata and size>8*1024**2:
+            raise ERROR("Oversized OCI metadata")
+        if sha(path)!=digest[7:]:
+            raise ERROR("OCI blob content differs")
+        return metadata(path) if is_metadata else size
+    index=metadata(layout/"index.json")
+    if len(index["manifests"])!=1:
+        raise ERROR("Expected one platform image")
+    descriptor=index["manifests"][0]
+    manifest=blob(descriptor,True)
+    config=blob(manifest["config"],True)
+    if manifest["config"]["digest"]!="sha256:"+image or (
+            config.get("os"),config.get("architecture"))!=("linux","amd64"):
+        raise ERROR("Layout config identity or platform differs")
+    layers=manifest["layers"]
+    if not 0<len(layers)<=128 or sum(row["size"] for row in layers)>16*1024**3:
+        raise ERROR("OCI layers exceed audit budget")
+    total=sum(blob(row) for row in layers)
+    return {"archive_manifest_digest":descriptor["digest"],"image_id":image,
+            "layers":len(layers),"compressed_layer_bytes":total,
+            "source_format":"oci-dir"}
+
+
 def summarize(sbom, scan):
     packages = sbom.get("artifacts")
     matches = scan.get("matches")
@@ -174,10 +220,18 @@ def audit(component):
         work = Path(tmp)
         syft, syft_info = install_scanner("syft",work)
         grype, grype_info = install_scanner("grype",work)
-        archive = work/"image.tar"
-        run("podman","--remote=false","save","--format","oci-archive",
-            "--output",str(archive),image)
-        identity = verify_archive(archive,image)
+        if record["plan"].get("experimental") is True:
+            layout=work/"image-layout"
+            run("podman","--remote=false","save","--compress","--format","oci-dir",
+                "--output",str(layout),image)
+            identity=verify_layout(layout,image)
+            scan_target="oci-dir:"+str(layout)
+        else:
+            archive = work/"image.tar"
+            run("podman","--remote=false","save","--format","oci-archive",
+                "--output",str(archive),image)
+            identity = verify_archive(archive,image)
+            scan_target="oci-archive:"+str(archive)
         env = dict(os.environ, SYFT_CHECK_FOR_APP_UPDATE="false",
             GRYPE_CHECK_FOR_APP_UPDATE="false", GRYPE_DB_CACHE_DIR=str(work/"grype-db"),
             GRYPE_DB_VALIDATE_AGE="true", GRYPE_DB_AUTO_UPDATE="false")
@@ -190,7 +244,7 @@ def audit(component):
         for scope in ("squashed","all-layers"):
             sbom = evidence/(scope+".syft.json")
             report = evidence/(scope+".grype.json")
-            run(str(syft),"scan","oci-archive:"+str(archive),"--scope",scope,
+            run(str(syft),"scan",scan_target,"--scope",scope,
                 "--output","syft-json="+str(sbom),env=env)
             # Keep full native reports; no suppression or severity threshold.
             with report.open("x") as stream:
