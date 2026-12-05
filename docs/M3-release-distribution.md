@@ -578,3 +578,50 @@ criteria or existing image selection changed. This is not a native
 GPU or model generation test, compiled Go dependency verification,
 security clearance or publication. Regression CI and normal
 Inference-only REHEARSE remain required.
+
+## Bounded Inference security refresh — hosted gate passed (2026-12-05)
+
+Exact corrected revision cbdcc0ca150aa1ba177d64ddce3fad46b3fb9e15:
+regression run 47521435018 passed; normal Inference-only rehearsal
+47521607488 passed all 542 tests (17.257s). Job log explicitly confirms
+signed-metadata acquisition and archive hashes, exact three-package
+offline replacement, installed OpenSSL versions, Ollama 0.40.21 CPU
+startup, empty model inventory and mutation filter.
+Build plan caf1125551975afbc79b40b79db0ce8626e78a8c020dda6802172d1bb8f40ce4;
+output 3c7179a397d1d5654c8fdc7fdc19811f21422f89ca684a8fbe10c1bc7f89a644;
+manifest sha256:860d29040c7ba235a948cee147223d6b8d2e622c027210b213f7b1e185e50f76.
+Local image 4854479899 bytes, compressed layers 3461601684 bytes, six
+layers. Both scanner scopes completed without ignored matches.
+
+| Squashed scope | Original | Lean before refresh | Lean after refresh |
+| --- | ---: | ---: | ---: |
+| Packages | 791 | 152 | 152 |
+| Critical matches | 66 | 0 | 0 |
+| High matches | 1045 | 83 | 55 |
+| Medium matches | 1769 | 88 | 77 |
+| Fixable high matches | 133 | 28 | 0 |
+| Fixable critical matches | 11 | 0 | 0 |
+
+All-layers scope: 155 packages, 55 high, 83 medium, no fixable
+critical/high; squashed scope still has 17 fixable medium, 4 low
+and 2 negligible matches. Raw matches are not proven exploitable
+vulnerabilities. No scanner or licensing clearance. Audit ZIP
+15933371950, 1154585 bytes, GitHub-reported SHA-256
+ef12ae126dcffc187e4dfa6ed9fc5ae0c793f2419404b5b53ad7381f2eae5bcb,
+expires 2026-12-12. Evidence is exact job log and artifact metadata,
+not independently rehashed ZIP contents.
+https://github.com/bugrakoc/AI-contained/actions/runs/47521607488
+
+Stop iterative high/critical-fixable Inference pin chasing at this
+tested checkpoint; remaining findings still need release risk review.
+Next native gate: on the existing disposable portable CPU Fedora VM,
+review and acquire current base images, build only Inference with
+separate ACQUIRE and BUILD approvals, review the exact local artifact,
+then exercise portable Inference update/rollback and actual inference
+with an independently provisioned model. Verify persistent workspace,
+conversation and model data. Do not use portable update on the
+historically migrated NVIDIA host; qualify the new image separately
+before changing its deployment. GPU discovery and generation are not
+proved by the hosted smoke. WebUI remediation, licensing, trusted
+GHCR acquisition and M3.6 acceptance remain open. No publication or
+host configuration changes in this evidence-only checkpoint.
