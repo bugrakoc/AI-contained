@@ -68,3 +68,27 @@ class AuditTests(unittest.TestCase):
         self.assertIn("ai-contained-release-audit/*.json",workflow)
         self.assertIn("retention-days: 7",workflow)
         self.assertNotIn("packages: write",workflow)
+
+
+    def test_lean_context_preserves_existing_runtime_policy(self):
+        lean_spec = importlib.util.spec_from_file_location("lean_fixture",
+            Path(__file__).resolve().parents[1]/"scripts/release-ci-lean.py")
+        lean = importlib.util.module_from_spec(lean_spec)
+        lean_spec.loader.exec_module(lean)
+        files, context = lean.context()
+        self.assertEqual(set(context), {"Containerfile","supervisor.py",
+                         "inference_proxy.py","health.py","gpu_policy.py"})
+        recipe = context["Containerfile"].decode()
+        for line in ("FROM ${OLLAMA_IMAGE} AS ollama_source",
+                     "COPY --from=ollama_source /usr/bin/ollama /usr/bin/ollama",
+                     "COPY --from=ollama_source /usr/lib/ollama/ /usr/lib/ollama/",
+                     "OLLAMA_HOST=127.0.0.1:11434", "OLLAMA_NO_CLOUD=1",
+                     "AI_CONTAINED_INFERENCE_MODE=cpu",
+                     'ENTRYPOINT ["python","/opt/ai-contained/supervisor.py"]'):
+            self.assertIn(line,recipe)
+        self.assertNotIn("apt-get",recipe)
+        self.assertRegex(lean.OLLAMA, r"^docker.io/ollama/ollama@sha256:[a-f0-9]{64}$")
+        self.assertRegex(lean.PYTHON, r"^docker.io/library/python@sha256:[a-f0-9]{64}$")
+        for key in set(context)-{"Containerfile"}:
+            self.assertEqual(context[key], files[key])
+        self.assertNotEqual(lean.PYTHON, lean.artifacts.PINS["inference"])
