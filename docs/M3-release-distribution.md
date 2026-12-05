@@ -367,3 +367,51 @@ The WebUI high/critical findings and exact distribution obligations
 remain open; no general CVE suppression, broad upgrade, paid runner,
 registry publication or host changes. Dispatch another REHEARSE run
 on main with lean_inference selected to test the remediation batch.
+
+## Remediation rehearsal: partial success, scanner transport retry
+
+Run 47516225859 at ea16399b5ae04bffe2f9e788dbe8976f92c12442
+passed 532 regression tests on each runner. Execution and WebUI
+build and audit jobs succeeded; Inference built and passed its
+isolated CPU startup, exact Ollama 0.40.18, empty inventory and
+proxy mutation-rejection smoke, but failed during Syft cataloging.
+
+Lean Inference output a15334c2257f23852d27c5e43d38f6ebca47155c474f4ce0093528dd14100519,
+4803492873 local bytes versus 7328900002 in the original hosted
+build (34.46% smaller). No generation or NVIDIA validation.
+Syft failed visiting an outer OCI archive blob with its 2 GiB
+decompression-bomb read limit; this does not establish malicious
+content or successful inventory. The retry uses Podman's compressed
+oci-dir format and Syft's supported oci-dir source for experimental
+images only. No scanner protection is disabled. The helper verifies
+manifest, config and every referenced layer size and SHA-256 using
+streaming reads, with bounded per-blob (8 GiB), aggregate layer
+(16 GiB), and metadata sizes. The OCI directory is ephemeral.
+This change is regression-tested, not yet exercised on a hosted
+lean image. If the scanner still fails, inspect rather than bypass
+its protections or claim a complete audit.
+
+Execution audited output e65ed69d9e1410a2d768169ea7f4ee7925c71e8547da78ad1eb7d7c822e6a800.
+All six planned exact security replacements built successfully.
+Squashed scope: 525 packages, 58 critical, 817 high (previously 844),
+1452 medium (previously 1463), 138 low, 327 negligible, 40 unknown.
+Zero critical or high matches have known fixes in this scan
+(previously 27 fixable high). All-layers scope also has 58 critical,
+817 high; 532 packages. No claim of complete vulnerability clearance.
+WebUI findings unchanged from previous audit (733 packages,
+66 critical, 1044 high, 11 fixable critical, 132 fixable high).
+
+The deprecation warning was specifically actions/upload-artifact
+v4.6.2, forced from Node 20 to Node 24 by hosted runners. Updated
+to v7.0.2 commit cf430e030ddbb5b0abf93d22962f4752f3646cd9 after
+checking its upstream action.yml declares node24. Also updated the
+regression workflow checkout to the already exercised v6.0.2
+commit de0fac2e4500dabe0009e67214ff5f5447ce83dd, declaring node24.
+Keep immutable pins, no warning suppression. No effect on runtime
+container Node dependencies.
+
+The dispatch now accepts component=all/inference/webui/execution.
+Retry only inference on main with REHEARSE and lean_inference=true;
+re-running a failed job on the original run would use the old
+workflow and scanner path. Existing successful evidence remains
+valid for its original inputs. No publication or host changes.
