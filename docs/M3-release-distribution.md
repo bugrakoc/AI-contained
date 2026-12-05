@@ -678,3 +678,63 @@ claim. Workspace content, remaining portable lifecycle gates and
 release qualification remain separate. Next NVIDIA qualification
 must not change migrated deployment or grant additional privileges
 without operator review.
+
+## Native NVIDIA Inference qualification — passed (2026-12-05)
+
+Operator-tested on the migrated Fedora host at revision
+eb0a1baaab585b8f3d899ca26f5acaa3e3bf1d2d. All 542 regression tests
+passed, no skips. Reviewed base acquisition, separate ACQUIRE and
+BUILD approvals and exact security bundle verification passed.
+Native build plan caf1125551975afbc79b40b79db0ce8626e78a8c020dda6802172d1bb8f40ce4
+matches both hosted and portable CPU plans, with distinct native image
+3550f84f2bb408ca3146ba31b202d4e891d8aff9c4108b280c7a5ee16af01ee6.
+No migrated image selection or source configuration changes.
+
+Disposable ai-contained-m36-nvidia-test used that immutable image,
+network none, read-only root and existing ai-contained-m1-models
+volume read-only, temporary writable Ollama state, capabilities dropped,
+no-new-privileges, NVIDIA CDI, 24 GiB memory / 28 GiB total memory+swap
+limits, 384 PIDs, actual supervisor with NVIDIA mode and loopback
+proxy binding. Host RTX 4070 Ti, driver 620.73.04, CUDA UMD 13.5;
+SELinux Enforcing with container_use_devices off and
+container_use_xserver_devices on (pre-existing operator setting).
+CUDA discovery identified cuda_v13, compute 8.9, 11.6 GiB total
+and 10.6 GiB available VRAM. NVIDIA startup gate and readiness passed,
+Ollama 0.40.21 listed four existing Ornith entries. No model was loaded
+in original deployment before test. Host available RAM 23 GiB.
+
+Actual /api/generate request against the disposable loopback Ollama
+for hf.co/ornith-ai/Ornith-1.5-35B-A3B-GGUF:Q6_K (displayed ID
+a375c6970468, 30 GB), 4096 context, 128 maximum output tokens,
+temperature 0, returned HTTP 200, done=true, done_reason=stop and
+correct answer 96 to 12*8. CUDA model buffer 8510.41 MiB; CUDA KV,
+recurrent and compute allocations and CUDA vision encoder initialization
+observed. Flash attention and q8_0 KV confirmed. This is actual
+GPU-assisted text inference, not proof of full GPU offload, vision
+inference or long-context performance. Runner startup 44.83 s,
+prompt evaluation 23 tokens at 0.71 tokens/s, generation 15 tokens
+at 8.75 tokens/s (runner logs). Request approximately 70 s overall.
+Response included stray closing thinking tag; unusually slow cold
+prompt processing requires later controlled comparison with original
+image. Neither is attributed to the lean build without comparison.
+Podman reported 5.04 GB memory / 25.77 GB limit and zero network I/O;
+memory-mapped pages/cache mean this is not total host memory cost.
+
+Explicit model unload succeeded, ollama ps empty, graceful container
+stop exit 0, only disposable container removed. Original three container
+IDs unchanged and all healthy; single healthy deployment, migration
+guard and transaction integrity verified, no observation errors,
+same five selected volume mappings, original execution selection
+retained. SELinux and both booleans unchanged. GPU returned to desktop
+baseline (879 MiB used), host available RAM 24 GiB, swap used 3.4 GiB.
+No host-wide cleanup or image/volume deletion performed; new local
+artifact retained.
+
+Scoped lean Inference qualification complete: hosted security refresh,
+native CPU update/rollback/generation/reboot and native disposable
+NVIDIA startup/generation/cleanup passed. Not M3.6 acceptance or
+distribution authorization. Residual scanner findings, licensing and
+provenance, WebUI dependency remediation, other portable lifecycle
+gates and supported migrated Core update path remain separate.
+Sustained workloads, performance parity, maximum context, vision
+and tool-call behavior not established by this test. No GHCR publish.
