@@ -40,6 +40,8 @@ def validate(value):
         if not isinstance(ref, str) or not ref.startswith(prefix) or not reg.valid_digest(ref[len(prefix):]):
             raise Error("Release reference must use the exact component registry and digest")
         actual, image = artifacts.validate_record_metadata(row["build_record"])
+        if row["build_record"]["plan"].get("experimental") is not None:
+            raise Error("Experimental images are not release artifacts")
         if actual != component or image in ids or ref[len(prefix):] in digests:
             raise Error("Release component mismatch or duplicate image")
         ids.add(image)
