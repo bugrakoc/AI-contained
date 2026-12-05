@@ -502,3 +502,53 @@ updates and upstream Ollama Go finding remain open. Run regression CI,
 then the normal Inference-only rehearsal (REHEARSE, component=inference,
 lean_inference=false) before native CPU/NVIDIA model generation and
 rollback. No publication or host changes.
+
+## Standard lean Inference hosted gate — passed (2026-12-05)
+
+Run 47519649554 at 254c8073bfd9807f72cb91bd29333c244eb7936a
+completed all steps successfully on the normal (non-experimental)
+builder path. 539/539 regressions in 16.804 seconds; exact Ollama
+0.40.18, CPU startup, empty inventory and mutation filter passed.
+Both Syft/Grype scopes completed, OCI directory with six layers,
+no Node 20 deprecation warning observed in job log. Build plan
+73823a60461bd86d8cb200b5e6fe14dc184a0263b40fc85e20d07dd5462e3c96;
+output 391db0465b57ee21a4f79a6a519ac2a132e9e0fb7b550de62277be10af788668;
+manifest sha256:33b32103f61a7298960d774bd5fad854136c8a6ec7845acfdcf113abc40feaf5.
+Local size 4803492772 bytes, compressed layer bytes 3420520969.
+Both scopes: 152 packages, zero critical, 83 high, 88 medium,
+28 fixable high, 63 packages without detected licenses, no ignored
+matches. Same profile as the experimental candidate. Audit ZIP
+15932880729 (1187461 bytes, GitHub-reported sha256
+10565ffc3c865fc0c71b23f2d76a380e34ffb8da62e24f3eca64a11f5a90c931);
+retained until 2026-12-12. Evidence from exact job log and artifact
+metadata; ZIP contents were not independently downloaded/rehashed in
+this checkpoint.
+https://github.com/bugrakoc/AI-contained/actions/runs/47519649554
+
+Upstream follow-up, checked 2026-12-05:
+- Ollama stable v0.40.21 released Dec 4; its exact-tag go.mod
+  declares golang.org/x/net v0.63.0, above the v0.62.0 fix threshold
+  for GO-2026-6860 (CVE-2026-78661, html parser). Official Docker Hub
+  index sha256:8079c3b9ed3c128e1eb2f5f59157f5ad895b7050eb8a9fcd4c06f496b282c3fd,
+  linux/amd64 manifest sha256:0d86bde2e2f8bb0fd4798d233811601dead1f662d72164283f77e73ba1530fae.
+  https://github.com/ollama/ollama/releases/tag/v0.40.21
+  https://github.com/ollama/ollama/blob/v0.40.21/go.mod
+  https://pkg.go.dev/vuln/GO-2026-6860
+  https://hub.docker.com/layers/ollama/ollama/0.40.21/images/sha256-0d86bde2e2f8bb0fd4798d233811601dead1f662d72164283f77e73ba1530fae
+  Candidate pin only; verify compiled dependency, GPU log discovery
+  contract and actual native generation before adopting.
+- Official Python 3.12.16 slim-trixie linux/amd64 detail still shows
+  the currently reviewed index 5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016;
+  no verified replacement fixed Python base identified. Debian
+  security tracker confirms OpenSSL 3.5.10-1~deb13u1 is available
+  as the fixed security version. Prefer reviewed upstream refresh;
+  otherwise narrowly acquire the three exact signed Debian package
+  updates and apply offline, with exact inventory differences and
+  no blanket upgrades.
+  https://security-tracker.debian.org/tracker/DSA-6531-1
+
+Recommend combining the two security remediations in the next
+rehearsal rather than repeating the unchanged build. No pins or host
+configuration changed in this evidence-only checkpoint; no image
+published, no native GPU/model generation validation or full release
+clearance. M3.6 remains open.
