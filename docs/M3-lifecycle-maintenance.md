@@ -613,3 +613,17 @@ Automated probe did not test model generation or NVIDIA. Portable
 backup/restore and reversible uninstall/reinstall scoped qualification
 passed. No purge or cleanup applied. Image retirement and remaining
 M3.6 distribution and migrated-host gates still open.
+
+### Image retirement receipt dependency follow-up
+
+Portable retirement previously invoked strict cleanup-oriented package
+inventory. Following the observed Btrfs device-number changes, this
+would block unrelated image-retirement review despite valid completed
+package receipts. Use the existing receipt-only inventory for protection
+of package-referenced bases; continue refusing invalid receipts and
+unresolved operations. Current, previous, backup and package base image
+protections, exact local build receipt, tag, image ID, container consumer
+checks, explicit approval and no-force/no-prune removal are unchanged.
+No cache cleanup or journal rewrite is authorized. Native review and
+eligible artifact removal remain pending; never delete backups to make
+an artifact eligible for the test.

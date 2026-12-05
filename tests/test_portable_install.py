@@ -69,6 +69,25 @@ class PortableTests(unittest.TestCase):
                 p.routine(*args,component="execution",image=NEW,run=runner,lock=nullcontext,apply=True,interactive=True)
         runner.assert_not_called()
 
+    def test_image_retirement_uses_durable_package_protection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            value=self.fixture(Path("/fixture/config"))
+            base="1"*64
+            with patch.object(p,"read_installation",return_value=value), \
+                 patch.object(p,"verify_loaded"),patch.object(p,"snapshot"), \
+                 patch("lifecycle.cache_inventory.inventory") as inventory, \
+                 patch.object(p.artifacts,"list_records") as artifacts:
+                inventory.return_value={"blockers":[],"slots":[
+                    {"installation":{"base":{"image_id":base}}}]}
+                with self.assertRaisesRegex(p.Error,"Image protected"):
+                    p.retention_plan(root,None,base,None,None)
+                self.assertIs(inventory.call_args.kwargs["receipt_only"],True)
+                inventory.return_value={"blockers":["Unverified package slot"],"slots":[]}
+                with self.assertRaisesRegex(p.Error,"Package cache evidence"):
+                    p.retention_plan(root,None,base,None,None)
+                artifacts.assert_not_called()
+
     def test_image_retirement_protects_current_previous_and_backup(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)

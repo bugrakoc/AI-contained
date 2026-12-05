@@ -601,7 +601,12 @@ def retention_plan(root, config, image, query, podman):
         protected.update(record["installation"]["images"].values())
         protected.update(i for i in record["installation"]["previous"].values() if i)
     from lifecycle import cache_inventory
-    cache=cache_inventory.inventory(ops.cache_path(),root/"unused-historical-cache")
+    # Protect package-referenced base images using durable receipt evidence.
+    # Historical stage device/inode numbers are not image references.
+    # Invalid receipts and unresolved operations still block retirement;
+    # the exact image/tag/consumer checks below authorize only image removal.
+    cache=cache_inventory.inventory(ops.cache_path(),root/"unused-historical-cache",
+                                    receipt_only=True)
     if cache["blockers"]:
         raise Error("Package cache evidence requires inspection before image retirement")
     protected.update(row["installation"]["base"]["image_id"] for row in cache["slots"] if "installation" in row)
