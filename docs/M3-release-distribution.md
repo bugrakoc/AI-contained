@@ -434,3 +434,50 @@ revision, not the old run. The updated Node 24 checkout and
 upload-artifact actions completed successfully without the previous
 Node 20 deprecation warning. No runtime, GPU, model generation,
 publication or host configuration change.
+
+## Lean Inference hosted evaluation: passed
+
+Run 47517678790 at 29eba848fe822ba299842d84f4199e0befe5b844
+completed the scoped Inference job on 2026-12-05. 535 regression
+tests passed; exact Ollama 0.40.18, CPU startup, empty model inventory
+and mutation filter smoke passed. Both Syft/Grype scopes succeeded
+using verified OCI directory export without overriding scanner
+protections. No Node 20 warning. Output:
+97f44a9608f4a6129b6438a2fbaf3197469ef76ab912d8739bb6ff7b95947c23.
+OCI manifest sha256:27290c8ff79fbbcfa79d6286098b92c8b402260bf470e7ee48a9fcafbce5dd05.
+Local image bytes 4803492873; compressed layer bytes 3420520982.
+Six layers. The latter byte count excludes archive overhead and is
+not a measured GHCR transfer.
+
+| Squashed scope | Original | Lean |
+| --- | ---: | ---: |
+| Packages | 791 | 152 |
+| Critical matches | 66 | 0 |
+| High matches | 1045 | 83 |
+| Medium matches | 1769 | 88 |
+| Fixable critical matches | 11 | 0 |
+| Fixable high matches | 133 | 28 |
+| Packages without detected licenses | 88 | 63 |
+| Detected Python packages | 329 | 1 |
+| Detected model artifacts | 2 | 0 |
+
+All-layers counts equal squashed counts for the lean image; no
+ignored matches. Downloaded artifact 15931434875; ZIP digest
+fbc8d39dcd43fb76b01c1bd758a9a266fbd353d90631061f6dd53cf01337a71f
+matches GitHub metadata and every internal report checksum passes.
+Grype DB built 2026-12-05T06:20:24Z, schema v6.1.10, valid.
+The 28 fixable high matches are nine OpenSSL advisory IDs repeated
+over three Debian packages (3.5.9-1~deb13u1 to 3.5.10-1~deb13u1)
+and GO-2026-6860 in golang.org/x/net v0.61.0 (fix 0.62.0).
+Do not assume Go dependency reachability; review upstream Ollama
+fixes instead of modifying a compiled dependency independently.
+
+Recommended next step: integrate the lean two-pin build into the
+normal approval-bound builder, with exact reviewed base security
+updates, compatible receipt handling and existing runtime policy.
+Validate CPU and NVIDIA actual generation, persistence and rollback
+natively before replacing the production candidate. Current image
+is experimental, not installable by the normal release flow.
+No scanner or license clearance, no proof of GPU functionality,
+no registry publication, no host change. Remaining WebUI security
+and redistribution reviews continue to block release.
