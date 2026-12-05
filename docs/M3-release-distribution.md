@@ -1440,3 +1440,50 @@ browser launch, transcription and OCR inference were not tested by
 hosted smoke. Native standard success is not evidence of native
 flattened-image startup. Release licensing, residual vulnerability
 review, trusted acquisition and remaining lifecycle gates stay open.
+
+## Native portable CPU WebUI qualification — scoped pass (2026-12-05)
+
+Operator transcript at 071a56f7dc4093b11528a3d6d2b8dc6db7b1fbfe:
+553 tests, two skipped, no failures. Pinned bases present; separate
+ACQUIRE and BUILD approvals, verified archives and offline build passed.
+Native plan 6d73c8206905d983b5b091583022c251f79992b0af0179dc6b0199da261eec75
+matches hosted plan. Registered local image
+2d919b48e9d30a542870e281938cff1b2116bcca67e126bb8010caf287a40313;
+original ea60616d2321ac43e1bc1f04ca36805c96e8c55dc0e0fbc41bb4f1494a5ed1d1.
+Initial update active; operator confirmed existing login, conversation
+access, actual Qwen generation and new conversation persistence after
+refresh. All five volume mappings unchanged. SELinux Enforcing.
+
+Synthetic test.pdf contained reference code NEPTUNE-4827. Native-mode
+answer incorrectly returned filename on both original and updated
+images. Read-only database query on updated image confirmed one matching
+upload, status completed, no error, 63 extracted characters, correct
+reference code present. Direct plain-text question passed. Original
+image native-mode trace showed list_knowledge_bases query test returned
+empty list; model misinterpreted it. Exact upstream revision
+926f826eaef6179c092a936eede6c7363e425975 utils/tools.py
+is_file_context_enabled defaults to legacy or sessionless calls unless
+model capability overrides it; native browser mode provides file tools
+instead of automatic context injection by default. Legacy-mode PDF
+question passed on both images. No observed regression on this fixture;
+model/tool selection is plausible cause, not proven universal explanation.
+Retain existing default for capable agents; document legacy alternative
+for weak tool-calling models. No security settings relaxed. No standalone
+vector-query evidence, broad PDF corpus, OCR or transcription claim.
+
+Rollback passed with portable-backup-502r07sa, original configuration
+63f28685ba071e3b8b1e7ac04154ed4b547f928261fa37e2453779d08b4fc01f
+restored exactly. Reactivation passed with portable-backup-2b90gur8,
+updated configuration
+aeb55c3de009f35df2d58c2fbf8086d6831aceb48ab7f5f391ac5f389a0a4862
+restored exactly. Both report authenticated WebUI Execution, mounts,
+network/security and model inventory checks passed; all three healthy.
+Final deployment active with updated standard WebUI and previous image
+retained; five mappings unchanged, SELinux Enforcing. CPU scope, no
+host policy change. Operator confirms legacy PDF test still passes.
+No model-driven Execution call verified; defer to capable model test
+rather than requiring Qwen 0.5B native tool competence. Conversation
+persistence across the complete rollback cycle not separately confirmed.
+Native flattened image not qualified. M3.6 remains open; next review
+portable Execution security refresh and remaining package/lifecycle gates.
+No image deletion, publication or acceptance.
