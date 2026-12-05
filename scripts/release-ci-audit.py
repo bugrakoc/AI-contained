@@ -220,7 +220,10 @@ def audit(component):
         work = Path(tmp)
         syft, syft_info = install_scanner("syft",work)
         grype, grype_info = install_scanner("grype",work)
-        if "ollama_source" in record["plan"]:
+        flatten = os.environ.get("FLATTEN_WEBUI") == "true"
+        if flatten and (component != "webui" or record["plan"].get("experimental")):
+            raise ERROR("Flattening requires standard WebUI")
+        if "ollama_source" in record["plan"] or flatten:
             layout=work/"image-layout"
             # Podman permits --compress only with docker-dir, not oci-dir.
             run("podman","--remote=false","save","--format","oci-dir",
@@ -261,6 +264,46 @@ def audit(component):
         if artifacts.validate_record(record,builder.podman)!=(component,image):
             raise ERROR("Local image identity changed")
         write_json(evidence/"audit-summary.json",summary)
+        if flatten:
+            spec = importlib.util.spec_from_file_location("release_flatten",
+                Path(__file__).with_name("release-ci-flatten.py"))
+            experiment = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(experiment)
+            result = experiment.prepare(builder, record, work)
+            flat = result["flattened_image_id"]
+            flat_layout = work/"flattened-layout"
+            run("podman","--remote=false","save","--format","oci-dir",
+                "--output",str(flat_layout),flat)
+            flat_identity = verify_layout(flat_layout,flat)
+            if flat_identity["layers"] != 1:
+                raise ERROR("Flattened image must have exactly one layer")
+            def config_from(oci):
+                index = read_json(oci/"index.json")
+                def blob(descriptor):
+                    return read_json(oci/"blobs"/"sha256"/descriptor["digest"][7:])
+                return blob(blob(index["manifests"][0])["config"])
+            if experiment.comparable_config(config_from(layout)) != experiment.comparable_config(config_from(flat_layout)):
+                raise ERROR("Flattened OCI runtime config differs")
+            result["functional_smoke"] = experiment.smoke(flat, record["plan"])
+            result["original_archive"] = identity
+            result["flattened_archive"] = flat_identity
+            result["oci_config_equal_except_created_history_rootfs"] = True
+            flat_scopes = {}
+            for scope in ("squashed","all-layers"):
+                sbom = evidence/("flattened-"+scope+".syft.json")
+                report = evidence/("flattened-"+scope+".grype.json")
+                run(str(syft),"scan","oci-dir:"+str(flat_layout),"--scope",scope,
+                    "--output","syft-json="+str(sbom),env=env)
+                with report.open("x") as stream:
+                    subprocess.run((str(grype),"sbom:"+str(sbom),"--output","json"),
+                        env=env,stdin=subprocess.DEVNULL,stdout=stream,check=True,timeout=1200)
+                flat_scopes[scope] = summarize(read_json(sbom),read_json(report))
+            result["original_scopes"] = scopes
+            result["flattened_scopes"] = flat_scopes
+            if artifacts.validate_record(record,builder.podman)!=(component,image):
+                raise ERROR("Original build identity changed during experiment")
+            write_json(evidence/"flatten-experiment.json",result)
+            print(json.dumps(result,sort_keys=True),flush=True)
         write_json(evidence/"report-checksums.json",{p.name:sha(p) for p in sorted(evidence.iterdir())})
         print(json.dumps(summary,sort_keys=True),flush=True)
 

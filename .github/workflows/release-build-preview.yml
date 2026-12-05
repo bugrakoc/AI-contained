@@ -28,6 +28,12 @@ on:
         type: boolean
         default: false
 
+      flatten_webui:
+        description: 'Experimental single-layer WebUI distribution comparison (standard WebUI only)'
+        required: true
+        type: boolean
+        default: false
+
 permissions:
   contents: read
 
@@ -37,7 +43,7 @@ concurrency:
 
 jobs:
   build:
-    if: inputs.confirmation == 'REHEARSE' && (!inputs.webui_security || inputs.component == 'webui')
+    if: inputs.confirmation == 'REHEARSE' && (!inputs.webui_security || inputs.component == 'webui') && (!inputs.flatten_webui || (inputs.component == 'webui' && !inputs.webui_security && !inputs.lean_inference))
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -85,6 +91,7 @@ jobs:
       - name: Inventory and vulnerability assessment (no publication)
         env:
           COMPONENT: ${{ matrix.component }}
+          FLATTEN_WEBUI: ${{ inputs.flatten_webui }}
         shell: bash
         run: |
           set -euo pipefail

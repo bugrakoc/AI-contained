@@ -1358,3 +1358,28 @@ registry acquisition or publication clearance. Next evaluate
 distribution-layer reduction separately from the qualified build,
 retaining immutable standard artifact provenance. Requalify any
 different output identity. M3.6 remains open.
+
+## Experimental flattened WebUI distribution comparison (implementation)
+
+Add opt-in flatten_webui to the existing no-publication REHEARSE workflow.
+Select component webui, webui_security=false, lean_inference=false,
+flatten_webui=true. Normal builds, receipts, local installer and deployment
+are unchanged. On the disposable hosted runner, after the standard image
+and audit pass, build FROM the exact verified local ID with Podman
+--squash-all, no pulls, no network and no RUN instructions. Require a new
+ID and exactly one OCI layer; verify both OCI layouts, compare complete
+OCI config except creation time, history and rootfs. Compare visible
+filesystem paths, file bytes, ownership, mode, symlink targets, hardlink
+relationships, device numbers, xattrs and non-directory mtime to seconds
+using read-only observation in the rootless user namespace. Directory
+mtime, subsecond precision, atime, ctime and inode numbers are not compared.
+Repeat existing WebUI functional smoke against the new ID. Scan both
+images using the same pinned scanners and database, both scopes; retain
+separate reports and a derivation comparison, not a controlled build
+receipt or installation authorization. Compare package inventory and
+findings before deciding whether to adopt; scanner differences are not
+proof of improved runtime security. Source notices and licensing duties
+remain even if superseded bytes disappear. No image export artifact,
+registry write, host changes, native qualification or publication.
+Hosted compatibility, actual filesystem/config equality and scan results
+are pending. A failure leaves the existing standard recipe qualified.
