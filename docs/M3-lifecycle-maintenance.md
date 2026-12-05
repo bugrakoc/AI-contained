@@ -642,3 +642,14 @@ backup configuration", rather than failing on historical device identity.
 No image removed. Other four artifact protection reviews and an eligible
 positive removal remain unverified. Do not remove protected backups,
 package evidence or rollback images to manufacture eligibility.
+
+Follow-up native previews of the remaining four recorded Core images
+(older Execution b90444b00822959f88ce08a73b1e8c2ffbc3dad736ed6bca130df7a8c10e24fd,
+previous WebUI ea60616d2321ac43e1bc1f04ca36805c96e8c55dc0e0fbc41bb4f1494a5ed1d1,
+active WebUI 2d919b48e9d30a542870e281938cff1b2116bcca67e126bb8010caf287a40313,
+active Inference 3db2f8e6fed1cd8ba901e11c3097cd881d55f3db8d050d6502945ac93ba6f1ad)
+all refused with the expected protected-image message. All six recorded
+Core artifacts are protected; no eligible positive test target. Native
+negative safety gate complete, actual removal remains pending. Recommend
+using a genuinely eligible future artifact instead of building a throwaway
+image or removing backup/package protections. No deletion applied.
