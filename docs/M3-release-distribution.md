@@ -1509,3 +1509,60 @@ Fresh hosted Execution build/audit and native acquisition/build needed;
 previous scan does not qualify new output. No activation, publication,
 security clearance or host changes. If repository resolution differs
 again, stop and inspect rather than loosen verification.
+
+## Refreshed Execution hosted audit and native portable qualification — scoped pass (2026-12-05)
+
+Source fe53b6fceeb247c126b52226ed742edcba4bc54a; push regression
+47559331067 passed. Hosted rehearsal 47559556976, job 145797426745,
+passed 553 tests in 24.049s and completed build and both audit scopes.
+Native and hosted acquisition plan
+ d4adce884ca154c6132397ad69a923f18d616f7ff5295ced843fa179329f462b
+and offline plan
+ 80361d5af83c36eff073fcd848ce4807a839e7d13386ce6874d47220777cbca0
+match exactly; 348 archives, 386499059 bytes. Native output
+2186ede82f705a7343100efaa95b78404adbb6d41d44176863b97c3903e73358;
+hosted output fe0f9a8e46f032c9c8aa8c3d155ef9372555db00a4f1e427d2dec59e8135dc23,
+1849875261 local bytes, 649743872 OCI archive bytes, 13 layers, manifest
+sha256:034411ce64d2b34f95924558beb4183a836fd64f544bb2525c55f09c1aecaea6.
+Matching plans are not byte-identical image reproducibility.
+Runtime scope 525 packages, 58 critical, 817 high, 1452 medium;
+all-layers 532 packages, 58 critical, 817 high, 1458 medium.
+Both scopes zero known-fix critical/high matches, zero ignored matches;
+15 medium, 3 low and 2 negligible known-fix matches remain per scope.
+FFmpeg family 7.1.6 confirmed; package-level high/critical counts
+unchanged from prior 7.1.5 remediation audit. Findings may repeat across
+binary packages from one source; no claim of unique CVE counts or
+security clearance. Artifact 15949776796, 5301016 bytes, reported digest
+sha256:ac7f7a82bd7887b7fd4ae3033d0ce5478c167d99b0ba5269d2b72eb9fe49d488,
+expires 2026-12-12. Evidence from exact job logs and artifact metadata,
+not independently downloaded/rehashed full archive.
+https://github.com/bugrakoc/AI-contained/actions/runs/47559556976
+
+Native CPU VM: initial update passed (backup portable-backup-016oufwc).
+All nine FFmpeg and six base security package versions matched the
+reviewed lock via dpkg-query. Direct execution smoke passed Open Terminal
+0.18.8 metadata, NumPy/pandas/SciPy, Matplotlib chart, openpyxl workbook
+round-trip, DOCX creation, LibreOffice PDF conversion, Poppler extraction
+and rasterization, Tesseract eng+tur on synthetic Latin reference code,
+FFmpeg AAC encode/decode. Temporary outputs removed by test context.
+Not comprehensive format, Turkish OCR accuracy or agent-tool testing.
+Workspace proof at /home/user/workspace/m36-execution-8zsz_43v/proof.txt
+SHA-256 0926a28f9a40c136dd63127d3548e16e38567955b5ac3916fe06e4083a8ad4c7
+matched before and after update, rollback and reactivation; retain fixture.
+Rollback backup portable-backup-8d3rdjja restored original Execution
+b90444b00822959f88ce08a73b1e8c2ffbc3dad736ed6bca130df7a8c10e24fd
+and configuration aeb55c3de009f35df2d58c2fbf8086d6831aceb48ab7f5f391ac5f389a0a4862;
+FFmpeg 7.1.5 and OpenSSL 3.5.9 confirmed. Reactivation backup
+portable-backup-dglji0pw restored refreshed image and configuration
+06335376bbf246f41dd33c9d1acc87a7f220cc51501ba5116692d1bbaa2918c9
+exactly; FFmpeg 7.1.6 and OpenSSL 3.5.10 confirmed. Every transition
+reported authenticated WebUI Execution, security/network, mounts and
+inventory passed; all components healthy, all five volume mappings
+unchanged, no host policy change, SELinux Enforcing at final check.
+Inference and WebUI image selections unchanged (containers restarted).
+All three refreshed standard images now active on disposable CPU VM,
+original images retained. Scoped Execution qualification passed; no
+full model-driven agent test, migrated-host Core update, release
+licensing/provenance or registry clearance. Next portable package
+activation/rollback and remaining lifecycle gates; no more dependency
+experiments indicated. M3.6 remains open.
