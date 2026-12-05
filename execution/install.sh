@@ -34,7 +34,7 @@ local_apt=(
 if grep -q '^Remv ' /tmp/local-plan; then
     echo 'Unexpected removal in offline plan' >&2; exit 1
 fi
-sed -nE 's/^Inst ([^ ]+) \(([^ ]+) .*/\1=\2/p' /tmp/local-plan | sort > /tmp/local-resolved
+sed -nE 's/^Inst ([^ ]+) (\[[^]]+\] )?\(([^ ]+) .*/\1=\3/p' /tmp/local-plan | sort > /tmp/local-resolved
 diff -u apt.lock /tmp/local-resolved
 echo 'PASS offline APT plan matches reviewed lock'
 "${local_apt[@]}" -y install /bundle/debs/*.deb
