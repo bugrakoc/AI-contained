@@ -835,3 +835,46 @@ repeating native update/rollback for every dependency change. Do not
 change the qualified Inference recipe or historical Core receipts.
 Application startup/login, document workflows, relay integration and
 native rollback are still required. No deploy or publication.
+
+## Cumulative WebUI Python experiment (2026-12-05)
+
+Re-downloaded 15938960054 and independently verified ZIP digest and
+all listed internal report checksums. Of remaining 107 fixable
+high/critical matches, 23 are in five selected Python packages:
+PyJWT 2.13.0 -> 2.14.0 (7), Authlib 1.7.2 -> 1.9.1 (4),
+joserfc 1.7.4 -> 1.7.5 (1), cryptography 48.0.1 -> 50.0.1 (4),
+pypdf 6.21.2 -> 6.21.4 (7). Bounded fixes for recorded advisories,
+not necessarily latest or free of other findings.
+Exact wheel names and PyPI-published SHA-256 hashes reviewed at
+https://pypi.org/project/PyJWT/2.14.0/
+https://pypi.org/project/Authlib/1.9.1/
+https://pypi.org/project/joserfc/1.7.5/
+https://pypi.org/project/cryptography/50.0.1/
+https://pypi.org/project/pypdf/6.21.4/
+PyPI reports trusted publishing/provenance; independent attestation
+verification has not been performed.
+
+Pinned upstream source 926f826eaef6179c092a936eede6c7363e425975
+pyproject.toml and backend/requirements.txt explicitly pin old
+versions; these overrides are experimental, not upstream-qualified.
+Dockerfile installs locked requirements into system Python 3.12.
+PyAV is explicitly held at 14.0.1 due to upstream FIPS self-test
+failure (discussion 15720), Playwright pinned to match compose
+browser version, Torch <=2.9.1, PyArrow 20.0.0 for Pi compatibility.
+Do not blindly upgrade these, replace embedded Node or FFmpeg
+libraries, remove optional components, or suppress findings.
+
+Same hosted-only webui_security=true rehearsal now includes prior
+four-package OpenSSL refresh and five exact wheels. Binary-only,
+no dependency resolution, explicit PyPI, hash lock, exact wheel
+names, finite size budget. Offline build verifies wheel hashes again,
+old versions, exact five Python inventory replacements and no new
+pip check findings relative to upstream baseline. Existing conflicts,
+if any, reported, not declared accepted. Smoke covers exact versions,
+relay/OAuth imports, HS256/RS256 token round trip, rejection of wrong
+key/expired token, JOSE, AES-GCM, Fernet and AES encrypted PDF round
+trip. Does not prove actual application auth, document loading, OAuth
+provider integration or native lifecycle. Record both system and
+cryptography OpenSSL versions. Expected remaining 84 fixable
+high/critical if no new findings (not yet measured).
+No installer changes, publication or deployment.

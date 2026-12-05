@@ -23,7 +23,7 @@ on:
         default: false
 
       webui_security:
-        description: 'Experimental four-package WebUI OpenSSL refresh (select webui only)'
+        description: 'Experimental cumulative WebUI OpenSSL and Python refresh (select webui only)'
         required: true
         type: boolean
         default: false

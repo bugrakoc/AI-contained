@@ -23,6 +23,8 @@ class WebUISecurityExperimentTests(unittest.TestCase):
         self.assertEqual(plan["base"]["reference"], core_build.PINS["webui"])
         self.assertEqual(set(plan["security"]["packages"]), set(m.NAMES))
         self.assertEqual(len(plan["security"]["archives"]), 4)
+        self.assertEqual(len(plan["python_security"]["wheels"]), 5)
+        self.assertIn(b"python -I /bundle/python-security.py install", context["Containerfile"])
         self.assertIn(b"RUN /bin/sh /bundle/install.sh", context["Containerfile"])
         self.assertEqual(plan["network"], "none")
         self.assertEqual(plan["pull"], "never")
@@ -37,6 +39,20 @@ class WebUISecurityExperimentTests(unittest.TestCase):
         for bad in (lock+lock, b"\n".join(lock.splitlines()[:-1])+b"\n"):
             with self.assertRaises(m.ERROR):
                 m.security_plan(dict(files, **{"archives.sha256":bad}))
+
+    def test_python_lock_and_inventory(self):
+        _, _, files = m.prepare(self.inspect)
+        raw = files["python-requirements.txt"]
+        review = m.python_security.plan(raw)
+        for bad in (raw+raw, raw.replace(b"1.9.1",b"1.9.2"), b"\n".join(raw.splitlines()[:-1])+b"\n"):
+            with self.assertRaises(ValueError):
+                m.python_security.plan(bad)
+        before = dict(review["old"], unrelated="1")
+        after = dict(before, **review["new"])
+        m.python_security.check_delta(before, after, review)
+        for bad in (dict(after, unrelated="2"), dict(after, extra="1"), before):
+            with self.assertRaises(ValueError):
+                m.python_security.check_delta(before, bad, review)
 
 
 if __name__ == "__main__":

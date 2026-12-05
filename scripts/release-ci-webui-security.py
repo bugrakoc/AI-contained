@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-"""Hosted-only WebUI OpenSSL remediation experiment; never deploy or publish."""
+"""Hosted-only cumulative WebUI security remediation experiment; never deploy or publish."""
 import importlib.util
 import json
 import os
@@ -22,7 +22,13 @@ NAMES = ("libssl-dev", "libssl3t64", "openssl", "openssl-provider-legacy")
 LIMIT = 16 * 1024**2
 INPUTS = {"archives.sha256": "core/webui-security.sha256",
           "acquire.sh": "core/webui-security-acquire.sh",
-          "install.sh": "core/webui-security-install.sh"}
+          "install.sh": "core/webui-security-install.sh",
+          "python-requirements.txt": "core/webui-python-security.txt",
+          "python-security.py": "core/webui-python-security.py"}
+
+python_spec = importlib.util.spec_from_file_location("webui_python_security", preview.ROOT / INPUTS["python-security.py"])
+python_security = importlib.util.module_from_spec(python_spec)
+python_spec.loader.exec_module(python_security)
 
 
 def security_plan(files):
@@ -46,10 +52,11 @@ def prepare(inspect):
     if context["Containerfile"].count(marker) != 1:
         raise ERROR("Unexpected WebUI base recipe")
     context["Containerfile"] = context["Containerfile"].replace(
-        marker, marker + b"USER 0:0\nRUN /bin/sh /bundle/install.sh\n")
+        marker, marker + b"USER 0:0\nRUN /bin/sh /bundle/install.sh && python -I /bundle/python-security.py install\n")
     plan.pop("candidate")
     plan.pop("plan_sha256")
-    plan.update(experimental=True, security=security_plan(files))
+    plan.update(experimental=True, security=security_plan(files),
+                python_security=python_security.plan(files["python-requirements.txt"]))
     plan["inputs"].update({path: preview.digest(files[key]) for key, path in INPUTS.items()})
     plan["inputs"]["scripts/release-ci-webui-security.py"] = preview.digest(Path(__file__).read_bytes())
     plan["context"] = {k: preview.digest(v) for k, v in context.items()}
@@ -60,7 +67,7 @@ def prepare(inspect):
 
 def verify_bundle(bundle, plan):
     execution_build.directory(bundle)
-    if {p.name for p in bundle.iterdir()} != {*INPUTS, "debs"}:
+    if {p.name for p in bundle.iterdir()} != {*INPUTS, "debs", "wheels"}:
         raise ERROR("Unexpected WebUI bundle layout")
     for name, path in INPUTS.items():
         if preview.digest(execution_build.regular(bundle / name, 1024**2)) != plan["inputs"][path]:
@@ -76,6 +83,7 @@ def verify_bundle(bundle, plan):
         if digest != expected:
             raise ERROR("WebUI archive digest differs")
         total += size
+    python_security.verify(bundle, plan["python_security"])
 
 
 def main():
@@ -92,13 +100,14 @@ def main():
         bundle = root / "bundle"
         bundle.mkdir(mode=0o755)
         (bundle / "debs").mkdir(mode=0o755)
+        (bundle / "wheels").mkdir(mode=0o755)
         for name, data in files.items():
             (bundle / name).write_bytes(data)
         builder.execute_reviewed("run", "--rm", "--pull=never", "--user", "0:0",
             "--network=pasta", "--security-opt=no-new-privileges", "--http-proxy=false",
             "--env-host=false", "--image-volume=ignore", "--memory=2g", "--memory-swap=2g",
             "--pids-limit=128", "--volume", str(bundle)+":/bundle:rw,Z", "--entrypoint", "/bin/sh",
-            plan["base"]["id"], "-c", "/bin/sh /bundle/acquire.sh && chown -hR 0:0 /bundle")
+            plan["base"]["id"], "-c", "/bin/sh /bundle/acquire.sh && python -I /bundle/python-security.py acquire && chown -hR 0:0 /bundle")
         verify_bundle(bundle, plan)
         if prepare(inspect) != (plan, context, files) or builder.exists(plan["candidate"]):
             raise ERROR("WebUI plan changed during acquisition")
@@ -127,20 +136,70 @@ def main():
     evidence = Path(os.environ["RUNNER_TEMP"])/"ai-contained-release-audit"
     evidence.mkdir(mode=0o700)
     (evidence/"build-record.json").write_text(json.dumps(record, sort_keys=True)+"\n")
-    probe = """import ssl, subprocess, sys
-for name in sys.argv[2:]:
+    probe = """import ssl, subprocess, sys, io, time, json
+from importlib.metadata import version
+for name in sys.argv[2:6]:
     assert subprocess.check_output(['dpkg-query','-W','-f=${Version}',name],text=True)==sys.argv[1]
+for name, expected in json.loads(sys.argv[6]).items():
+    assert version(name)==expected
 import aiohttp, uvicorn, yarl, multidict
+import jwt
+from authlib.integrations.starlette_client import OAuth, StarletteOAuth2App
+from authlib.oidc.core import UserInfo
+from joserfc import jwt as jose_jwt
+from joserfc.jwk import OctKey
+from joserfc.jws import JWSRegistry
+from cryptography.fernet import Fernet
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.backends.openssl.backend import backend
+from pypdf import PdfReader, PdfWriter
+secret=b'x'*32
+claims={'sub':'test','exp':int(time.time())+60}
+token=jwt.encode(claims, secret, algorithm='HS256')
+assert jwt.decode(token, secret, algorithms=['HS256'])==claims
+try:
+    jwt.decode(token, b'y'*32, algorithms=['HS256'])
+except jwt.InvalidSignatureError:
+    pass
+else:
+    raise AssertionError('Wrong signing key accepted')
+expired=jwt.encode({'sub':'test','exp':int(time.time())-60},secret,algorithm='HS256')
+try:
+    jwt.decode(expired,secret,algorithms=['HS256'])
+except jwt.ExpiredSignatureError:
+    pass
+else:
+    raise AssertionError('Expired token accepted')
+key=rsa.generate_private_key(public_exponent=65537,key_size=2048)
+assert jwt.decode(jwt.encode(claims,key,algorithm='RS256'),key.public_key(),algorithms=['RS256'])==claims
+octkey=OctKey.import_key(secret)
+assert jose_jwt.decode(jose_jwt.encode({'alg':'HS256'},claims,octkey),octkey).claims==claims
+f=Fernet(Fernet.generate_key())
+assert f.decrypt(f.encrypt(b'test'))==b'test'
+aes=AESGCM(AESGCM.generate_key(bit_length=256))
+assert aes.decrypt(b'1'*12,aes.encrypt(b'1'*12,b'test',None),None)==b'test'
+w=PdfWriter()
+w.add_blank_page(width=100,height=100)
+w.encrypt('test-password',algorithm='AES-256')
+buffer=io.BytesIO()
+w.write(buffer)
+buffer.seek(0)
+reader=PdfReader(buffer)
+assert reader.is_encrypted and reader.decrypt('test-password') and len(reader.pages)==1
 print(ssl.OPENSSL_VERSION)
-print('PASS exact OpenSSL package versions and relay imports')
+print(backend.openssl_version_text())
+print('PASS exact OpenSSL and Python versions, relay imports, JWT, JOSE, AES, Fernet and encrypted PDF smoke')
 """
     output = builder.podman("run", "--rm", "--pull=never", "--network=none", "--read-only",
         "--cap-drop=all", "--security-opt=no-new-privileges", "--http-proxy=false", "--env-host=false",
         "--image-volume=ignore", "--memory=2g", "--memory-swap=2g", "--pids-limit=128",
-        "--entrypoint", "python", image, "-I", "-c", probe, VERSION, *NAMES)
+        "--entrypoint", "python", image, "-I", "-c", probe, VERSION, *NAMES,
+        json.dumps(plan["python_security"]["new"], sort_keys=True))
     print(output, flush=True)
     (evidence/"webui-security-smoke.json").write_text(json.dumps({
-        "exact_debian_versions": True, "relay_imports": True, "application_startup_tested": False,
+        "exact_debian_versions": True, "exact_python_versions": True, "relay_imports": True,
+        "jwt_jose_crypto_pdf_smoke": True, "application_startup_tested": False,
         "published": False, "output": output}, sort_keys=True)+"\n")
     print(json.dumps({"operation": "webui-security-experiment", "source_commit": source,
         "image_id": image, "image_size_bytes": int(builder.podman(
