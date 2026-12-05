@@ -1099,3 +1099,61 @@ remain deferred for compatibility/applicability review, not accepted
 exceptions. Preserve the passed candidate as a checkpoint. No
 standard builder promotion, deployment, publication, or full
 application authentication/document/lifecycle qualification yet.
+
+## Fourth cumulative WebUI experiment: official multimedia wheels (2026-12-05)
+
+Downloaded audit artifact 15940803599, SHA-256 matches recorded
+0bf06c341529ebfb60376f6abc21bb95edff948d8c0109d8f15c5fb227142913;
+all internal report checksums passed. Exact runtime findings still
+65 fixable high/critical: PyAV FFmpeg 7.1 32, OpenCV FFmpeg 8.0.1
+28, other Python 5. Of the 60 multimedia matches, 26 (13 per
+binary including two critical each) explicitly list 9.1 as the fix.
+A 9.0.2 update is a partial remediation, not full clearance.
+Version-based match validity and reachability remain separate.
+
+Latest stable PyAV v19.0.2 (2026-10-21) exact tag's
+scripts/ffmpeg-latest.json selects pyav-ffmpeg 9.0.2-1.
+The newer upstream vendor-only 9.1-2 release (2026-12-04) does
+not establish an available stable PyAV wheel with that runtime.
+OpenCV-Python tag 95 (2026-11-17) release explicitly bumps FFmpeg
+to 9.0.2. Headless Python wheel 5.1.0.95 requires numpy>=2 for
+Python>=3.9; current numpy 2.5.4. Exact PyPI CPython amd64 wheels:
+av-19.0.2-cp312-abi3-manylinux_2_28_x86_64.whl (35.0 MB),
+opencv_python_headless-5.1.0.95-cp37-abi3-manylinux_2_28_x86_64.whl
+(63.7 MB). Neither has PyPI publisher provenance; pins verified
+against published checksums, not independent signature attestation.
+https://github.com/PyAV-Org/PyAV/blob/v19.0.2/scripts/ffmpeg-latest.json
+https://github.com/opencv/opencv-python/releases/tag/95
+https://pypi.org/project/av/19.0.2/
+https://pypi.org/project/opencv-python-headless/5.1.0.95/
+
+Upstream Open WebUI deliberately holds av 14.0.1 for FIPS self-test
+compatibility (discussion 15720 and issue 15882). This is an
+experimental override for ordinary rootless Fedora CPU containers,
+NOT FIPS qualification; do not disable FIPS or change host security.
+Both updates cross major versions. Maintain exact wheel inventory,
+offline install, no new dependency conflicts. Thirteen wheels
+(eleven replacements, two additions); 224 MiB finite bundle budget.
+Existing standard builder, prior successful commit 5076956, and
+all deployed images untouched. No custom FFmpeg build or substitution.
+
+Add actual multimedia probes to the existing network-disabled smoke:
+verify PyAV FFmpeg 9.0.2 and libavcodec major 63, inspect OpenCV
+FFmpeg backend build info and verify libavcodec major 63; actual
+faster-whisper decode_audio PCM 8kHz -> float32 16kHz with nonzero
+signal; OpenCV PNG encode/decode, grayscale, resize and contour
+preprocessing, RapidOCR import; independently generated five-frame
+MPEG-4 MP4 fixture (system ffmpeg), decode through both PyAV and
+OpenCV CAP_FFMPEG, verify frame count, dimensions and red channel.
+Bounded writable temporary scratch only; no host mounts or internet.
+All previous crypto, HTML and cached embedding checks retained.
+Not actual Whisper transcription, RapidOCR inference, FIPS, broad
+codec compatibility or full WebUI startup; native functional
+qualification required. Expected remaining findings not claimed
+until scanned. Do not pursue a custom 9.1 wheel or repeatedly
+chase patch versions absent sufficient justification.
+
+Five other fixable Python findings remain pending. No risk acceptance,
+scanner suppression, standard builder promotion, deployment,
+registry publication or licensing clearance. Run the existing
+webui_security=true hosted-only workflow on new main.

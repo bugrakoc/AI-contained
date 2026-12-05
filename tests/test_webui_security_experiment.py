@@ -23,7 +23,7 @@ class WebUISecurityExperimentTests(unittest.TestCase):
         self.assertEqual(plan["base"]["reference"], core_build.PINS["webui"])
         self.assertEqual(set(plan["security"]["packages"]), set(m.NAMES))
         self.assertEqual(len(plan["security"]["archives"]), 4)
-        self.assertEqual(len(plan["python_security"]["wheels"]), 11)
+        self.assertEqual(len(plan["python_security"]["wheels"]), 13)
         self.assertIn(b"python -I /bundle/python-security.py install", context["Containerfile"])
         self.assertIn(b"RUN /bin/sh /bundle/install.sh", context["Containerfile"])
         self.assertEqual(plan["network"], "none")

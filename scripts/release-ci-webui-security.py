@@ -221,10 +221,72 @@ for env_name in ('RAG_EMBEDDING_MODEL', 'AUXILIARY_EMBEDDING_MODEL'):
     assert np.isfinite(vectors).all() and np.linalg.norm(vectors, axis=1).min() > 0
     print('PASS cached CPU embedding', model_name, vectors.shape)
     del model, vectors
+
+# Ordinary CPU deployment smoke only; never modify FIPS or host policy.
+import av, cv2, tempfile, wave
+from faster_whisper.audio import decode_audio
+from rapidocr import RapidOCR
+print('PyAV bundled FFmpeg:', av.ffmpeg_version_info, av.library_versions, flush=True)
+assert av.ffmpeg_version_info.startswith('9.0.2')
+assert av.library_versions['libavcodec'][0] == 63
+info = cv2.getBuildInformation()
+print(info[info.find('Video I/O:'):info.find('Video I/O:')+1300], flush=True)
+codec_line = next(line for line in info.splitlines() if line.strip().startswith('avcodec:'))
+assert '63.' in codec_line and 'YES' in codec_line
+# Real application audio decoder: mono 8 kHz PCM to float32 16 kHz.
+source = io.BytesIO()
+samples = (np.sin(np.arange(8000) * (2*np.pi*440/8000))*12000).astype('<i2')
+with wave.open(source, 'wb') as writer:
+    writer.setnchannels(1)
+    writer.setsampwidth(2)
+    writer.setframerate(8000)
+    writer.writeframes(samples.tobytes())
+source.seek(0)
+decoded = decode_audio(source, sampling_rate=16000)
+assert decoded.dtype == np.float32 and abs(decoded.size-16000) <= 32
+assert np.isfinite(decoded).all() and np.max(np.abs(decoded)) > 0.2
+print('PASS faster-whisper PyAV audio decode and resample', flush=True)
+# Native OpenCV image operations used by OCR preprocessing.
+image = np.zeros((96, 128, 3), dtype=np.uint8)
+cv2.rectangle(image, (10, 10), (70, 60), (255,255,255), -1)
+ok, encoded = cv2.imencode('.png', image)
+assert ok and np.array_equal(cv2.imdecode(encoded, cv2.IMREAD_COLOR), image)
+gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+assert cv2.resize(gray, (64,48)).shape == (48,64)
+contours, _ = cv2.findContours(gray, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+assert len(contours) == 1 and cv2.contourArea(contours[0]) > 2000
+print('PASS OpenCV image round trip and OCR preprocessing; RapidOCR import', flush=True)
+# Independent synthetic media fixture via the unchanged system FFmpeg.
+with tempfile.TemporaryDirectory(prefix='webui-media-') as directory:
+    path = str(Path(directory)/'fixture.mp4')
+    subprocess.run(['ffmpeg','-hide_banner','-loglevel','error','-nostdin',
+                    '-f','lavfi','-i','color=c=red:s=128x96:r=5:d=1',
+                    '-c:v','mpeg4','-pix_fmt','yuv420p','-threads','1',path],
+                   check=True, timeout=30)
+    with av.open(path, mode='r') as container:
+        frames = [f.to_ndarray(format='rgb24') for f in container.decode(video=0)]
+    assert len(frames)==5 and all(f.shape==(96,128,3) for f in frames)
+    assert frames[0][:,:,0].mean() > 180 and frames[0][:,:,2].mean() < 40
+    capture = cv2.VideoCapture(path, cv2.CAP_FFMPEG)
+    try:
+        assert capture.isOpened() and capture.getBackendName()=='FFMPEG'
+        frames = []
+        while True:
+            ok, frame = capture.read()
+            if not ok:
+                break
+            frames.append(frame)
+            assert len(frames) <= 5
+        assert len(frames)==5 and all(f.shape==(96,128,3) for f in frames)
+        assert frames[0][:,:,2].mean() > 180 and frames[0][:,:,0].mean() < 40
+    finally:
+        capture.release()
+print('PASS independent local MP4 decoding through PyAV and OpenCV FFmpeg backend', flush=True)
 """
     output = builder.podman("run", "--rm", "--pull=never", "--network=none", "--read-only",
         "--cap-drop=all", "--security-opt=no-new-privileges", "--http-proxy=false", "--env-host=false",
         "--image-volume=ignore", "--memory=6g", "--memory-swap=6g", "--pids-limit=256",
+        "--tmpfs", "/tmp:rw,nosuid,nodev,noexec,size=128m",
         "--env", "HF_HUB_OFFLINE=1", "--env", "TRANSFORMERS_OFFLINE=1",
         "--env", "HF_HUB_DISABLE_TELEMETRY=1", "--env", "OMP_NUM_THREADS=2",
         "--env", "MKL_NUM_THREADS=2", "--env", "TOKENIZERS_PARALLELISM=false",
@@ -235,6 +297,8 @@ for env_name in ('RAG_EMBEDDING_MODEL', 'AUXILIARY_EMBEDDING_MODEL'):
         "exact_debian_versions": True, "exact_python_versions": True, "relay_imports": True,
         "jwt_jose_crypto_pdf_smoke": True, "node_driver_handshake": True,
         "local_html_partition": True, "spacy_model_preinstalled": True, "cached_cpu_embeddings": True,
+        "multimedia_decode_smoke": True, "opencv_preprocessing_smoke": True,
+        "fips_tested": False, "whisper_transcription_tested": False, "rapidocr_inference_tested": False,
         "browser_launch_tested": False, "application_startup_tested": False,
         "published": False, "output": output}, sort_keys=True)+"\n")
     print(json.dumps({"operation": "webui-security-experiment", "source_commit": source,
