@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Routine maintenance of the accepted local M3 installation.
 
-Containers are replaceable. Only the Execution Image directive and one
-previous-image comment may change. Data, secrets, other images and
-migration records are never rewritten. No recovery journal or auto-resume.
+Containers are replaceable. Only reviewed component Image directives and
+their previous-image comments may change, or reviewed restore mappings.
+Data, secrets and migration records are never rewritten. No recovery
+journal or auto-resume.
 """
 import os
 from pathlib import Path
@@ -23,40 +24,77 @@ from lifecycle import package_operations as ops, preview, install_checks, adopti
 Error = cfg.Error
 EXEC = "containers/systemd/ai-contained-execution.container"
 MARK = b"# AI-contained previous Execution image: "
+CORE = {component: "containers/systemd/ai-contained-" + component + ".container"
+        for component in ("inference", "webui")}
 IMAGE = re.compile(rb"(?m)^Image=(sha256:)?([0-9a-f]{64})$")
 
 
-def execution_source(original, image, previous=None):
+def marker(component):
+    if component not in ("execution", *CORE):
+        raise Error("Unknown image component")
+    return b"# AI-contained previous " + component.capitalize().encode() + b" image: "
+
+
+def component_source(original, image, previous=None, *, component):
     """Only replace an immutable image directive; keep all runtime policy."""
+    mark = marker(component)
     if not reg.valid_digest(image) or (previous is not None and
             (not reg.valid_digest(previous) or previous == image)):
-        raise Error("Invalid Execution image selection")
+        raise Error("Invalid component image selection")
     data, mode = pub.unpack(original)
-    if len(IMAGE.findall(data)) != 1 or MARK in data or not data.endswith(b"\n"):
-        raise Error("Unexpected accepted Execution source")
+    if len(IMAGE.findall(data)) != 1 or mark in data or not data.endswith(b"\n"):
+        raise Error("Unexpected accepted component source")
     updated = IMAGE.sub(lambda m: b"Image=" + (m[1] or b"") + image.encode(), data)
     if previous is not None:
-        updated += MARK + previous.encode() + b"\n"
+        updated += mark + previous.encode() + b"\n"
     return pub.record(updated, mode)
 
 
-def selection(original, current):
+def component_selection(original, current, *, component):
+    mark = marker(component)
     if current is None:
-        raise Error("Execution source missing")
+        raise Error("Component source missing")
     data, _ = pub.unpack(current)
     match = IMAGE.findall(data)
     if len(match) != 1:
-        raise Error("Execution image directive missing or ambiguous")
+        raise Error("Component image directive missing or ambiguous")
     image = match[0][1].decode()
     previous = None
-    if MARK in data:
+    if mark in data:
         tail = data.splitlines()[-1]
-        if not tail.startswith(MARK):
+        if not tail.startswith(mark):
             raise Error("Unexpected previous-image metadata")
-        previous = tail[len(MARK):].decode()
-    if execution_source(original, image, previous) != current:
-        raise Error("Execution configuration differs beyond the reviewed image selection")
+        previous = tail[len(mark):].decode()
+    if component_source(original, image, previous, component=component) != current:
+        raise Error("Component configuration differs beyond reviewed image selection")
     return image, previous
+
+
+def execution_source(original, image, previous=None):
+    return component_source(original, image, previous, component="execution")
+
+
+def selection(original, current):
+    return component_selection(original, current, component="execution")
+
+
+def core_selections(plan, context, actual, volumes):
+    original = remapped_sources(context["manifest"]["after"], plan["source_volumes"], volumes)
+    return {component: component_selection(original[rel], actual[rel], component=component)
+            for component, rel in CORE.items()}
+
+
+def verify_core_image(registry, plan, component, image, podman):
+    if component not in CORE or not reg.valid_digest(image):
+        raise Error("Invalid Core image selection")
+    if image == plan["candidate_images"][component]:
+        # The immutable accepted migration image is already bound to the
+        # retained migration evidence; do not require a new artifact receipt.
+        if preview.normalize_id(podman("image", "inspect", "--format", "{{.Id}}", image)) != image:
+            raise Error("Retained migration Core image missing")
+    else:
+        from lifecycle import artifacts
+        artifacts.read(registry.root.parent.parent, image, component, podman)
 
 
 def effective_volumes(plan, actual):
@@ -98,8 +136,11 @@ def validate_config(registry, plan, context, actual):
         from lifecycle import manual_restore
         manual_restore.validate_mapping(registry.root.parent, plan, context, volumes)
     original = remapped_sources(original, plan["source_volumes"], volumes)
-    if any(actual[rel] != original[rel] for rel in pub.PATHS if rel != EXEC):
-        raise Error("Deployment sources differ outside Execution image selection")
+    if any(actual[rel] != original[rel] for rel in pub.PATHS
+           if rel not in {EXEC, *CORE.values()}):
+        raise Error("Deployment sources differ outside reviewed image selection")
+    for component, rel in CORE.items():
+        component_selection(original[rel], actual[rel], component=component)
     return selection(original[EXEC], actual[EXEC])
 
 
@@ -196,7 +237,14 @@ def check_prerequisites(context, operation, podman, system_query):
                     (", ".join(failed) if failed else "; ".join(blockers)))
 
 
-def review(config, registry, operation, slot, cache_root, query, podman, system_query):
+def review(config, registry, operation, slot, cache_root, query, podman, system_query,
+           *, component="execution", update_image=None):
+    if component not in ("execution", *CORE):
+        raise Error("Select an explicit component")
+    if operation == "update" and component not in CORE:
+        raise Error("Migrated Execution Core update requires separate package-base integration")
+    if component != "execution" and operation not in ("update", "rollback-image"):
+        raise Error("Component selection applies only to image maintenance")
     plan, context, actual, image, previous = baseline(config, registry)
     role = guard.verify(config)
     if role not in ("new", None):
@@ -212,17 +260,39 @@ def review(config, registry, operation, slot, cache_root, query, podman, system_
     if not set(volumes.values()) <= quiet.names(podman("volume", "ls", "--format", "{{.Name}}")):
         raise Error("Retained volume identities missing")
     base = plan["candidate_images"]["execution"]
+    core = core_selections(plan, context, actual, volumes)
     images = dict(plan["candidate_images"], execution=image)
-    for component in ("inference", "webui"):
-        if preview.normalize_id(podman("image", "inspect", "--format", "{{.Id}}", images[component])) != images[component]:
-            raise Error("Retained Core image missing")
+    images.update({name: pair[0] for name, pair in core.items()})
+    previous_images = dict(execution=previous, **{name: pair[1] for name, pair in core.items()})
+    for name in CORE:
+        verify_core_image(registry, plan, name, images[name], podman)
     state = unit_snapshot(config, query, podman, actual, role, images)
-    fallback = operation == "rollback-image" or (operation == "activate" and slot == "base")
+    fallback = (operation == "rollback-image" and component == "execution"
+                or (operation == "activate" and slot == "base"))
     if not fallback or state != "stopped":
         selected_image(podman, image, base)
     target, prior, smoke = image, previous, None
     target_volumes, restore_record = volumes, None
-    if operation == "activate":
+    target_images, next_previous_images = dict(images), dict(previous_images)
+    core_switch = component in CORE
+    if core_switch:
+        if state == "degraded":
+            raise Error("Stop or repair degraded deployment before Core image switching")
+        original = plan["candidate_images"][component]
+        if operation == "update":
+            chosen = update_image
+            next_previous = None if chosen == original else images[component]
+            if chosen == images[component] and not (chosen == original and previous_images[component] is not None):
+                raise Error("Image already selected")
+        else:
+            chosen = previous_images[component] or original
+            next_previous = None
+            if chosen == images[component]:
+                raise Error("No previous Core image to restore")
+        verify_core_image(registry, plan, component, chosen, podman)
+        target_images[component] = chosen
+        next_previous_images[component] = next_previous
+    elif operation == "activate":
         if state == "degraded":
             raise Error("Stop or repair degraded deployment before activation")
         if state == "stopped" and image != base and slot != "base":
@@ -254,7 +324,12 @@ def review(config, registry, operation, slot, cache_root, query, podman, system_
     elif operation not in ("stop", "repair", "backup"):
         raise Error("Unsupported maintenance operation")
     selected_image(podman, target, base)
+    target_images["execution"] = target
+    next_previous_images["execution"] = prior
     return ops.seal({"schema": 1, "operation": operation, "transaction": reg.reference(plan),
+                     "component": component, "images": images, "previous_images": previous_images,
+                     "target_images": target_images, "target_previous_images": next_previous_images,
+                     "backup_before_switch": core_switch,
                      "deployment_state": state, "permitted_role": role, "current_image": image,
                      "previous_image": previous, "target_image": target, "next_previous_image": prior,
                      "volumes": volumes, "target_volumes": target_volumes,
@@ -262,7 +337,7 @@ def review(config, registry, operation, slot, cache_root, query, podman, system_
                      "configuration_sha256": core_build.canonical(actual),
                      "candidate_smoke": smoke, "network_downloads": False,
                      "persistent_data_deletion": False, "starts_deployment": operation not in ("stop", "backup"),
-                     "backup_scope": list(vol.KEYS) if operation == "backup" else []})
+                     "backup_scope": list(vol.KEYS) if operation == "backup" or core_switch else []})
 
 
 def create_backup(root, plan, context, actual, images, podman, stopped, *, volumes=None):
@@ -292,12 +367,14 @@ def create_backup(root, plan, context, actual, images, podman, stopped, *, volum
 def run(config, registry, operation, slot, cache_root, query, podman, system_query,
         exists, host_check, ask, show, *, apply=False, interactive=False,
         lock=diagnostic.lock_runtime, manager_factory=policy.Manager,
-        verify_policy=policy.verify, validate_runtime=runtime.validate):
+        verify_policy=policy.verify, validate_runtime=runtime.validate,
+        component="execution", update_image=None):
     if apply and not interactive:
         raise Error("Interactive operator approval required")
     def current():
         host_check()
-        return review(config, registry, operation, slot, cache_root, query, podman, system_query)
+        return review(config, registry, operation, slot, cache_root, query, podman, system_query,
+                      component=component, update_image=update_image)
     with lock():
         reviewed = current()
     if not apply:
@@ -310,10 +387,13 @@ def run(config, registry, operation, slot, cache_root, query, podman, system_que
         plan, context, actual, image, previous = baseline(config, registry)
         volumes = effective_volumes(plan, actual)
         target_volumes = reviewed.get("target_volumes", volumes)
-        original = remapped_sources(context["manifest"]["after"], plan["source_volumes"], target_volumes)[EXEC]
+        original = remapped_sources(context["manifest"]["after"], plan["source_volumes"], target_volumes)
         target = reviewed["target_image"]
         desired = remapped_sources(actual, volumes, target_volumes)
-        desired[EXEC] = execution_source(original, target, reviewed["next_previous_image"])
+        desired[EXEC] = execution_source(original[EXEC], target, reviewed["next_previous_image"])
+        for name, rel in CORE.items():
+            desired[rel] = component_source(original[rel], reviewed["target_images"][name],
+                                             reviewed["target_previous_images"][name], component=name)
         if reviewed["candidate_smoke"] is not None:
             if qualification.smoke(reviewed["candidate_smoke"], podman, exists, show):
                 raise Error("Disposable candidate smoke failed; deployment unchanged")
@@ -352,22 +432,29 @@ def run(config, registry, operation, slot, cache_root, query, podman, system_que
                 from lifecycle import manual_restore
                 manual_restore.verify_selection(registry.root.parent, plan, context, target_volumes,
                                                 reviewed["restore_record"], podman)
+            backup_path = None
+            if reviewed["backup_before_switch"]:
+                manager.command("daemon-reload")
+                if verify_policy(config, actual, query, check=stopped, allow_inactive_network=True).get("passed") is not True:
+                    raise Error("Current effective unit policy verification failed")
+                backup_path = create_backup(root, plan, context, actual,
+                                            reviewed["images"], podman, stopped, volumes=volumes)
+                if stopped() is not True or pub.inspect(config) != actual:
+                    raise Error("Deployment changed during backup")
             if desired != actual:
                 replace(actual, desired)
             # A fresh reload also handles an interrupted prior atomic selection.
             manager.command("daemon-reload")
             if verify_policy(config, desired, query, check=stopped, allow_inactive_network=True).get("passed") is not True:
                 raise Error("Effective unit policy verification failed")
-            backup_path = None
             if operation == "backup":
                 backup_path = create_backup(root, plan, context, actual,
-                    dict(plan["candidate_images"], execution=image), podman, stopped, volumes=volumes)
+                    reviewed["images"], podman, stopped, volumes=volumes)
             if manager.permit("new", stopped) is not True:
                 raise Error("New role permission not established")
             if operation not in ("stop", "backup"):
                 manager.command("start", tx.NEW[0])
-                images = dict(plan["candidate_images"], execution=target)
-                report = validate_runtime(config, root, "new", images, target_volumes,
+                report = validate_runtime(config, root, "new", reviewed["target_images"], target_volumes,
                     query, podman, {"approved_stopped_external_ids": ids},
                     protected_volumes=storage.protected_names(podman, plan), mode=context["mode"])
                 if report.get("passed") is not True or pub.inspect(config) != desired:
@@ -393,6 +480,8 @@ def run(config, registry, operation, slot, cache_root, query, podman, system_que
             raise
         show({"operation": operation, "outcome": "passed",
               "execution_image": target, "previous_image": reviewed["next_previous_image"],
+              "component": reviewed["component"], "images": reviewed["target_images"],
+              "previous_images": reviewed["target_previous_images"], "backup_path": backup_path,
               "deployment_state": "stopped" if operation in ("stop", "backup") else "active",
               "runtime": report, "volumes": target_volumes, "persistent_data_preserved": True,
               "host_policy_changed": False})

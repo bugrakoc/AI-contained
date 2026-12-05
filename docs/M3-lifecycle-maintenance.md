@@ -653,3 +653,29 @@ Core artifacts are protected; no eligible positive test target. Native
 negative safety gate complete, actual removal remains pending. Recommend
 using a genuinely eligible future artifact instead of building a throwaway
 image or removing backup/package protections. No deletion applied.
+
+### Migrated Core maintenance — first implementation checkpoint
+
+Reuse the accepted migration manifest, exact source publication, startup
+guards, storage checks, runtime validation and routine maintenance lock.
+Inference and WebUI can now be individually updated to an exact local
+recorded Core build and rolled back; verify original accepted immutable
+image or exact artifact receipt as applicable. Retain previous image
+selection in a single component-specific comment using the existing
+Execution selection pattern. No new manifest, migration transaction or
+journal. An explicit update to the original migration image clears the
+previous selection and restores exact original source bytes; historical
+migration rollback continues to require original mappings and sources.
+Core switches back up writable data before switching and verify the
+effective configuration before and after; any handled failure fences,
+stops and reverses only exact changed sources, without automatic
+fallback startup. Ordinary start/stop/repair, backup, restore selection
+and status account for selected Core images. No automatic host policy
+change, download, deletion or migration re-execution.
+
+This checkpoint intentionally covers Inference and WebUI only. Migrated
+Execution Core refresh requires separate package-base binding work;
+existing historical Execution package operations are unchanged.
+Migrated image removal remains unsupported. Native review and CI are
+pending. Do not apply an update on the migrated NVIDIA deployment until
+the exact local artifact and native preview have been reviewed.

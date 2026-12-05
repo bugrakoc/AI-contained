@@ -419,10 +419,8 @@ def main(argv=None):
                     image=getattr(args,"image",None),slot=getattr(args,"slot",None),
                     container_exists=lambda name: exists(run,"container",name),
                     apply=getattr(args,"apply",False),interactive=interactive)
-            if args.command in ("update", "remove-image"):
+            if args.command == "remove-image":
                 raise PreflightError("This command requires the portable installation manifest")
-            if args.command == "rollback-image" and args.component != "execution":
-                raise PreflightError("Migrated deployment supports Execution image rollback only")
         if args.command in ("uninstall", "reinstall"):
             from lifecycle import local_installation, migration_registry, package_operations
             base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
@@ -445,7 +443,7 @@ def main(argv=None):
                 lambda: host(run), lambda phrase: input("Type "+phrase+" to approve: "),
                 lambda data: print(json.dumps(data, indent=2, sort_keys=True), flush=True),
                 apply=args.apply, interactive=sys.stdin.isatty() and sys.stdout.isatty() and sys.stderr.isatty())
-        if args.command in ("start", "stop", "repair", "activate", "rollback-image", "backup", "select-restore"):
+        if args.command in ("start", "stop", "repair", "activate", "update", "rollback-image", "backup", "select-restore"):
             from lifecycle import maintenance, migration_registry, package_operations
             base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
             if not base.is_absolute():
@@ -457,7 +455,8 @@ def main(argv=None):
                 lambda name: exists(run, "container", name), lambda: host(run),
                 lambda phrase: input("Type "+phrase+" to approve: "),
                 lambda data: print(json.dumps(data, indent=2, sort_keys=True), flush=True),
-                apply=args.apply, interactive=sys.stdin.isatty() and sys.stdout.isatty() and sys.stderr.isatty())
+                apply=args.apply, interactive=sys.stdin.isatty() and sys.stdout.isatty() and sys.stderr.isatty(),
+                component=getattr(args, "component", "execution"), update_image=getattr(args, "image", None))
         if args.command in ("candidates", "qualify"):
             from lifecycle import candidate_review, migration_diagnostics, migration_registry, migration_status
             from lifecycle import package_operations
@@ -584,7 +583,7 @@ def main(argv=None):
                 elif transaction and transaction.get("activated") and not transaction.get("rolled_back") and "rollback" not in transaction:
                     try:
                         from lifecycle import maintenance
-                        accepted, _, actual, selected, previous = maintenance.baseline(config, registered)
+                        accepted, context, actual, selected, previous = maintenance.baseline(config, registered)
                         volumes = maintenance.effective_volumes(accepted, actual)
                         result["selected_live_volumes"] = volumes
                         baseline_selected = selected == accepted["candidate_images"]["execution"] and previous is None
@@ -593,10 +592,20 @@ def main(argv=None):
                         result["execution_selection"] = {"image_id": selected, "previous_image_id": previous,
                             "rollback_command": "rollback-image", "migration_rollback_is_separate": True,
                             "original_source_selected": baseline_selected}
+                        core = maintenance.core_selections(accepted, context, actual, volumes)
+                        result["core_image_selection"] = {name: {
+                            "image_id": pair[0], "previous_image_id": pair[1],
+                            "original_source_selected": pair == (accepted["candidate_images"][name], None)}
+                            for name, pair in core.items()}
                         if volumes != accepted["source_volumes"]:
                             result["next_action"] = "select-restore original"
                         elif not baseline_selected:
                             result["next_action"] = "rollback-image"
+                        else:
+                            for name, selected_core in result["core_image_selection"].items():
+                                if not selected_core["original_source_selected"]:
+                                    result["next_action"] = "rollback-image --component " + name
+                                    break
                     except Exception:
                         result["execution_selection"] = {"error": "Unable to verify selected configuration"}
                         result["single_healthy_deployment"] = False

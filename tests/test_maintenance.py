@@ -41,6 +41,17 @@ class SourceTests(unittest.TestCase):
             with self.assertRaises(m.Error):
                 m.execution_source(ORIGINAL, image, previous)
 
+    def test_core_source_preserves_policy_and_uses_component_specific_marker(self):
+        for component in m.CORE:
+            current=m.component_source(ORIGINAL,NEW,BASE,component=component)
+            self.assertEqual(m.component_selection(ORIGINAL,current,component=component),(NEW,BASE))
+            self.assertEqual(m.component_source(ORIGINAL,BASE,component=component),ORIGINAL)
+            with self.assertRaises(m.Error):
+                m.component_selection(ORIGINAL,current,component="execution")
+            changed=pub.record(current["content"].replace("Network=none","Network=host").encode(),0o600)
+            with self.assertRaises(m.Error):
+                m.component_selection(ORIGINAL,changed,component=component)
+
     def test_stopped_snapshot_rejects_legacy_or_queued_jobs(self):
         def query(*args):
             return "" if args[0] == "list-jobs" else "inactive"
@@ -142,7 +153,10 @@ class MaintenanceTests(unittest.TestCase):
     def setUp(self):
         self.config = Path("/fixture/config")
         self.registry = Mock(root=Path("/fixture/backups/migration-transactions"))
-        self.actual = {m.EXEC: ORIGINAL}
+        self.actual = {m.EXEC: ORIGINAL, **{
+            rel: m.component_source(ORIGINAL, image, component=name)
+            for name, rel, image in ((name, rel, "d"*64 if name == "inference" else "e"*64)
+                                     for name, rel in m.CORE.items())}}
         self.plan = {"candidate_images": {"execution": BASE, "inference": "d"*64, "webui": "e"*64},
                      "source_volumes": {"workspace": "existing-workspace"}}
         self.context = {"manifest": {"after": self.actual}, "approved_ids": [], "mode": "nvidia"}
@@ -161,12 +175,13 @@ class MaintenanceTests(unittest.TestCase):
         self.files = dict(self.actual)
         self.events = []
         def replace(path, raw, mode, data):
-            self.assertEqual(path, self.config / m.EXEC)
-            self.assertEqual(pub.unpack(self.files[m.EXEC]), (raw, mode))
-            self.files[m.EXEC] = pub.record(data, mode)
+            rel = str(path.relative_to(self.config))
+            self.assertIn(rel, (m.EXEC, *m.CORE.values()))
+            self.assertEqual(pub.unpack(self.files[rel]), (raw, mode))
+            self.files[rel] = pub.record(data, mode)
             self.events.append("replace")
         self.patches = [
-            patch.object(m, "review", side_effect=lambda *a: self.value),
+            patch.object(m, "review", side_effect=self.review_fixture),
             patch.object(m, "baseline", return_value=(self.plan, self.context, self.actual, BASE, None)),
             patch.object(m, "effective_volumes", return_value=self.plan["source_volumes"]),
             patch.object(m.pub, "inspect", side_effect=lambda _: dict(self.files)),
@@ -179,12 +194,26 @@ class MaintenanceTests(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
 
-    def run_m(self, operation="activate", apply=True, interactive=True):
+    def review_fixture(self, *args, **kwargs):
+        # Existing execution-only scenarios use the same full component maps
+        # emitted by real review(), without adding host observations.
+        row = {k:v for k,v in self.value.items() if k != "plan_sha256"}
+        images = dict(self.plan["candidate_images"], execution=row.get("current_image", BASE))
+        previous = dict.fromkeys(images)
+        targets = dict(images, execution=row.get("target_image", BASE))
+        next_previous = dict(previous, execution=row.get("next_previous_image"))
+        defaults = {"component":"execution","images":images,"previous_images":previous,
+                    "target_images":targets,"target_previous_images":next_previous,
+                    "backup_before_switch":False}
+        return ops.seal(dict(defaults, **row))
+
+    def run_m(self, operation="activate", apply=True, interactive=True, component="execution", update_image=None):
         return m.run(self.config, self.registry, operation, "fixture", Path("/fixture/cache"),
                      self.query, self.podman, Mock(), Mock(), self.host, self.ask, self.show,
                      apply=apply, interactive=interactive, lock=nullcontext,
                      manager_factory=lambda *a: self.manager,
-                     verify_policy=self.verify, validate_runtime=self.runtime)
+                     verify_policy=self.verify, validate_runtime=self.runtime,
+                     component=component, update_image=update_image)
 
     def test_preview_and_rejection_do_not_mutate(self):
         self.assertEqual(self.run_m(apply=False), 0)
@@ -238,7 +267,7 @@ class MaintenanceTests(unittest.TestCase):
         self.assertEqual(starts, [("start", tx.NEW[0])])
 
     def test_rollback_restores_exact_original_source(self):
-        selected = {m.EXEC: m.execution_source(ORIGINAL, NEW, BASE)}
+        selected = dict(self.actual, **{m.EXEC: m.execution_source(ORIGINAL, NEW, BASE)})
         self.files = dict(selected)
         m.baseline.return_value = self.plan, self.context, selected, NEW, BASE
         self.value = ops.seal({"operation": "rollback-image", "target_image": BASE,
@@ -270,6 +299,30 @@ class MaintenanceTests(unittest.TestCase):
             self.podman.return_value = PREVIOUS
             with self.assertRaises(m.Error):
                 m.package_image(self.config, self.registry, observed, BASE, self.podman)
+
+    def test_core_switch_backs_up_and_changes_only_selected_source(self):
+        images = self.plan["candidate_images"]
+        target = dict(images, inference=NEW)
+        self.value = ops.seal({"operation":"update","component":"inference",
+            "target_image":BASE,"current_image":BASE,"next_previous_image":None,
+            "deployment_state":"active","candidate_smoke":None,"images":images,
+            "target_images":target,"target_previous_images":dict.fromkeys(images) | {"inference":images["inference"]},
+            "backup_before_switch":True})
+        def backup(*args, **kwargs):
+            self.assertEqual(self.files,self.actual)
+            self.assertEqual(args[4],images)
+            return "/fixture/backups/manual-backup-test"
+        with patch.object(m,"create_backup",side_effect=backup) as saved, \
+             patch.object(m.policy,"source_path",side_effect=lambda unit:
+                          "containers/systemd/"+unit.removesuffix(".service")+".container"):
+            self.assertEqual(self.run_m("update",component="inference",update_image=NEW),0)
+        saved.assert_called_once()
+        self.assertEqual(self.files[m.EXEC],self.actual[m.EXEC])
+        self.assertEqual(self.files[m.CORE["webui"]],self.actual[m.CORE["webui"]])
+        self.assertEqual(m.component_selection(self.actual[m.CORE["inference"]],
+            self.files[m.CORE["inference"]],component="inference"),(NEW,images["inference"]))
+        self.assertEqual(self.runtime.call_args.args[3],target)
+        self.assertEqual(self.show.call_args.args[0]["backup_path"],"/fixture/backups/manual-backup-test")
 
     def test_stop_does_not_start_or_replace(self):
         self.value = ops.seal({"operation": "stop", "target_image": BASE, "current_image": BASE,
