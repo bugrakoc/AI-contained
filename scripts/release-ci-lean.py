@@ -58,7 +58,7 @@ def plan_and_context():
     return plan, staged
 
 
-def smoke(image):
+def smoke(image, expected_version=VERSION, security=False):
     # No external network, no model pulls, no host mounts, no GPU devices.
     # Only loopback API and a disposable Ollama state tmpfs.
     name = "ai-contained-lean-ci-"+os.environ["GITHUB_RUN_ID"]+"-"+os.environ["GITHUB_RUN_ATTEMPT"]
@@ -83,11 +83,11 @@ def smoke(image):
             time.sleep(2)
         else:
             raise ERROR("Experimental Inference readiness timed out")
-        probe = """import json, urllib.request, urllib.error
+        probe = """import json, urllib.request, urllib.error, sys, subprocess
 opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
 base='http://127.0.0.1:11435'
 with opener.open(base+'/api/version', timeout=5) as r:
-    assert json.load(r)['version']=='0.40.18'
+    assert json.load(r)['version']==sys.argv[1]
 with opener.open(base+'/api/tags', timeout=5) as r:
     assert json.load(r)['models']==[]
 for path in ('/api/pull','/api/create','/api/delete'):
@@ -97,9 +97,14 @@ for path in ('/api/pull','/api/create','/api/delete'):
         assert e.code==403
     else:
         raise AssertionError('Mutation was not blocked')
+if sys.argv[2]:
+    for package in ('libssl3t64','openssl','openssl-provider-legacy'):
+        assert subprocess.check_output(['dpkg-query','-W','-f=${Version}',package], text=True)==sys.argv[2]
+    print('PASS exact installed OpenSSL package versions')
 print('PASS CPU startup, exact Ollama version, empty model inventory, mutation filter')
 """
-        print(builder.podman("exec",container,"python","-I","-c",probe),flush=True)
+        print(builder.podman("exec",container,"python","-I","-c",probe,expected_version,
+            lean_core_build.SECURITY_VERSION if security else ""),flush=True)
         return {"cpu_startup":True,"proxy_verified":True,"empty_inventory":True,
                 "model_generation_tested":False,"nvidia_tested":False}
     finally:

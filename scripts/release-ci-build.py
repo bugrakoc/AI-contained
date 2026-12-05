@@ -54,6 +54,12 @@ def require_runner():
     return source
 
 
+def execute_reviewed(*args):
+    # The hosted runner contains no operator data; retain diagnostics.
+    subprocess.run(("podman", "--remote=false", *args),
+                   stdin=subprocess.DEVNULL, check=True, timeout=1200)
+
+
 def build(component):
     source = require_runner()
     for reference in artifacts.base_references(component):
@@ -76,7 +82,7 @@ def build(component):
         return approval.pop()
     if component in core_build.CORE:
         lean_core_build.run_build((component,), inspect, exists,
-                             core_build.execute_podman, approve, show)
+                             execute_reviewed, approve, show)
     else:
         with tempfile.TemporaryDirectory(prefix="release-execution-",
                                          dir=os.environ["RUNNER_TEMP"]) as tmp:
@@ -94,7 +100,7 @@ def build(component):
             Path(__file__).with_name("release-ci-lean.py"))
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        smoke = module.smoke(result[0]["output_image_id"])
+        smoke = module.smoke(result[0]["output_image_id"], lean_core_build.VERSION, security=True)
         (evidence / "lean-smoke.json").write_text(json.dumps(smoke, sort_keys=True)+"\n")
     print(json.dumps({"operation": "hosted-release-build-rehearsal",
                       "source_commit": source, "component": component,

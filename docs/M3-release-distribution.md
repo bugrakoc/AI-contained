@@ -552,3 +552,29 @@ rehearsal rather than repeating the unchanged build. No pins or host
 configuration changed in this evidence-only checkpoint; no image
 published, no native GPU/model generation validation or full release
 clearance. M3.6 remains open.
+
+## Bounded Inference security refresh — implementation
+
+The standard lean builder now selects Ollama 0.40.21 by the reviewed
+index digest. The historical experimental 0.40.18 recipe and migration
+evidence remain unchanged. The three Debian OpenSSL archives are
+version- and SHA-256-locked to the amd64 security packages listed at
+https://packages.debian.org/trixie/amd64/libssl3t64/download ,
+https://packages.debian.org/trixie/amd64/openssl/download and
+https://packages.debian.org/trixie/amd64/openssl-provider-legacy/download
+(reviewed 2026-12-05). The new Core plan binds these hashes, exact
+package versions, acquisition and install scripts, and both base IDs.
+The first displayed ACQUIRE confirmation authorizes only the
+disposable network-enabled download container with a private bundle;
+APT uses signed metadata and the archives must match the reviewed
+checksums. A separate BUILD confirmation authorizes only the offline
+build. The bundle is read-only in the build and discarded on normal
+or handled exit; no shared cache or production data is mounted.
+Offline APT must propose exactly the three replacements, and the
+installed inventory must differ only by those exact old/new versions.
+The hosted CPU smoke checks both Ollama and all three installed
+OpenSSL package versions. No runtime policy, GPU discovery acceptance
+criteria or existing image selection changed. This is not a native
+GPU or model generation test, compiled Go dependency verification,
+security clearance or publication. Regression CI and normal
+Inference-only REHEARSE remain required.

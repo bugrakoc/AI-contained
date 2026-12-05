@@ -21,6 +21,8 @@ def fixture():
             if component == "inference":
                 plan["ollama_source"] = {"reference": artifacts.base_references(component)[1],
                     "id": "f"*64, "platform": "linux/amd64"}
+                from lifecycle import lean_core_build
+                plan["security"] = lean_core_build.security_plan(lean_core_build.security_inputs())
         plan["plan_sha256"] = core_build.canonical(plan)
         components[component] = {
             "reference": release.REGISTRY+component+"@sha256:"+str(i)*64,

@@ -82,6 +82,9 @@ def validate_record_metadata(record):
                 or not all(reg.valid_digest(x["id"]) and x["platform"] == "linux/amd64" for x in (base, source))
                 or base["id"] == source["id"]):
             raise Error("Invalid two-pin Inference build receipt")
+    if component == "inference" and isinstance(source, dict) and source["reference"] == lean_core_build.OLLAMA:
+        if plan.get("security") != lean_core_build.security_plan(lean_core_build.security_inputs()):
+            raise Error("Inference security archive plan differs")
     return component, image
 
 
