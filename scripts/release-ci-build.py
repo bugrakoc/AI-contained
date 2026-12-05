@@ -85,6 +85,9 @@ def build(component):
                                          execution_build.execute_logged, approve, show)
     if len(result) != 1:
         raise core_build.BuildError("Expected one verified build record")
+    evidence = Path(os.environ["RUNNER_TEMP"]) / "ai-contained-release-audit"
+    evidence.mkdir(mode=0o700)
+    (evidence / "build-record.json").write_text(json.dumps(result[0], sort_keys=True)+"\n")
     print(json.dumps({"operation": "hosted-release-build-rehearsal",
                       "source_commit": source, "component": component,
                       "image_id": result[0]["output_image_id"],
