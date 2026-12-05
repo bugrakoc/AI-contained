@@ -195,3 +195,109 @@ complete legal inventory; separately check bundled models/assets,
 notices, corresponding source and NVIDIA terms before publication.
 The scanner workflow is implemented, not yet exercised on actual hosted
 images. No license or security clearance and no image publication.
+
+## First hosted image audit: completed, release clearance pending
+
+Run 47500742379 on main at a96dd86add86ef8e9908094c743a2bed3ebbc312
+completed all three jobs successfully on 2026-12-05. Each passed 528
+regression tests. Downloaded all three audit ZIPs and verified their
+SHA-256 against the GitHub artifact metadata and every file checksum
+recorded inside the bundles. Reports use Syft 1.57.2 and Grype 0.122.0
+with valid database schema v6.1.10, built 2026-12-05T06:20:24Z.
+
+| Squashed runtime scope | Inference | WebUI | Execution |
+| --- | ---: | ---: | ---: |
+| Packages | 791 | 733 | 525 |
+| Critical matches | 66 | 66 | 58 |
+| High matches | 1045 | 1044 | 844 |
+| Medium matches | 1769 | 1767 | 1463 |
+| Low matches | 153 | 154 | 139 |
+| Negligible matches | 809 | 809 | 327 |
+| Unknown matches | 45 | 44 | 43 |
+| Distinct high/critical advisory IDs | 227 | 226 | 170 |
+| Fixable critical matches | 11 | 11 | 0 |
+| Fixable high matches | 133 | 132 | 27 |
+| Distinct fixable high/critical advisory IDs | 89 | 88 | 9 |
+| Fixable high/critical package-version pairs | 21 | 20 | 3 |
+| Packages without detected licenses | 88 | 32 | 7 |
+| Scanner-default ignored matches | 1323 | 1323 | 0 |
+
+Distinct advisory IDs are not alias-normalized unique CVEs or proven
+exploitable vulnerabilities. FFmpeg source advisories repeat across
+binary packages; both Core images also have FFmpeg 7.1 and 8.0.1
+binary detections. The report records Grype's built-in indirect
+kernel-header ignore rules: all 1323 ignored matches in each Core
+image relate to linux-libc-dev. No project suppression was added.
+All-layers inventory counts 792, 733, 526 respectively; severity
+counts are unchanged. Do not sum scopes or treat ignored findings
+as project-approved exceptions.
+
+| Component | Audit image ID | OCI archive bytes | Artifact ID |
+| --- | --- | ---: | ---: |
+| inference | e659f537b3385d2afba8830fb77dc58baae95d9172e70edc3bb0e63784fa02cb | 3750857216 | 15925085568 |
+| webui | 56126d1d0bb4a4aa4b2a46823ad086dd18cd8a59196b1764e3c58df8921f5696 | 1721876992 | 15924058876 |
+| execution | 52a8b5ff62fb6376cafe79851b35313157912e762d1f6345513bde68f1c9d80a | 644926464 | 15924428548 |
+
+Archive total 6117660672 bytes (rough compressed-size proxy, not
+measured GHCR download or unique-layer total). ZIP artifacts expire
+2026-12-12; run URL:
+https://github.com/bugrakoc/AI-contained/actions/runs/47500742379
+
+## Findings and proposed bounded remediation
+
+- Execution's 27 fixable high matches are nine advisory IDs repeated
+  across openssl, libssl3t64, openssl-provider-legacy. The scanner
+  reports 3.5.10-1~deb13u1 as the fix for installed 3.5.9-1~deb13u1.
+  This corroborates the previously observed base security upgrades.
+  Review signed Debian metadata for those and the other three base
+  upgrades (libzstd1, login.defs, passwd). Preserve existing package
+  and offline-build policy; prefer a reviewed updated upstream base,
+  otherwise an explicit exact security update layer. No blanket upgrade.
+- Both Core images inherit Open WebUI 0.13.5 (inference variant
+  0.13.5-ollama). Fixable findings include extra FFmpeg binaries,
+  Node 24.15.0, OpenSSL, PyJWT, Authlib, sentence-transformers,
+  unstructured, pypdf, cryptography and other dependencies.
+  Review newer upstream stable images and their exact digests before
+  custom patching dependencies. Test API/IPC compatibility.
+- Consider a dedicated minimal Ollama + existing Python supervisor
+  base for inference instead of carrying an entire unused WebUI stack.
+  This is a proposal, not an approved architecture change.
+  Preserve GPU and CPU support, model store, API filter and isolation.
+  Evaluate WebUI slim only if required offline features remain intact.
+  Do not remove Execution's intended document/media capabilities
+  merely to improve a scanner count.
+- High/critical findings without a known fix need evidence-based
+  triage by upstream/distro advisory, actual code reachability,
+  accepted residual risk and confinement; not arbitrary suppression
+  or a requirement to reach zero raw matches. Particularly review
+  files handled by Execution and exposed WebUI authentication.
+- OpenSSL fixes should be re-scanned in the final runtime scope;
+  old layers may still carry original vulnerable files.
+
+## Exact upstream licensing evidence
+
+OCI source labels identify Open WebUI 0.13.5 at
+926f826eaef6179c092a936eede6c7363e425975 and Open Terminal 0.18.8
+(SBOM) at 4f4733762706e94232e9cb8124f48e01cee83d16. Retrieved
+LICENSE at both exact revisions. Open WebUI permits redistribution
+with copyright/license/disclaimer reproduction and branding
+restrictions; retain original branding and historic license notices.
+Open Terminal MIT requires its notice. These findings do not clear
+all image contents.
+
+Both Core SBOMs identify two unlicensed-by-scanner safetensors
+artifacts in /app/backend/data/cache/embedding/models/blobs,
+with path hashes beginning 789fdf16 and 8f7f133a. The pinned Open
+WebUI Dockerfile defaults to sentence-transformers/all-MiniLM-L6-v2
+and TaylorAI/bge-micro-v2 and also downloads Whisper base for the
+non-slim CPU build. The two files' exact upstream revisions and
+terms remain to be established; absence of Whisper in the model
+catalog does not prove it is absent from the image. Review asset
+licenses, bundled notices and corresponding source obligations.
+Exact CUDA/NVIDIA file inventory remains open; the package catalog
+alone is insufficient. No publication authorization or clearance.
+
+Next: a bounded security/base refresh and re-audit, then release
+provenance and installer integration. No changes to image pins,
+runtime code, host configuration or active deployments were made
+in this audit-review batch.
