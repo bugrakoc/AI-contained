@@ -23,7 +23,7 @@ class WebUISecurityExperimentTests(unittest.TestCase):
         self.assertEqual(plan["base"]["reference"], core_build.PINS["webui"])
         self.assertEqual(set(plan["security"]["packages"]), set(m.NAMES))
         self.assertEqual(len(plan["security"]["archives"]), 4)
-        self.assertEqual(len(plan["python_security"]["wheels"]), 10)
+        self.assertEqual(len(plan["python_security"]["wheels"]), 11)
         self.assertIn(b"python -I /bundle/python-security.py install", context["Containerfile"])
         self.assertIn(b"RUN /bin/sh /bundle/install.sh", context["Containerfile"])
         self.assertEqual(plan["network"], "none")
@@ -56,6 +56,24 @@ class WebUISecurityExperimentTests(unittest.TestCase):
         for bad in (dict(after, unrelated="2"), dict(after, extra="1"), before):
             with self.assertRaises(ValueError):
                 m.python_security.check_delta(before, bad, review)
+
+    def test_spacy_model_source_and_hash(self):
+        _, _, files = m.prepare(self.inspect)
+        raw = files["python-requirements.txt"]
+        review = m.python_security.plan(raw)
+        self.assertIsNone(review["old"]["en-core-web-sm"])
+        self.assertEqual(review["new"]["en-core-web-sm"], "3.8.0")
+        self.assertEqual(review["direct_sources"], {
+            m.python_security.MODEL_WHEEL: m.python_security.MODEL_URL})
+        self.assertNotIn(b"https://", raw)
+        requirements = m.python_security.acquisition_requirements(raw, review)
+        self.assertIn("en-core-web-sm @ " + m.python_security.MODEL_URL
+                      + " --hash=sha256:" + m.python_security.MODEL_SHA256, requirements)
+        with self.assertRaises(ValueError):
+            m.python_security.plan(raw.replace(
+                m.python_security.MODEL_SHA256.encode(), b"0"*64))
+        with self.assertRaises(ValueError):
+            m.python_security.acquisition_requirements(raw, dict(review, direct_sources={}))
 
 
 if __name__ == "__main__":

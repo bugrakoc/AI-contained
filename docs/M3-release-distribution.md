@@ -1013,3 +1013,36 @@ investigate rather than weaken isolation or download assets.
 Expected remaining fixable high/critical 65 if no new findings;
 not measured yet. No normal installer changes, no release
 authorization, no host changes or registry publication.
+
+## Third WebUI rehearsal failure and bounded correction (2026-12-05)
+
+Revision c492ba7f70c005c696d09ec821404c34d0b2eb9b; lifecycle regression
+47538721287 passed, hosted rehearsal 47539017069 (job 145732832016)
+failed at the network-disabled read-only runtime smoke, after successful
+image build 9ed63ae1a89cfe08e2ca23c6690d5cf986593c4736347bfd7d311eb02c887a29.
+Build plan 81397e997c170fac9bb87f9708ffacb7c6f395b0a256c4b8cc84ef27a9f0d68e.
+HTML partition reached Unstructured tokenizer, which attempted runtime
+download of en_core_web_sm-3.8.0 from GitHub; DNS failed as intended.
+Embedding smoke not reached, audit skipped, only build record uploaded.
+Do not treat this as a successful qualification or enable network.
+
+Unstructured 0.24.1 source unstructured/nlp/tokenize.py specifies
+the model name, version, exact GitHub wheel URL and hash; its normal
+loader first calls spacy.load and only downloads/installs on failure.
+Official release en_core_web_sm-3.8.0 independently lists the same
+SHA-256 1932429db727d4bff3deed6b34cfc05df17794f4a52eeb26cf8928f7c1a0fb85,
+size 12806118 bytes, spaCy >=3.8.0,<3.9.0, MIT license. Pinned Open
+WebUI requirements.lock uses spaCy 3.8.18 and does not list this model.
+https://github.com/Unstructured-IO/unstructured/blob/0.24.1/unstructured/nlp/tokenize.py
+https://github.com/explosion/spacy-models/releases/tag/en_core_web_sm-3.8.0
+Add exactly this model wheel as a second explicit Python addition;
+11 total wheels, nine replacements, two additions, 112 MiB aggregate
+wheel budget. Acquisition-only requirement uses reviewed direct release
+URL and hash; offline installation retains name/version/hash lock,
+no direct URL or network. Exact wheel file inventory, model hash,
+old absence and no-new-conflicts gate retained. Smoke checks installed
+model, then runs unchanged actual HTML partition and embedding tests.
+Retain source and model licensing notices for eventual distribution;
+release notes list MIT, not independent clearance of training assets.
+No runtime network, writable root, downloader bypass or skipped test.
+Retry the manually dispatched WebUI security experiment on new main.

@@ -198,6 +198,7 @@ import playwright
 from playwright.sync_api import sync_playwright
 from sentence_transformers import SentenceTransformer
 from unstructured.partition.html import partition_html
+import spacy
 import nh3
 node = Path(playwright.__file__).parent / 'driver' / 'node'
 assert subprocess.check_output([str(node), '--version'], text=True, timeout=10).strip() == 'v26.14.0'
@@ -207,6 +208,8 @@ with sync_playwright() as pw:
 print('PASS bundled Node 26.14.0 and Playwright driver handshake')
 clean = nh3.clean('<p>Safe text</p><script>bad()</script>')
 assert 'Safe text' in clean and '<script' not in clean
+assert spacy.util.is_package('en_core_web_sm')
+assert version('en-core-web-sm') == '3.8.0'
 elements = partition_html(text='<html><body><h1>Qualification</h1><p>Local document parsing works.</p></body></html>', languages=['eng'])
 assert any('Local document parsing works.' in str(e) for e in elements)
 print('PASS local HTML partition and sanitizer')
@@ -231,7 +234,7 @@ for env_name in ('RAG_EMBEDDING_MODEL', 'AUXILIARY_EMBEDDING_MODEL'):
     (evidence/"webui-security-smoke.json").write_text(json.dumps({
         "exact_debian_versions": True, "exact_python_versions": True, "relay_imports": True,
         "jwt_jose_crypto_pdf_smoke": True, "node_driver_handshake": True,
-        "local_html_partition": True, "cached_cpu_embeddings": True,
+        "local_html_partition": True, "spacy_model_preinstalled": True, "cached_cpu_embeddings": True,
         "browser_launch_tested": False, "application_startup_tested": False,
         "published": False, "output": output}, sort_keys=True)+"\n")
     print(json.dumps({"operation": "webui-security-experiment", "source_commit": source,
