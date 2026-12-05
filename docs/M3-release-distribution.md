@@ -625,3 +625,56 @@ before changing its deployment. GPU discovery and generation are not
 proved by the hosted smoke. WebUI remediation, licensing, trusted
 GHCR acquisition and M3.6 acceptance remain open. No publication or
 host configuration changes in this evidence-only checkpoint.
+
+## Native portable CPU Inference qualification — passed (2026-12-05)
+
+Operator transcript from Fedora VM at 1fa69088a6f64489307117d9fee4e22e720929cb:
+542 tests, 2 skipped, zero failures. Single-branch clone was still on
+m3-lifecycle; explicitly adding main to the remote refspec and switching
+resolved the stale builder collision without removing any image.
+Both base pulls and separate ACQUIRE/BUILD confirmations passed.
+Native build plan caf1125551975afbc79b40b79db0ce8626e78a8c020dda6802172d1bb8f40ce4
+matches the hosted plan; native image ID
+3db2f8e6fed1cd8ba901e11c3097cd881d55f3db8d050d6502945ac93ba6f1ad
+differs from hosted image. Existing image
+c75e56949e9bf0e8ec7ddee7b63c147f69dbc0eeb23636c64485565a9fb4f902
+retained. Native update passed with backup portable-backup-x0uu3tfr;
+all three services healthy, authenticated WebUI Execution, mount and
+security/network checks passed, exact OpenSSL versions and Ollama
+0.40.21 confirmed. All five volume mappings unchanged.
+
+Separately approved disposable model acquisition downloaded
+qwen2.5:0.5b-instruct-q4_K_M (397 MB, displayed ID a8b0c5157701)
+into ai-contained-m36-test-models. Two temporary importer attempts
+failed before writes: v2 manifest symlink and optional metadata directory.
+Corrected offline import stopped the deployment, selected only blobs,
+manifests and manifests-v2, verified six content-addressed blobs, copied
+and rehashed seven regular files, preserved one validated canonical
+relative manifest symlink to a verified blob. Metadata cache excluded;
+upstream extracts GGUF metadata on demand, failed cache writes are
+best effort. See Ollama v0.40.21 manifest/manifest.go and
+server/gguf_metadata.go. Retain staging and legacy manifests; future
+supported provisioning must explicitly handle these layouts, validate
+manifest references and account for interrupted import. This manual
+test procedure is not production model provisioning.
+
+Native CLI generation answered 2+2 correctly, ollama ps reported
+100% CPU, 611 MB loaded model, 16384 context, llamacpp runner.
+Rollback passed with backup portable-backup-8w9n3m1f, original config
+digest restored exactly, Ollama 0.40.18 recognized the same model ID
+and answered 3+3 correctly. Operator confirmed WebUI conversation
+persistence. Reactivation evidenced by post-reboot status selecting
+new image and retaining previous original image. After reboot SELinux
+Enforcing, deployment stopped as intended (no automatic startup);
+explicit START passed with all three services healthy, unchanged
+volumes, authenticated execution and security/network checks.
+Ollama 0.40.21 retained model ID and answered 4+4 correctly; operator
+reported WebUI working perfectly. Exact post-reboot saved-conversation
+content and continuation not separately stated; do not overclaim.
+Generation evidence is separate from lifecycle report's
+model_generation_tested=false. No NVIDIA, sustained load, production
+model provisioning, full license/security clearance or publication
+claim. Workspace content, remaining portable lifecycle gates and
+release qualification remain separate. Next NVIDIA qualification
+must not change migrated deployment or grant additional privileges
+without operator review.
