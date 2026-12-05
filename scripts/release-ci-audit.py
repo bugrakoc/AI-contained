@@ -222,7 +222,8 @@ def audit(component):
         grype, grype_info = install_scanner("grype",work)
         if record["plan"].get("experimental") is True:
             layout=work/"image-layout"
-            run("podman","--remote=false","save","--compress","--format","oci-dir",
+            # Podman permits --compress only with docker-dir, not oci-dir.
+            run("podman","--remote=false","save","--format","oci-dir",
                 "--output",str(layout),image)
             identity=verify_layout(layout,image)
             scan_target="oci-dir:"+str(layout)
