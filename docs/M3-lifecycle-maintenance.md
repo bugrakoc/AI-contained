@@ -627,3 +627,18 @@ checks, explicit approval and no-force/no-prune removal are unchanged.
 No cache cleanup or journal rewrite is authorized. Native review and
 eligible artifact removal remain pending; never delete backups to make
 an artifact eligible for the test.
+
+### Native image retirement negative gate — passed (2026-12-05)
+
+At 76f9b82f02267c86a953e1baf60e21d2ef2adea4, native regression ran
+561 tests in 10.207s, OK (559 passed, two skipped); hosted push
+regression 47567067850 passed. Artifact listing verified six local
+Core build records. Read-only remove-image reviews of active Execution
+2186ede82f705a7343100efaa95b78404adbb6d41d44176863b97c3903e73358
+and previous Inference
+c75e56949e9bf0e8ec7ddee7b63c147f69dbc0eeb23636c64485565a9fb4f902
+both refused with "Image protected by current, previous, package or
+backup configuration", rather than failing on historical device identity.
+No image removed. Other four artifact protection reviews and an eligible
+positive removal remain unverified. Do not remove protected backups,
+package evidence or rollback images to manufacture eligibility.
