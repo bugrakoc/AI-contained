@@ -160,7 +160,10 @@ def audit(component):
     base = record["plan"]["acquisition"]["base"] if component=="execution" else record["plan"]["base"]
     # Select public provenance labels only; never emit inherited environment variables.
     labels = {}
-    for key,ref in (("base",base["id"]),("built",image)):
+    sources = [("base",base["id"]),("built",image)]
+    if record["plan"].get("experimental") is True:
+        sources.append(("ollama_source",record["plan"]["ollama_source"]["id"]))
+    for key,ref in sources:
         raw = json.loads(builder.podman("image","inspect","--format","{{json .Labels}}",ref)) or {}
         labels[key] = {k:raw[k] for k in ("org.opencontainers.image.source",
             "org.opencontainers.image.revision","org.opencontainers.image.version",
@@ -196,6 +199,8 @@ def audit(component):
             scopes[scope] = summarize(read_json(sbom),read_json(report))
         summary = {"operation":"hosted-image-audit","source_commit":source,
             "component":component,"archive":identity,"upstream_reference":base["reference"],
+            "experimental":record["plan"].get("experimental",False),
+            "ollama_source":record["plan"].get("ollama_source"),
             "scanner_tools":{"syft":syft_info,"grype":grype_info},"scopes":scopes,
             "license_clearance":False,"security_clearance":False,"published":False}
         if artifacts.validate_record(record,builder.podman)!=(component,image):
