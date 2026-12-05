@@ -2,13 +2,28 @@
 """Private local artifact receipts; not independent supply-chain attestation."""
 import os
 from pathlib import Path
-from lifecycle import core_build, execution_build, preview
+from lifecycle import core_build, lean_core_build, execution_build, preview
+import re
 from lifecycle import migration_config as cfg, migration_registry as reg
 from lifecycle import package_operations as ops, migration_diagnostics as diagnostic
 from lifecycle import migration_commands as commands
 
 Error = core_build.BuildError
-PINS = dict(core_build.PINS, execution=execution_build.PIN)
+PINS = dict(lean_core_build.PINS, execution=execution_build.PIN)
+
+
+def base_references(component):
+    return (PINS[component], lean_core_build.OLLAMA) if component == "inference" else (PINS[component],)
+
+
+def verify_base(component, ref, inspect):
+    if ref not in base_references(component):
+        raise Error("Unexpected reviewed base reference")
+    if component == "execution":
+        return execution_build.base(inspect)
+    if component == "inference":
+        return lean_core_build.base(ref, inspect)
+    return core_build.local_base(component, inspect)
 
 
 def root_path():
@@ -56,6 +71,17 @@ def validate_record_metadata(record):
     # differ from today's pins. At publication require the current pin.
     if not isinstance(base.get("reference"), str) or "@sha256:" not in base["reference"]:
         raise Error("Build base is not digest pinned")
+    source = plan.get("ollama_source")
+    if source is not None or base["reference"].startswith("docker.io/library/python@"):
+        if (component != "inference" or not isinstance(source, dict)
+                or set(source) != {"reference", "id", "platform"}
+                or set(base) != {"reference", "id", "platform"}
+                or not isinstance(source["reference"], str)
+                or not re.fullmatch(r"docker\.io/ollama/ollama@sha256:[0-9a-f]{64}", source["reference"])
+                or not re.fullmatch(r"docker\.io/library/python@sha256:[0-9a-f]{64}", base["reference"])
+                or not all(reg.valid_digest(x["id"]) and x["platform"] == "linux/amd64" for x in (base, source))
+                or base["id"] == source["id"]):
+            raise Error("Invalid two-pin Inference build receipt")
     return component, image
 
 
@@ -75,8 +101,10 @@ def publish(record, podman, *, root=None):
     component, image = validate_record(record, podman)
     plan = record["plan"]
     base = plan["acquisition"]["base"] if component == "execution" else plan["base"]
-    if base["reference"] != PINS[component]:
-        raise Error("New artifact receipt does not match reviewed base pin")
+    if (base["reference"] != PINS[component] or "experimental" in plan
+            or (component == "inference" and
+                plan.get("ollama_source", {}).get("reference") != lean_core_build.OLLAMA)):
+        raise Error("New artifact receipt does not match reviewed base pins")
     root = root_path() if root is None else root
     private_directory(root)
     directory = private_directory(root / "artifacts")
@@ -125,13 +153,12 @@ def pull_bases(podman, exists, host_check, ask, show, *, apply=False, interactiv
     def current():
         host_check()
         wanted = []
-        for component, ref in PINS.items():
-            if exists(ref):
-                (execution_build.base if component == "execution" else
-                 lambda inspect: core_build.local_base(component, inspect))(
-                    lambda x: core_build.image_info(podman, x))
-            else:
-                wanted.append({"component": component, "reference": ref})
+        for component in PINS:
+            for ref in base_references(component):
+                if exists(ref):
+                    verify_base(component, ref, lambda x: core_build.image_info(podman, x))
+                else:
+                    wanted.append({"component": component, "reference": ref})
         return ops.seal({"schema": 1, "operation": "pull-bases", "pulls": wanted,
                          "platform": "linux/amd64", "deployment_changes": False})
     with lock():
@@ -148,9 +175,6 @@ def pull_bases(podman, exists, host_check, ask, show, *, apply=False, interactiv
             ref = item["reference"]
             run(("podman", "--remote=false", "pull", "--platform", "linux/amd64", ref), root, 1800)
             inspect = lambda x: core_build.image_info(podman, x)
-            if item["component"] == "execution":
-                execution_build.base(inspect)
-            else:
-                core_build.local_base(item["component"], inspect)
+            verify_base(item["component"], ref, inspect)
         show({"operation": "pull-bases", "outcome": "passed", "deployment_changes": False})
     return 0

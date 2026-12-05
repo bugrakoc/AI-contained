@@ -207,7 +207,7 @@ def audit(component):
     # Select public provenance labels only; never emit inherited environment variables.
     labels = {}
     sources = [("base",base["id"]),("built",image)]
-    if record["plan"].get("experimental") is True:
+    if "ollama_source" in record["plan"]:
         sources.append(("ollama_source",record["plan"]["ollama_source"]["id"]))
     for key,ref in sources:
         raw = json.loads(builder.podman("image","inspect","--format","{{json .Labels}}",ref)) or {}
@@ -220,7 +220,7 @@ def audit(component):
         work = Path(tmp)
         syft, syft_info = install_scanner("syft",work)
         grype, grype_info = install_scanner("grype",work)
-        if record["plan"].get("experimental") is True:
+        if "ollama_source" in record["plan"]:
             layout=work/"image-layout"
             # Podman permits --compress only with docker-dir, not oci-dir.
             run("podman","--remote=false","save","--format","oci-dir",

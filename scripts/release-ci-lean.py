@@ -15,7 +15,7 @@ import tempfile
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from lifecycle import artifacts, core_build, preview
+from lifecycle import artifacts, core_build, lean_core_build, preview
 
 spec = importlib.util.spec_from_file_location("release_ci_build",
     Path(__file__).with_name("release-ci-build.py"))
@@ -40,22 +40,7 @@ def base(ref):
 
 
 def context():
-    files, staged = core_build.snapshot("inference")
-    recipe = staged["Containerfile"]
-    prefix = b"ARG BASE_IMAGE\nFROM ${BASE_IMAGE} AS core_base\n"
-    if recipe.count(prefix) != 1:
-        raise ERROR("Unexpected Inference recipe")
-    staged["Containerfile"] = recipe.replace(prefix, b"""ARG BASE_IMAGE
-ARG OLLAMA_IMAGE
-FROM ${OLLAMA_IMAGE} AS ollama_source
-FROM ${BASE_IMAGE} AS core_base
-COPY --from=ollama_source /usr/bin/ollama /usr/bin/ollama
-COPY --from=ollama_source /usr/lib/ollama/ /usr/lib/ollama/
-ENV LD_LIBRARY_PATH=/usr/local/nvidia/lib:/usr/local/nvidia/lib64
-ENV NVIDIA_DRIVER_CAPABILITIES=compute,utility
-RUN mkdir -p /models/blobs /models/manifests /models/manifests-v2 /root/.ollama
-""")
-    return files, staged
+    return lean_core_build.snapshot()
 
 
 def plan_and_context():

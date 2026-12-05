@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Reviewed 2026-12-05; official linux/amd64 selection from pinned indexes.
+# Python 3.12.16 slim-trixie; Ollama 0.40.18.
+docker.io/library/python@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+docker.io/ollama/ollama@sha256:1cabd20e1762a7a8444bf4a7110b346d923cd77ab6c97c984434140638c913ec

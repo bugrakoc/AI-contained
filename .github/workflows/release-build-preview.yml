@@ -17,10 +17,10 @@ on:
           - webui
           - execution
       lean_inference:
-        description: 'Evaluate dedicated Ollama + Python Inference (experimental, CPU smoke only)'
+        description: 'Use historical experimental receipt path instead of the standard lean builder'
         required: true
         type: boolean
-        default: true
+        default: false
 
 permissions:
   contents: read

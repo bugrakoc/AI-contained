@@ -4,7 +4,7 @@ A reproducible, security-first local and hybrid AI agent deployment for Linux.
 
 One installation and lifecycle interface, five standalone rootless Podman containers organized into four logical components. Fedora with SELinux enforcing is the initial target.
 
-**Development status: M3.6 in progress; not production-ready.** M3.5 has been accepted. Fresh rootless CPU installation, migrated NVIDIA maintenance, and portable Python/APT package activation and rollback have been exercised on Fedora. Hosted release-build rehearsal, exact redistribution/security review, verified GHCR acquisition, remaining native lifecycle gates and milestone acceptance are still pending. No distributable images or production release are announced. See [portable validation](docs/M3-portable-validation.md) and [release distribution](docs/M3-release-distribution.md).
+**Development status: M3.6 in progress; not production-ready.** M3.5 has been accepted. Fresh rootless CPU installation, migrated NVIDIA maintenance, and portable Python/APT package activation and rollback have been exercised on Fedora. Hosted release-build rehearsals have passed; standard lean Inference integration, exact redistribution/security review, verified GHCR acquisition, remaining native lifecycle gates and milestone acceptance are still under validation. No distributable images or production release are announced. See [portable validation](docs/M3-portable-validation.md) and [release distribution](docs/M3-release-distribution.md).
 
 | Component | Responsibility |
 | --- | --- |

@@ -91,7 +91,7 @@ class AuditTests(unittest.TestCase):
         self.assertRegex(lean.PYTHON, r"^docker.io/library/python@sha256:[a-f0-9]{64}$")
         for key in set(context)-{"Containerfile"}:
             self.assertEqual(context[key], files[key])
-        self.assertNotEqual(lean.PYTHON, lean.artifacts.PINS["inference"])
+        self.assertEqual(lean.PYTHON, lean.artifacts.PINS["inference"])
 
 
     def test_oci_directory_verifies_all_layers(self):

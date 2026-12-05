@@ -18,6 +18,9 @@ def fixture():
             plan["acquisition"] = {"base": base}
         else:
             plan["base"] = base
+            if component == "inference":
+                plan["ollama_source"] = {"reference": artifacts.base_references(component)[1],
+                    "id": "f"*64, "platform": "linux/amd64"}
         plan["plan_sha256"] = core_build.canonical(plan)
         components[component] = {
             "reference": release.REGISTRY+component+"@sha256:"+str(i)*64,

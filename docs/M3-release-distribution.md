@@ -481,3 +481,24 @@ is experimental, not installable by the normal release flow.
 No scanner or license clearance, no proof of GPU functionality,
 no registry publication, no host change. Remaining WebUI security
 and redistribution reviews continue to block release.
+
+## Standard lean builder integration — implementation checkpoint
+
+The normal local build-core and hosted rehearsal now select the lean
+Python/Ollama pair for new Inference candidates. Both immutable source
+references and local IDs enter the approval-bound plan, are rechecked
+before and after offline build, and appear in the verified receipt.
+pull-bases reviews both references separately; audit records both
+upstream sources and uses the verified OCI-directory scanner path.
+The normal hosted Inference job also performs the same isolated CPU
+startup smoke. Historical core_build.py, upstream.lock, original
+recipes and migration evidence remain unchanged. Existing images are
+not replaced, and historical receipts remain readable. The experimental
+rehearsal remains opt-in, with no local receipt publication authority.
+
+This is a source implementation checkpoint, not a security clearance
+or promotion of a tested native runtime. The Python base OpenSSL
+updates and upstream Ollama Go finding remain open. Run regression CI,
+then the normal Inference-only rehearsal (REHEARSE, component=inference,
+lean_inference=false) before native CPU/NVIDIA model generation and
+rollback. No publication or host changes.

@@ -14,7 +14,8 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from lifecycle import artifacts, core_build, execution_build, preview
+from lifecycle import artifacts, core_build, lean_core_build, execution_build, preview
+import importlib.util
 from lifecycle.release_manifest import REPOSITORY, COMMIT
 
 
@@ -55,8 +56,8 @@ def require_runner():
 
 def build(component):
     source = require_runner()
-    reference = artifacts.PINS[component]
-    podman("pull", "--platform", "linux/amd64", reference)
+    for reference in artifacts.base_references(component):
+        podman("pull", "--platform", "linux/amd64", reference)
     inspect = lambda ref: core_build.image_info(podman, ref)
     result = []
     approval = []
@@ -74,7 +75,7 @@ def build(component):
         # Dispatch authorized only this component's current pinned build.
         return approval.pop()
     if component in core_build.CORE:
-        core_build.run_build((component,), inspect, exists,
+        lean_core_build.run_build((component,), inspect, exists,
                              core_build.execute_podman, approve, show)
     else:
         with tempfile.TemporaryDirectory(prefix="release-execution-",
@@ -88,6 +89,13 @@ def build(component):
     evidence = Path(os.environ["RUNNER_TEMP"]) / "ai-contained-release-audit"
     evidence.mkdir(mode=0o700)
     (evidence / "build-record.json").write_text(json.dumps(result[0], sort_keys=True)+"\n")
+    if component == "inference":
+        spec = importlib.util.spec_from_file_location("lean_smoke",
+            Path(__file__).with_name("release-ci-lean.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        smoke = module.smoke(result[0]["output_image_id"])
+        (evidence / "lean-smoke.json").write_text(json.dumps(smoke, sort_keys=True)+"\n")
     print(json.dumps({"operation": "hosted-release-build-rehearsal",
                       "source_commit": source, "component": component,
                       "image_id": result[0]["output_image_id"],
