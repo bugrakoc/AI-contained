@@ -148,3 +148,50 @@ published; these ephemeral output IDs are not available for installation.
 No runtime generation or redistribution/vulnerability clearance
 established. Next gate: exact image inventory, license/source obligations
 and vulnerability review, then authorized authenticated publication.
+
+## Same-job software and vulnerability assessment
+
+The existing manual REHEARSE workflow now includes an audit on each
+successful build. It saves the verified build record, exports only the
+selected immutable local image to an ephemeral OCI archive, checks its
+manifest/config metadata digests and linux/amd64 identity, and scans
+that archive without running the image. The archive and scanner working
+directory stay on the ephemeral runner and are not uploaded.
+
+Syft 1.57.2 and Grype 0.122.0 are version-pinned from upstream GitHub
+release assets. The runner checks each binary archive against the exact
+filename's upstream checksum, extracts only the scanner executable,
+and records archive/binary SHA-256. The checksum is obtained over HTTPS
+from the same publisher, not an independent signature verification or
+a repository-pinned binary hash. This is a review-only scanner bootstrap,
+not a new trusted release signing dependency. Grype explicitly obtains
+its vulnerability database, records database status and retains age
+validation. Failed download, scan, empty inventory or changed image
+identity fails the job; findings themselves are not suppressed or
+mistaken for a clean bill of health.
+
+Both squashed (effective runtime contents) and all-layers (including
+otherwise hidden inherited packages) scopes produce native Syft and
+Grype JSON. The summary distinguishes package counts, packages without
+detected licenses, severity-match counts, matches with known fixes and
+most frequent high/critical package matches. Counts are matches, not
+unique exploitable CVEs; the two scope counts must not be added.
+Selected OCI source/revision/license/version labels and build receipt
+are retained. Findings may include false positives and backported fixes.
+Absence of a match does not establish security.
+
+The only uploaded artifacts are JSON evidence from the dedicated audit
+directory, retained for seven days, no container archive or user data.
+Artifacts and log summaries in this public repository are reviewable
+metadata, not release assets. The workflow still has contents: read
+and no registry-write or signing permissions. No new dependency on the
+user's Fedora host or deployment.
+
+Next: manually dispatch REHEARSE on main again. Inspect actual reports
+for each component, prioritize fixable relevant high/critical findings,
+confirm the outstanding Execution base upgrades and identify exact
+upstream revision/source obligations. SBOM license metadata is not a
+complete legal inventory; separately check bundled models/assets,
+notices, corresponding source and NVIDIA terms before publication.
+The scanner workflow is implemented, not yet exercised on actual hosted
+images. No license or security clearance and no image publication.
