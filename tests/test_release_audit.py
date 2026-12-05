@@ -133,3 +133,9 @@ class AuditTests(unittest.TestCase):
             self.assertIn("actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd",workflow)
             self.assertNotIn("ea165f8d65b6e75b540449e92b4886f43607fa02",workflow)
             self.assertNotIn("11bd71901bbe5b1630ceea73d27597364c9af683",workflow)
+
+
+    def test_oci_directory_export_uses_compatible_podman_flags(self):
+        source = Path(audit.__file__).read_text()
+        self.assertIn('run("podman","--remote=false","save","--format","oci-dir",', source)
+        self.assertNotIn('"save","--compress","--format","oci-dir"', source)
