@@ -1199,3 +1199,57 @@ findings remain. No exception or suppression, no FIPS claim,
 no host changes or deployment. Retry the experimental rehearsal
 at new main. Preserve the third successful candidate if this
 bounded OpenCV-only multimedia attempt fails.
+
+## Fourth cumulative WebUI hosted gate — passed with upstream PyAV (2026-12-05)
+
+Revision 48c2355307bbbb999c75f37de683e94d5e92c4e7, lifecycle regression
+47548533739 and hosted rehearsal 47548826129 (job 145763539556)
+passed. Rehearsal ran 547 tests in 19.635s. Signed metadata and
+archive hashes, twelve locked wheels, exact four Debian replacements,
+ten Python replacements and two additions verified; baseline and final
+pip check conflict lists empty. All prior crypto/JWT/JOSE/PDF, driver,
+HTML and cached CPU embedding tests passed. Retained PyAV 14.0.1
+libavcodec 61.19.100 and faster-whisper 1.2.1; actual 8 kHz PCM
+decode/resample to 16 kHz passed. OpenCV libavcodec 63.1.102
+confirmed; PNG round trip, grayscale, resize, contour preprocessing,
+RapidOCR import and independent five-frame MP4 decoding through
+both PyAV and OpenCV FFmpeg backend passed. No host mounts or
+runtime network; no actual transcription or OCR model inference.
+
+Build plan b74aa21af9c002b1a0708831836acdafb34e8bd8058484e4f2a8a9b261a14b05;
+image ec1b72b5ee8ee33b825780a562a57e850cfcbba34a1a1bd278238d91f778f4e6,
+5122752779 bytes; OCI archive 1887066112 bytes, 21 layers, manifest
+sha256:58950f6e55335736faa1d27073ab4bb12d918899fa923480db589f5841211537.
+
+| Squashed scope | Original | Third batch | Fourth corrected |
+| --- | ---: | ---: | ---: |
+| Packages | 733 | 735 | 735 |
+| Critical matches | 66 | 61 | 60 |
+| High matches | 1044 | 970 | 940 |
+| Medium matches | 1767 | 1727 | 1716 |
+| Fixable critical | 11 | 6 | 5 |
+| Fixable high | 132 | 59 | 45 |
+| Fixable critical + high | 143 | 65 | 50 |
+
+Expected 15-match reduction confirmed, cumulative 93 fewer (65.0%)
+fixable high/critical runtime matches. All-layers scope instead has
+752 packages, 68 critical, 1049 high, 1888 medium, 13 fixable critical
+and 107 fixable high (120 combined, up from 107 at third batch).
+Old OpenCV FFmpeg remains in inherited layers alongside new FFmpeg;
+runtime improvements are not removal from the distribution artifact.
+Both scopes retain 1323 built-in ignored matches, no project suppression.
+Audit artifact 15944931507, 11642119 bytes, GitHub-reported SHA-256
+5a06f5d797f4c2955686f868969556fb7afa570bebaec251e099d7005b443cf8.
+Evidence from job logs and metadata, not a separately rehashed ZIP.
+https://github.com/bugrakoc/AI-contained/actions/runs/47548826129
+
+Recommend end of iterative dependency experiments for M3.6 at this
+checkpoint. Expected remaining fixable runtime groups 32 PyAV,
+13 OpenCV FFmpeg 9.1 and 5 other Python; confirm from full report.
+Review residual risks, provenance/licensing, and inherited-layer
+distribution tradeoffs before release; no acceptance or suppression.
+Promote only through controlled standard builder integration, then
+native disposable Fedora VM startup, actual auth, document/embedding
+workflow, execution relay, preserved chats and rollback qualification.
+No deployment, publication, FIPS qualification, browser launch,
+Whisper transcription or OCR inference clearance. M3.6 remains open.
