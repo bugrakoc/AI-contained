@@ -31,7 +31,7 @@ def security_plan(files):
     expected = {name + "_" + SECURITY_VERSION + "_amd64.deb" for name in SECURITY_NAMES}
     archives = {}
     for line in files["archives.sha256"].decode("ascii").splitlines():
-        match = re.fullmatch(r"([0-9a-f]{64})  ([a-z0-9_.~+-]+\\.deb)", line)
+        match = re.fullmatch(r"([0-9a-f]{64})  ([a-z0-9_.~+-]+\.deb)", line)
         if not match or match[2] not in expected or match[2] in archives:
             raise Error("Invalid Inference security archive lock")
         archives[match[2]] = match[1]
