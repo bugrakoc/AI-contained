@@ -995,3 +995,37 @@ are independent of historical transient device identity. Scoped portable
 Python lifecycle and reboot correction passed; retain historical journals
 and derivative, avoid automatic reconciliation. Further general journal
 redesign not claimed complete. Next portable APT qualification; M3.6 open.
+
+### Portable APT lifecycle — native scoped pass (2026-12-05)
+
+At c4d20bec385565f784d64f7f3c3114598eba028a on portable CPU Fedora VM,
+resolved signed Debian metadata (plan 810ec9aaab67c09fb16395baf3b6b05e72d64a9a9277f77c203c3500d82c8fa7),
+tree 2.2.1-1 only, SHA-256 123f5e15790fee551c52f56bb930e3eadd77f74af0819c8bec243e26521e98f5,
+59392-byte archive. Acquisition cfb9d72e3962e8760729a3ab8178fcc1c071929be0846f209859abce232e7646,
+verified cache hit, offline build 33fe9ddd61cf877cc186db4869df7e26436e75e8a2751501d71ed6581b8b339b,
+image dee7b5d5db74e421bcce64855e103d6fd32f770631078123964903a45bcdfa77.
+Automatic build stage and archive disposal passed (operation
+7ac1e3465e3a8af3622422a7148f7f1b); candidate review zero blockers.
+Standalone and activation-time disposable qualification passed, both
+containers removed. Activation 5039a585067ce96fd0380a6507ef50899eee123abb8839819ad60dd67e3070f4
+passed, exact package version and tree directory listing verified.
+After reboot status succeeded with configuration
+ac12c5fe9746f82f5d255dab3b617fa2035cc604055cebe24a996df50d1a6217
+unchanged, candidates zero blockers, explicit START passed without any
+intervening code changes or rebuild. tree 2.2.1-1 and listing passed again.
+ROLLBACK-IMAGE a147cca3c11dea1e830554f5311575ae1ccea3b4587422bd83a188f4e48940a8
+passed with backup portable-backup-dw0mkaid. Refreshed base
+2186ede82f705a7343100efaa95b78404adbb6d41d44176863b97c3903e73358
+restored, tree absent, exact preactivation configuration
+7413cd994229728ca7e016a24e7eefe68de94988d5a33a6f8a2ca9e629b0e825
+restored. Both Python and APT candidates remain verified and retained;
+zero candidate blockers. Workspace proof SHA-256
+0926a28f9a40c136dd63127d3548e16e38567955b5ac3916fe06e4083a8ad4c7
+unchanged throughout. All five volume mappings preserved, all three
+healthy, authenticated WebUI Execution, mount, model inventory,
+security/network checks passed, SELinux Enforcing. No actual model
+generation or NVIDIA testing in this gate; explicit startup, not automatic
+boot enablement. Portable Python/APT lifecycle native scoped qualification
+complete. Historical cleanup uncertainty remains protected; no cleanup
+applied. M3.6 remains open for remaining portable maintenance, distribution
+and migrated-host gates.
