@@ -6,6 +6,11 @@ on:
         description: 'Type REHEARSE to authorize pinned builds, scanner downloads and image audit'
         required: true
         type: string
+      lean_inference:
+        description: 'Evaluate dedicated Ollama + Python Inference (experimental, CPU smoke only)'
+        required: true
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -47,11 +52,16 @@ jobs:
       - name: Build reviewed component (no registry writes)
         env:
           COMPONENT: ${{ matrix.component }}
+          LEAN_INFERENCE: ${{ inputs.lean_inference }}
         shell: bash
         run: |
           set -euo pipefail
           export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
-          python3 -B scripts/release-ci-build.py "$COMPONENT"
+          if [[ "$COMPONENT" == inference && "$LEAN_INFERENCE" == true ]]; then
+            python3 -B scripts/release-ci-lean.py
+          else
+            python3 -B scripts/release-ci-build.py "$COMPONENT"
+          fi
           df -h "$HOME"
       - name: Inventory and vulnerability assessment (no publication)
         env:
