@@ -110,3 +110,41 @@ has the recorded config ID. No pull or import is authorized.
    native component updates/rollback/removal, and previously outstanding
    model generation, cold reboot and lifecycle transcript. Existing VM
    remains intact; no M3.6 acceptance yet.
+
+## Hosted build rehearsal: passed
+
+Maintainer dispatched the no-publication workflow on main, commit
+eb10776b05fc573da6ed3ee6a23b67ed7d47baa3, run 47446271014.
+All three hosted jobs completed successfully on 2026-12-04 UTC
+(2026-12-05 local time). Each ran all 524 regression tests and
+verified its actual offline image build record.
+
+| Component | Local image bytes | Free disk before / after (df -h) | Job |
+| --- | ---: | --- | --- |
+| Inference | 7328900002 | 85G / 78G | 145436419817 |
+| WebUI | 4653085574 | 88G / 84G | 145436419748 |
+| Execution | 1837567805 | 88G / 87G | 145436419350 |
+
+Output image IDs:
+- inference: 587343f9f8c294da83229ca8fa42894c1e96cea98e6edbfe17c224d972fd1f03
+- webui: e045987e8674c6b5be44361aafcc7996254f2e641208061f8d30384f91acba47
+- execution: 68b0d2ce0008afbc59cf76892b690c622a0d598e37f536f85c8c39a313539759
+
+Build plan digests:
+- inference: 20242554e02562cf3239cdb87106bbc741a4ce4b1ef6db8c7bd6540cbd0b0cc0
+- webui: 1b947305909f3dbe738b590396f8e4587a5985949518ec838afbd07b180c1497
+- execution: e5b91dcff20790473e30a036636a5211d71d17cae1aae1e672e9d14c9b753ead
+
+Execution acquired 330 exact Debian packages and 12 locked Python
+wheels, 380177575 archive bytes. Its plan digest matches the clean
+Fedora VM's original Execution build, but its output image ID differs:
+the plan is a record of reviewed inputs, not a bit-reproducibility
+guarantee. Core plans differ from earlier VM build plans because
+source implementation hashes have changed. Combined local image size
+is 13819553381 bytes, not compressed registry download size or unique
+layer storage. Actual hosted disk headroom was sufficient in this run;
+no paid runners or host installation were needed. No image exported or
+published; these ephemeral output IDs are not available for installation.
+No runtime generation or redistribution/vulnerability clearance
+established. Next gate: exact image inventory, license/source obligations
+and vulnerability review, then authorized authenticated publication.
