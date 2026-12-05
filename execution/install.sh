@@ -43,7 +43,18 @@ inventory > /tmp/after
 comm -13 /tmp/before /tmp/after > /tmp/additions
 comm -23 /tmp/before /tmp/after > /tmp/removals
 diff -u apt.lock /tmp/additions
-test ! -s /tmp/removals
+# Version replacement is permitted only for these exact six installed
+# base package versions; every other removal or upgrade is rejected.
+cat > /tmp/security-before <<'EOF'
+libssl3t64=3.5.9-1~deb13u1
+libzstd1=1.5.7+dfsg-1
+login.defs=1:4.17.4-2
+openssl-provider-legacy=3.5.9-1~deb13u1
+openssl=3.5.9-1~deb13u1
+passwd=1:4.17.4-2
+EOF
+sort -o /tmp/security-before /tmp/security-before
+diff -u /tmp/security-before /tmp/removals
 python -m pip --isolated --disable-pip-version-check --no-cache-dir install \
     --no-index --find-links=/bundle/wheels --require-hashes --only-binary=:all: \
     --no-deps --no-input -r requirements.lock
@@ -61,5 +72,5 @@ cp apt.lock requirements.lock archives.sha256 /opt/ai-contained/build/
 cp /tmp/after /opt/ai-contained/build/debian-installed.txt
 python -m pip list --format=freeze > /opt/ai-contained/build/python-installed.txt
 apt-get clean
-rm -rf /var/lib/apt/lists/* /tmp/before /tmp/after /tmp/additions /tmp/removals /tmp/downloaded /tmp/local-plan /tmp/local-resolved /tmp/ai-contained-apt-lists
+rm -rf /var/lib/apt/lists/* /tmp/before /tmp/after /tmp/additions /tmp/removals /tmp/downloaded /tmp/local-plan /tmp/local-resolved /tmp/security-before /tmp/ai-contained-apt-lists
 echo 'PASS installed dependency inventory'
