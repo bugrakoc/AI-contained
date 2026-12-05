@@ -1320,3 +1320,41 @@ module hash changes future Inference plan IDs; old receipts retained.
 Normal rehearsal with webui_security=false must now pass full smoke
 and audit before native portable VM update. No native validation,
 registry publication, risk acceptance or M3.6 completion yet.
+
+## Standard WebUI hosted gate — passed (2026-12-05)
+
+Revision ea435b0b67c75b96d35f05a3f6d568a0736dd540; regression
+47550283710 and normal nonexperimental WebUI rehearsal 47551518224
+(job 145772077515) passed. Rehearsal ran 550 tests in 16.726s.
+Signed Debian metadata and archive hashes, twelve locked wheels,
+four Debian replacements, ten Python replacements and two additions
+verified; baseline and final dependency conflict lists empty.
+All previously qualified functional probes passed: JWT/JOSE/crypto,
+encrypted PDF, Node 26.14.0 and Playwright handshake, offline HTML
+and both embedding models (2x384 each), retained PyAV 14.0.1 and
+faster-whisper audio decode/resample, OpenCV libavcodec 63.1.102,
+image preprocessing, RapidOCR import and independent MP4 decoding.
+Normal builder reproduces the experimental recipe and audit profile.
+
+Build plan 6d73c8206905d983b5b091583022c251f79992b0af0179dc6b0199da261eec75;
+image 33d27d2ab8e6ae2bfd9f914b0312d47d1a430d098ba450cc2073d8db39dd64fc,
+5122752678 bytes; OCI archive 1887065600 bytes, 21 layers, manifest
+sha256:cde4f671e077552c4e083ff5f06e8a6a5195bd096c7c0d5dd1ff6a995e6af4ee.
+Merged runtime scope 735 packages, 60 critical, 940 high, 1716
+medium, 5 fixable critical and 45 fixable high. All-layers 752
+packages, 68 critical, 1049 high, 1888 medium, 13 fixable critical
+and 107 fixable high. Both retain 1323 built-in ignored matches;
+no new project suppression. These counts exactly match the final
+experimental checkpoint. Artifact 15945693968, 11642284 bytes,
+GitHub-reported SHA-256
+fce0c14d1f69a5c500acecb020fa7adee5bb31a7dcf1ae6cb445f390be40d79a.
+Evidence from exact job logs and artifact metadata, not a separately
+rehashed copy of the new ZIP.
+https://github.com/bugrakoc/AI-contained/actions/runs/47551518224
+
+Standard hosted builder gate passed; no full application startup,
+native lifecycle, flattening, license/provenance, risk acceptance,
+registry acquisition or publication clearance. Next evaluate
+distribution-layer reduction separately from the qualified build,
+retaining immutable standard artifact provenance. Requalify any
+different output identity. M3.6 remains open.
