@@ -9,5 +9,4 @@ sentence-transformers==5.6.0 --hash=sha256:d2075b5e687a1611005e20ab04a6846994d51
 transformers==5.10.1 --hash=sha256:ccb919ea1b77338b44d0d45d23f7472081906b1bb6ed8e5f5cf4d692d1da03d4
 unstructured==0.24.1 --hash=sha256:1744bf99dec2e07df80f9ba1fa5160be41778c76b021174be44a0235e7284adf
 en-core-web-sm==3.8.0 --hash=sha256:1932429db727d4bff3deed6b34cfc05df17794f4a52eeb26cf8928f7c1a0fb85
-av==19.0.2 --hash=sha256:9c1da7aad0fa6c13b4a5c1e7985be0d13f8526a96284573acaf3d55ead6d3fe8
 opencv-python-headless==5.1.0.95 --hash=sha256:7d387d4a64abe0c737440d38b5a90822f9bbcc10c8ce06a35904d6ecf7a2fb30

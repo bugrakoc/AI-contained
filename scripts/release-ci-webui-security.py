@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tempfile
 
@@ -226,9 +227,10 @@ for env_name in ('RAG_EMBEDDING_MODEL', 'AUXILIARY_EMBEDDING_MODEL'):
 import av, cv2, tempfile, wave
 from faster_whisper.audio import decode_audio
 from rapidocr import RapidOCR
-print('PyAV bundled FFmpeg:', av.ffmpeg_version_info, av.library_versions, flush=True)
-assert av.ffmpeg_version_info.startswith('9.0.2')
-assert av.library_versions['libavcodec'][0] == 63
+assert version('av') == '14.0.1'
+assert version('faster-whisper') == '1.2.1'
+print('Retained upstream PyAV:', av.__version__, av.library_versions, flush=True)
+assert av.library_versions['libavcodec'][0] == 61
 info = cv2.getBuildInformation()
 print(info[info.find('Video I/O:'):info.find('Video I/O:')+1300], flush=True)
 codec_line = next(line for line in info.splitlines() if line.strip().startswith('avcodec:'))
@@ -283,21 +285,28 @@ with tempfile.TemporaryDirectory(prefix='webui-media-') as directory:
         capture.release()
 print('PASS independent local MP4 decoding through PyAV and OpenCV FFmpeg backend', flush=True)
 """
-    output = builder.podman("run", "--rm", "--pull=never", "--network=none", "--read-only",
-        "--cap-drop=all", "--security-opt=no-new-privileges", "--http-proxy=false", "--env-host=false",
-        "--image-volume=ignore", "--memory=6g", "--memory-swap=6g", "--pids-limit=256",
-        "--tmpfs", "/tmp:rw,nosuid,nodev,noexec,size=128m",
-        "--env", "HF_HUB_OFFLINE=1", "--env", "TRANSFORMERS_OFFLINE=1",
-        "--env", "HF_HUB_DISABLE_TELEMETRY=1", "--env", "OMP_NUM_THREADS=2",
-        "--env", "MKL_NUM_THREADS=2", "--env", "TOKENIZERS_PARALLELISM=false",
-        "--entrypoint", "python", image, "-I", "-c", probe, VERSION, *NAMES,
-        json.dumps(plan["python_security"]["new"], sort_keys=True))
+    try:
+        output = builder.podman("run", "--rm", "--pull=never", "--network=none", "--read-only",
+            "--cap-drop=all", "--security-opt=no-new-privileges", "--http-proxy=false", "--env-host=false",
+            "--image-volume=ignore", "--memory=6g", "--memory-swap=6g", "--pids-limit=256",
+            "--tmpfs", "/tmp:rw,nosuid,nodev,noexec,size=128m",
+            "--env", "HF_HUB_OFFLINE=1", "--env", "TRANSFORMERS_OFFLINE=1",
+            "--env", "HF_HUB_DISABLE_TELEMETRY=1", "--env", "OMP_NUM_THREADS=2",
+            "--env", "MKL_NUM_THREADS=2", "--env", "TOKENIZERS_PARALLELISM=false",
+            "--entrypoint", "python", image, "-I", "-u", "-c", probe, VERSION, *NAMES,
+            json.dumps(plan["python_security"]["new"], sort_keys=True))
+    except subprocess.CalledProcessError as exc:
+        # Retain completed synthetic smoke observations even on a later failure.
+        if exc.stdout:
+            print(exc.stdout, flush=True)
+        raise
     print(output, flush=True)
     (evidence/"webui-security-smoke.json").write_text(json.dumps({
         "exact_debian_versions": True, "exact_python_versions": True, "relay_imports": True,
         "jwt_jose_crypto_pdf_smoke": True, "node_driver_handshake": True,
         "local_html_partition": True, "spacy_model_preinstalled": True, "cached_cpu_embeddings": True,
         "multimedia_decode_smoke": True, "opencv_preprocessing_smoke": True,
+        "pyav_upstream_pin_retained": True,
         "fips_tested": False, "whisper_transcription_tested": False, "rapidocr_inference_tested": False,
         "browser_launch_tested": False, "application_startup_tested": False,
         "published": False, "output": output}, sort_keys=True)+"\n")

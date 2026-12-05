@@ -23,10 +23,9 @@ PACKAGES = {
     "transformers": ("5.5.4", "5.10.1", "transformers-5.10.1-py3-none-any.whl"),
     "unstructured": ("0.22.31", "0.24.1", "unstructured-0.24.1-py3-none-any.whl"),
     "en-core-web-sm": (None, "3.8.0", "en_core_web_sm-3.8.0-py3-none-any.whl"),
-    "av": ("14.0.1", "19.0.2", "av-19.0.2-cp312-abi3-manylinux_2_28_x86_64.whl"),
     "opencv-python-headless": ("4.13.0.92", "5.1.0.95", "opencv_python_headless-5.1.0.95-cp37-abi3-manylinux_2_28_x86_64.whl"),
 }
-LIMIT = 224 * 1024**2
+LIMIT = 192 * 1024**2
 MODEL_WHEEL = PACKAGES["en-core-web-sm"][2]
 MODEL_URL = ("https://github.com/explosion/spacy-models/releases/download/"
              "en_core_web_sm-3.8.0/" + MODEL_WHEEL)
@@ -138,7 +137,7 @@ def acquire(bundle, reviewed):
             "--no-deps", "--require-hashes",
             "--dest", str(bundle/"wheels"), "-r", str(path))
     verify(bundle, reviewed)
-    print("PASS exact thirteen hash-locked Python wheels", flush=True)
+    print("PASS exact twelve hash-locked Python wheels", flush=True)
 
 
 def install(bundle, reviewed):
@@ -164,7 +163,7 @@ def install(bundle, reviewed):
         "baseline_conflicts":sorted(baseline), "remaining_conflicts":sorted(remaining),
         "new_conflicts":[]}, sort_keys=True)+"\n")
     (evidence/"webui-python-requirements.txt").write_bytes((bundle/"python-requirements.txt").read_bytes())
-    print("PASS exact eleven Python replacements and two required additions, no new dependency conflicts", flush=True)
+    print("PASS exact ten Python replacements and two required additions, no new dependency conflicts", flush=True)
 
 
 if __name__ == "__main__":

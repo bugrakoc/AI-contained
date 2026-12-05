@@ -23,7 +23,7 @@ class WebUISecurityExperimentTests(unittest.TestCase):
         self.assertEqual(plan["base"]["reference"], core_build.PINS["webui"])
         self.assertEqual(set(plan["security"]["packages"]), set(m.NAMES))
         self.assertEqual(len(plan["security"]["archives"]), 4)
-        self.assertEqual(len(plan["python_security"]["wheels"]), 13)
+        self.assertEqual(len(plan["python_security"]["wheels"]), 12)
         self.assertIn(b"python -I /bundle/python-security.py install", context["Containerfile"])
         self.assertIn(b"RUN /bin/sh /bundle/install.sh", context["Containerfile"])
         self.assertEqual(plan["network"], "none")
@@ -56,6 +56,23 @@ class WebUISecurityExperimentTests(unittest.TestCase):
         for bad in (dict(after, unrelated="2"), dict(after, extra="1"), before):
             with self.assertRaises(ValueError):
                 m.python_security.check_delta(before, bad, review)
+
+    def test_pyav_compatibility_pin_preserved(self):
+        plan, _, files = m.prepare(self.inspect)
+        review = plan["python_security"]
+        self.assertNotIn("av", review["new"])
+        self.assertNotIn("av", review["old"])
+        self.assertEqual(review["new"]["opencv-python-headless"], "5.1.0.95")
+        self.assertNotIn(b"av==", files["python-requirements.txt"])
+        with self.assertRaises(ValueError):
+            m.python_security.plan(files["python-requirements.txt"] +
+                b"av==19.0.2 --hash=sha256:" + b"0"*64 + b"\n")
+        before = {k:v for k,v in review["old"].items() if v is not None}
+        before["av"] = "14.0.1"
+        after = dict(before, **review["new"])
+        m.python_security.check_delta(before, after, review)
+        with self.assertRaises(ValueError):
+            m.python_security.check_delta(before, dict(after, av="19.0.2"), review)
 
     def test_spacy_model_source_and_hash(self):
         _, _, files = m.prepare(self.inspect)

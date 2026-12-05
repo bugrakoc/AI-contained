@@ -1157,3 +1157,45 @@ Five other fixable Python findings remain pending. No risk acceptance,
 scanner suppression, standard builder promotion, deployment,
 registry publication or licensing clearance. Run the existing
 webui_security=true hosted-only workflow on new main.
+
+## Fourth WebUI rehearsal failure and compatibility correction (2026-12-05)
+
+Revision fb3dd0a1e7af7619922b2fb262ab5824f8bb07d7; lifecycle regression
+47548095897 passed, hosted rehearsal 47548176192 (job 145761514007)
+failed during functional smoke after successful build
+5399c70c26d9d0ad87eb8a88eef6aed03c8f5affa3f7f2d90cf152a244c167ee.
+Build plan 667f1b3f357a779270ac103653169a5c3b06d86d183211c2fa3dbc5455fdb216.
+All thirteen wheels installed, exact eleven replacements and two
+additions passed, baseline/final dependency conflict lists empty.
+The PyAV/FFmpeg and OpenCV libavcodec version assertions were reached
+and passed, but faster-whisper 1.2.1 decode_audio called av.open with
+metadata_errors="ignore"; PyAV 19.0.2 raised TypeError for the removed
+keyword. OpenCV functional image/video tests not reached. Audit
+skipped; retained build record only, artifact 15944855506.
+https://github.com/bugrakoc/AI-contained/actions/runs/47548176192
+
+Upstream faster-whisper latest stable remains v1.2.1 (2025-10-31).
+Its exact audio.py source uses this incompatible keyword.
+https://github.com/SYSTRAN/faster-whisper/releases/tag/v1.2.1
+https://github.com/SYSTRAN/faster-whisper/blob/v1.2.1/faster_whisper/audio.py
+Retain original digest-pinned Open WebUI base's av 14.0.1 (also
+the deliberate upstream FIPS compatibility pin); do not patch
+faster-whisper, use an unreleased commit, or pursue alternative PyAV
+versions in this batch. No separate PyAV wheel acquisition.
+Keep OpenCV 5.1.0.95 trial with all real audio, image and video tests.
+Require installed av 14.0.1, faster-whisper 1.2.1, PyAV libavcodec
+major 61, and OpenCV libavcodec major 63. Exact package inventory
+must preserve all unselected packages including av. Twelve wheel
+bundle: ten replacements, two additions; 192 MiB budget. Add regression
+test that rejects an av override or inventory change. Unbuffered
+smoke and print captured synthetic stdout on failure so earlier
+passing probes are visible; failure still propagates.
+
+The previous 31-remaining projection is withdrawn. 32 fixable
+high/critical PyAV matches remain; if the OpenCV update addresses
+15 of its 28 matches (13 need FFmpeg 9.1), projected remaining 50
+of original 143, not established until audit. Five other Python
+findings remain. No exception or suppression, no FIPS claim,
+no host changes or deployment. Retry the experimental rehearsal
+at new main. Preserve the third successful candidate if this
+bounded OpenCV-only multimedia attempt fails.
