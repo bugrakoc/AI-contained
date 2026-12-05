@@ -6,6 +6,16 @@ on:
         description: 'Type REHEARSE to authorize pinned builds, scanner downloads and image audit'
         required: true
         type: string
+      component:
+        description: 'Choose all components or a single component for a scoped retry'
+        required: true
+        type: choice
+        default: all
+        options:
+          - all
+          - inference
+          - webui
+          - execution
       lean_inference:
         description: 'Evaluate dedicated Ollama + Python Inference (experimental, CPU smoke only)'
         required: true
@@ -28,7 +38,7 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        component: [inference, webui, execution]
+        component: ${{ fromJSON(inputs.component == 'all' && '["inference","webui","execution"]' || format('["{0}"]', inputs.component)) }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
