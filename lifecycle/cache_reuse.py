@@ -21,7 +21,10 @@ def verified(root, plan, backend, *, clock=time.time):
     summary = inventory.acquisition(slot)
     if summary["build_record"] != "absent":
         raise Error("Completed build receipt exists; cache is not a failed-build retry")
-    rows, blockers = own.records(root)
+    # Unrelated sealed historical records are inventory concerns, not
+    # dependencies of a verified current acquisition.
+    rows, blockers = own.records(root, slot=slot.name,
+                                 candidate=backend.build_plan(root, plan)["candidate"])
     if any(not blocker.startswith("Unresolved owned operation: ") for blocker in blockers):
         raise Error("Invalid or unknown ownership record; cache reuse refused")
     owners = [row for row in rows if row["kind"] == plan["review"]["request"]["ecosystem"] + "-acquire"

@@ -72,11 +72,11 @@ def verify_disposed(slot, acquisition):
             or any(type(x) is not int or x < 0 for x in intent["bundle_identity"])
             or done != seal({"schema":1, "intent_sha256":intent["record_sha256"], "state":"disposed"})):
         raise Error("Archive disposal evidence differs")
-    rows, blockers = own.records(slot.parent)
-    if any(not b.startswith("Unresolved owned operation: ") for b in blockers):
+    # Completed disposal is receipt verification, not a new deletion.
+    owners, owner_blockers = own.records(slot.parent, operation_id=intent["acquisition_operation_id"])
+    builds, build_blockers = own.records(slot.parent, operation_id=intent["build_operation_id"])
+    if owner_blockers or build_blockers:
         raise Error("Invalid ownership evidence for disposed archive")
-    owners = [r for r in rows if r["id"] == intent["acquisition_operation_id"]]
-    builds = [r for r in rows if r["id"] == intent["build_operation_id"]]
     if (len(owners) != 1 or len(builds) != 1
             or owners[0]["kind"] != acquisition["plan"]["review"]["request"]["ecosystem"]+"-acquire"
             or owners[0]["phase"] != "published" or owners[0]["slot"] != slot.name
@@ -117,7 +117,8 @@ def action(root, row, query, allow_stopped=(), *, clock=time.time):
     if (pol["keep"] and age <= pol["max_age_days"]*86400
             and summary["archive_bytes"] <= pol["max_archive_bytes"]):
         return None, None
-    rows, blockers = own.records(root)
+    rows, blockers = own.records(root, slot=slot.name, candidate=row["candidate"],
+                                 image_id=row["image_id"])
     if any(not b.startswith("Unresolved owned operation: ") for b in blockers):
         raise Error("Invalid ownership records")
     owners = [r for r in rows if r["slot"] == slot.name and r["kind"] == row["kind"].replace("-build","-acquire")

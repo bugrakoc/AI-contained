@@ -129,6 +129,51 @@ class ReuseTests(unittest.TestCase):
         with self.assertRaises(python.Error):
             cache_reuse.verified(self.root, self.plan, python)
 
+    def test_unrelated_missing_stage_does_not_block_exact_cache(self):
+        for backend in (python, apt):
+            with self.subTest(backend=backend.__name__):
+                self.setup_backend(backend)
+                self.acquire()
+                unrelated = dict(self.plan, plan_sha256="f" * 64)
+                kind = "python-acquire" if backend is python else "apt-acquire"
+                operation = own.Operation(self.root, kind, unrelated)
+                operation.stage.rmdir()
+                before = operation.path.read_bytes()
+                self.assertTrue(own.records(self.root)[1])
+                self.assertTrue(cache_reuse.verified(self.root, self.plan, backend)["cache_hit"])
+                self.assertEqual(operation.path.read_bytes(), before)
+                self.assertFalse(operation.stage.exists())
+                # Broken historical record remains a diagnostic, not a
+                # target or authority for any cleanup action.
+                clean = cache_cleanup.plan(self.root, self.podman, lambda *args:False)
+                self.assertFalse(any(a["operation_id"] == operation.record["id"]
+                                     for a in clean["actions"]))
+
+    def test_related_missing_stage_still_blocks_exact_cache(self):
+        self.setup_backend(python)
+        self.acquire()
+        operation = own.Operation(self.root, "python-build", python.build_plan(self.root, self.plan))
+        operation.stage.rmdir()
+        with self.assertRaises(python.Error):
+            cache_reuse.verified(self.root, self.plan, python)
+
+    def test_unclassifiable_header_blocks_reuse_but_not_exact_cleanup(self):
+        self.setup_backend(python)
+        self.acquire()
+        older = own.Operation(self.root, "python-acquire", self.plan)
+        older.path.write_text("{")
+        before = older.path.read_bytes()
+        with self.assertRaises(python.Error):
+            cache_reuse.verified(self.root, self.plan, python)
+        # Exact new operation can remove its own safely observed stage,
+        # without ever interpreting the damaged record as deletion authority.
+        current = own.Operation(self.root, "python-acquire", self.plan)
+        self.assertTrue(cache_cleanup.finish_new(
+            self.root, current, self.podman, lambda *args:False, self.show))
+        self.assertFalse(current.stage.exists())
+        self.assertTrue(older.stage.exists())
+        self.assertEqual(older.path.read_bytes(), before)
+
     def test_different_plan_cannot_use_existing_slot(self):
         self.setup_backend(python)
         self.acquire()

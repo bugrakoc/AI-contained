@@ -321,16 +321,9 @@ def plan(root, query, exists, allow_stopped=(), only_operation=None, discard=())
             raise Error("Requested discard slot unavailable")
         return ops.seal(body)
     ops.private_root(root)
-    rows, blockers = own.records(root)
-    if only_operation is not None:
-        if not own.IDENTITY.fullmatch(only_operation):
-            raise Error("Invalid scoped cleanup operation ID")
-        rows = [row for row in rows if row["id"] == only_operation]
-        if len(rows) != 1:
-            raise Error("New operation ownership unavailable for cleanup")
-        # Do not treat unrelated unresolved operations as deletion targets.
-        blockers = [b for b in blockers if b == "Unresolved owned operation: " + only_operation
-                    or not b.startswith("Unresolved owned operation: ")]
+    rows, blockers = own.records(root, operation_id=only_operation)
+    if only_operation is not None and len(rows) != 1:
+        raise Error("New operation ownership unavailable for cleanup")
     body["blockers"] = blockers
     for row in rows:
         action = {"operation_id": row["id"], "record_sha256": row["record_sha256"]}
@@ -474,7 +467,7 @@ def apply_actions(root, reviewed, query, exists, approved):
     """Execute reviewed actions under the caller's existing lifecycle lock."""
     completed = []
     for action in reviewed["actions"]:
-        rows, _ = own.records(root)
+        rows, _ = own.records(root, operation_id=action["operation_id"])
         row = next((r for r in rows if r["id"] == action["operation_id"]), None)
         if row is None or row["record_sha256"] != action["record_sha256"]:
             raise Error("Cleanup operation identity changed")

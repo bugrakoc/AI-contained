@@ -879,3 +879,35 @@ release is authorized by this closeout. Preserve existing local and
 isolated evidence. M3.6 is not started; await explicit maintainer
 instructions. M3.8 guided operator experience remains a mandatory
 release gate.
+
+## M3.6-S — Scoped ownership verification (2026-12-05)
+
+Maintainer approved simplifying ownership/cache coupling after a portable
+Humanize 4.17.0 acquisition on refreshed Execution completed but build
+preview refused two unrelated-or-unclassified historical operation/resource
+records. Acquisition bb5173f9d87bad9225298f90c98acf516c0551f10e7f7b5259b8bce05a61c82a,
+operation b3e40c9f0fb3ae6ccacddeab68253a60, wheel 133715 bytes, expected
+SHA-256 verified. Rejected records 8355a6415bc0fac6af58c120cc313ce1 and
+ecd24fbf8c230ef637be27c232d23506; precise rejection cause not established.
+No historical evidence removed or rewritten.
+
+First bounded simplification: split full inventory from slot and exact
+operation observation. Only validated sealed headers establish scope;
+unrelated resource observations are not build/qualification prerequisites.
+Same-slot and candidate/image alias checks remain, as do strict receipt,
+archive, base, configuration, lock, approval and no-overwrite checks.
+Unclassifiable headers still fail closed for slot scans because their
+relation cannot be established. Exact newly owned cleanup uses only its
+record and existing resource safety/consumer checks; archive deletion
+still requires relevant acquisition/build ownership. Completed disposal
+verification reads its two exact bound records. Explicit cache inventory
+continues to report all damaged or abandoned resources; no new cleanup
+authority or journal recovery path. Existing schemas retained for
+compatibility; do not add recovery mechanisms. Further journal removal
+is a separate design decision after native evidence, not a claim that
+this pass eliminates the entire ownership subsystem.
+
+Regression additions cover Python/APT unrelated missing stages, related
+missing stages, unclassifiable records, exact cleanup and retention of
+damaged evidence. CI and native retry pending. Keep the acquired slot;
+no reacquisition or host cleanup required if scoped verification passes.

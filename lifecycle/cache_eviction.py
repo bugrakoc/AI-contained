@@ -24,7 +24,7 @@ def seal(body):
 
 
 def related(root, slot, kind):
-    rows, blockers = own.records(root)
+    rows, blockers = own.records(root, slot=slot.name)
     if any(not b.startswith("Unresolved owned operation: ") for b in blockers):
         raise Error("Invalid ownership records; archive retirement refused")
     owners = [r for r in rows if r["slot"] == slot.name and r["kind"] == kind+"-acquire"
@@ -91,7 +91,7 @@ def current_plan(root, base):
 def candidates(root, exists, *, clock=time.time, only_slot=None):
     """Verified unbuilt managed slots, never unknown or live build resources."""
     from lifecycle import cache_inventory as inv
-    rows, _ = own.records(root)
+    rows, _ = own.records(root, slot=only_slot)
     result = []
     for row in rows:
         if (row["phase"] != "published" or not row["kind"].endswith("-acquire")

@@ -243,18 +243,42 @@ class Operation:
         self.advance("published", image_id=image)
 
 
-def records(root):
-    """Bounded read-only report. Never traverse unowned stages."""
+def records(root, *, slot=None, operation_id=None, candidate=None, image_id=None):
+    """Observe only the selected resources, or all for explicit inventory.
+
+    Validate record headers before using their scope. A sealed record for a
+    different slot need not have surviving disposable resources. Invalid or
+    unreadable headers cannot establish scope and remain blockers in a slot
+    scan. Exact-operation observation does not inspect unrelated records.
+    Never infer deletion authority from scope alone.
+    """
+    if slot is not None and (not isinstance(slot, str) or not HASH.fullmatch(slot)):
+        raise Error("Invalid ownership slot scope")
+    if operation_id is not None and (
+            not isinstance(operation_id, str) or not IDENTITY.fullmatch(operation_id)
+            or slot is not None or candidate is not None or image_id is not None):
+        raise Error("Invalid ownership operation scope")
+    if slot is None and (candidate is not None or image_id is not None):
+        raise Error("Candidate scope requires a slot")
+    if candidate is not None and (not isinstance(candidate, str) or not
+            re.fullmatch(r"localhost/ai-contained-execution:(?:pkg|apt)-v1-[0-9a-f]{24}", candidate)):
+        raise Error("Invalid ownership candidate scope")
+    if image_id is not None and (not isinstance(image_id, str) or not HASH.fullmatch(image_id)):
+        raise Error("Invalid ownership image scope")
     directory = root / DIRECTORY
     if not os.path.lexists(directory):
         return [], []
     journal(root)
     entries = []
-    with os.scandir(directory) as iterator:
-        for entry in iterator:
-            if len(entries) >= MAX_OPERATIONS * 2:
-                raise Error("Operation journal exceeds entry limit")
-            entries.append(entry.name)
+    if operation_id is not None:
+        # Direct lookup, with the same strict regular-file and identity checks.
+        entries = [operation_id + ".json"]
+    else:
+        with os.scandir(directory) as iterator:
+            for entry in iterator:
+                if len(entries) >= MAX_OPERATIONS * 2:
+                    raise Error("Operation journal exceeds entry limit")
+                entries.append(entry.name)
     rows, blockers = [], []
     names = set(entries)
     for name in sorted(entries):
@@ -266,6 +290,11 @@ def records(root):
         operation_id = name[:-5]
         try:
             row = read(directory / name, operation_id)
+            if slot is not None and not (
+                    row["slot"] == slot
+                    or candidate is not None and row["candidate"] == candidate
+                    or image_id is not None and row["image_id"] == image_id):
+                continue
             stage = root / row["stage"]
             if row["phase"] == "published" and row["kind"].endswith("-acquire"):
                 stage = root / row["slot"]
