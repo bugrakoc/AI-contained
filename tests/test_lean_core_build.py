@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from lifecycle import artifacts, core_build, lean_core_build as m
+from lifecycle import artifacts, core_build, webui_core_build as w, lean_core_build as m
 
 
 class LeanCoreTests(unittest.TestCase):
@@ -115,3 +115,68 @@ class LeanCoreTests(unittest.TestCase):
                 (bundle / "debs" / name).write_bytes(b"wrong")
             with self.assertRaisesRegex(m.Error, "archive digest differs"):
                 m.verify_bundle(bundle, plan)
+
+
+    def test_webui_standard_recipe_and_receipt(self):
+        plan, ctx = m.prepare("webui", self.inspect)
+        old, _ = core_build.prepare("webui", self.inspect)
+        self.assertEqual((plan, ctx), w.prepare(self.inspect))
+        self.assertNotIn("experimental", plan)
+        self.assertNotEqual(plan["plan_sha256"], old["plan_sha256"])
+        self.assertEqual(len(plan["security"]["archives"]), 4)
+        self.assertEqual(len(plan["python_security"]["wheels"]), 12)
+        self.assertNotIn("av", plan["python_security"]["new"])
+        self.assertIn(b"RUN /bin/sh /bundle/install.sh && python -I /bundle/python-security.py install", ctx["Containerfile"])
+        with self.assertRaises(m.Error):
+            m.build_one(plan, ctx, self.inspect, lambda _: False, self.fail)
+        image = "d"*64
+        def inspect(ref):
+            if ref in (image, plan["candidate"]):
+                return {"id": image, "os":"linux", "arch":"amd64", "repo_digests":[]}
+            return self.inspect(ref)
+        def execute(*args):
+            for arg in ("--network=none", "--pull=never", "--http-proxy=false",
+                        "BASE_IMAGE="+"c"*64, "/fixture/webui:/bundle:ro,Z"):
+                self.assertIn(arg, args)
+            self.assertNotIn("io.ai-contained.experimental=webui-security", args)
+            self.assertEqual(set(p.name for p in Path(args[-1]).iterdir()), set(ctx))
+            Path(args[args.index("--iidfile")+1]).write_text(image)
+        with patch.object(w, "verify_bundle") as verify:
+            record = m.build_one(plan, ctx, inspect, lambda _: False, execute, bundle=Path("/fixture/webui"))
+            self.assertEqual(verify.call_count, 2)
+        self.assertEqual(artifacts.validate_record_metadata(record), ("webui", image))
+        self.assertFalse(record["deployment_authorized"])
+        self.assertFalse(record["runtime_validated"])
+
+    def test_webui_acquire_and_build_approval(self):
+        reports = []
+        calls = []
+        def approve():
+            phrase = reports[-1]["approval_phrase"]
+            return phrase if phrase.startswith("ACQUIRE ") else "NO"
+        with patch.object(core_build, "lock_runtime", return_value=nullcontext()), \
+             patch.object(w, "acquire_bundle", side_effect=lambda *a: calls.append("acquire")), \
+             patch.object(m, "build_one") as build:
+            with self.assertRaises(m.Error):
+                m.run_build(("webui",), self.inspect, lambda _: False, self.fail,
+                            approve, reports.append)
+            build.assert_not_called()
+        self.assertEqual(calls, ["acquire"])
+        self.assertTrue(reports[0]["downloads"])
+        self.assertFalse(reports[-1]["downloads"])
+
+    def test_webui_registration_rejects_old_or_experimental_plan(self):
+        current, _ = w.prepare(self.inspect)
+        old, _ = core_build.prepare("webui", self.inspect)
+        image = "d"*64
+        def record(plan):
+            return {"schema":1, "kind":"local-controlled-build-record", "plan":plan,
+                    "output_image_id":image, "platform":"linux/amd64",
+                    "runtime_validated":False, "independent_attestation":False,
+                    "deployment_authorized":False}
+        with patch.object(artifacts, "validate_record", return_value=("webui", image)), \
+             patch.object(core_build, "image_info", side_effect=lambda _, ref: self.inspect(ref)), \
+             patch.object(artifacts, "private_directory", side_effect=AssertionError("Must not write")):
+            for plan in (old, dict(current, experimental=True)):
+                with self.assertRaises(m.Error):
+                    artifacts.publish(record(plan), self.fail)

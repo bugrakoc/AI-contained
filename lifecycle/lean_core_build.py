@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import re
 
-from lifecycle import core_build as legacy, preview, execution_build
+from lifecycle import core_build as legacy, preview, execution_build, webui_core_build
 
 ROOT = preview.ROOT
 Error = legacy.BuildError
@@ -115,8 +115,10 @@ RUN mkdir -p /models/blobs /models/manifests /models/manifests-v2 /root/.ollama
 
 
 def prepare(component, inspect):
+    if component == "webui":
+        return webui_core_build.prepare(inspect)
     if component != "inference":
-        return legacy.prepare(component, inspect)
+        raise Error("Unsupported Core component")
     lock = (ROOT / LOCK).read_bytes()
     refs = [line for line in lock.decode().splitlines() if line and not line.startswith("#")]
     if refs != [PYTHON, OLLAMA]:
@@ -154,8 +156,10 @@ def verify_plan(plan, component, inspect):
 
 
 def build_one(plan, context, inspect, exists, execute, *, bundle=None):
+    if plan["component"] == "webui":
+        return webui_core_build.build_one(plan, context, inspect, exists, execute, bundle=bundle)
     if plan["component"] != "inference":
-        return legacy.build_one(plan, context, inspect, exists, execute)
+        raise Error("Unsupported Core component")
     if verify_plan(plan, "inference", inspect) != context:
         raise Error("Staged context differs from approved plan")
     if exists(plan["candidate"]):
@@ -201,11 +205,10 @@ def run_build(components, inspect, exists, execute, read_answer, show, plan_only
         raise Error("Core bases must be distinct")
     if any(exists(p["candidate"]) for p in plans):
         raise Error("Candidate tag already exists")
-    inference = next((p for p in plans if p["component"] == "inference"), None)
     digest = legacy.canonical(plans)
-    first = "ACQUIRE " + digest if inference else "BUILD " + digest
+    first = "ACQUIRE " + digest
     show({"plans": plans, "approval_phrase": first,
-          "downloads": inference is not None, "no_deployment_changes": True})
+          "downloads": True, "no_deployment_changes": True})
     if plan_only:
         return
     if read_answer() != first:
@@ -214,17 +217,25 @@ def run_build(components, inspect, exists, execute, read_answer, show, plan_only
         contexts = [verify_plan(p, c, inspect) for p, c in zip(plans, components)]
         if any(exists(p["candidate"]) for p in plans):
             raise Error("Candidate tag collision after approval")
-        bundle = None
-        if inference:
-            bundle = Path(tmp) / "bundle"
-            acquire_bundle(bundle, inference, execute)
-            contexts = [verify_plan(p, c, inspect) for p, c in zip(plans, components)]
-            show({"plans": plans, "approval_phrase": "BUILD " + digest,
-                  "downloads": False, "verified_security_archives": True,
-                  "no_deployment_changes": True})
-            legacy.authorize(plans, read_answer())
-            contexts = [verify_plan(p, c, inspect) for p, c in zip(plans, components)]
-            verify_bundle(bundle, inference)
+        bundles = {}
+        for plan in plans:
+            component = plan["component"]
+            bundle = Path(tmp) / component
+            acquire = acquire_bundle if component == "inference" else webui_core_build.acquire_bundle
+            acquire(bundle, plan, execute)
+            bundles[component] = bundle
+        contexts = [verify_plan(p, c, inspect) for p, c in zip(plans, components)]
+        show({"plans": plans, "approval_phrase": "BUILD " + digest,
+              "downloads": False, "verified_security_archives": True,
+              "no_deployment_changes": True})
+        legacy.authorize(plans, read_answer())
+        contexts = [verify_plan(p, c, inspect) for p, c in zip(plans, components)]
+        if any(exists(p["candidate"]) for p in plans):
+            raise Error("Candidate tag collision after approval")
+        for plan in plans:
+            component = plan["component"]
+            verify = verify_bundle if component == "inference" else webui_core_build.verify_bundle
+            verify(bundles[component], plan)
         for plan, context in zip(plans, contexts):
             show(build_one(plan, context, inspect, exists, execute,
-                           bundle=bundle if plan["component"] == "inference" else None))
+                           bundle=bundles[plan["component"]]))

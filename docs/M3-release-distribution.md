@@ -1253,3 +1253,70 @@ native disposable Fedora VM startup, actual auth, document/embedding
 workflow, execution relay, preserved chats and rollback qualification.
 No deployment, publication, FIPS qualification, browser launch,
 Whisper transcription or OCR inference clearance. M3.6 remains open.
+
+## WebUI remediation consolidation and residual risk gate (2026-12-05)
+
+Independently downloaded final audit 15944931507; exact ZIP SHA-256
+5a06f5d797f4c2955686f868969556fb7afa570bebaec251e099d7005b443cf8
+and all listed internal report checksums verified. Runtime report
+confirms 50 fixable high/critical matches: FFmpeg 7.1 (32), FFmpeg
+9.0.2 (13), torch 2.9.1+cpu, pyarrow 20.0.0, fsspec 2025.3.0,
+black 26.5.1, filelock 3.32.7 (one high each). No scanner exception.
+
+Residual risk review, not release clearance:
+- Multimedia: preserve upstream PyAV/faster-whisper pin after observed
+  incompatible API; OpenCV 9.0.2 fixes 15 matches but 13 require 9.1.
+  A malicious local file can reach parsers despite network isolation.
+  Restrict untrusted media/document inputs until reviewed; do not
+  assert all matches exploitable or safe. Re-evaluate upstream stable
+  wheels and dependency pins before enabling broader media workflows.
+- Torch checkpoint loading and custom model code: use only reviewed
+  local assets and no remote-code trust; this is a mitigation, not
+  proof that every upstream model loader enforces the same option.
+- PyArrow IPC parsing: review actual data loading paths and avoid
+  untrusted Arrow input; upstream Pi pin may not be relevant on amd64
+  but changing it requires qualification, not a blanket upgrade.
+- fsspec and filelock: retain compatibility constraints noted above;
+  no broad writable host shares, no network-enabled fetch path;
+  local file handling and shared writable cache still need review.
+- Black advisory is specifically its GitHub Action; installed
+  formatter reachability not established. No project suppression.
+- Raw runtime 60 critical/940 high and all-layers 68 critical/1049
+  high remain. Fixable counts are not unique CVEs, nor risk scores.
+  Review Debian backports/match namespaces and actual reachability
+  before release. Current 1323 built-in ignored kernel-header
+  matches not project-approved exceptions.
+- Rootless, read-only root, cap-drop ALL, no-new-privileges, private
+  localhost WebUI, internal network, separate Execution network
+  none and guarded relay are existing defense-in-depth. Confirm
+  live configuration and auth on native VM; not a sandbox escape
+  proof. Do not expose this candidate to untrusted users or files.
+- Inherited layers still include superseded binaries; squashed
+  scanner scope is merged runtime filesystem, NOT a squashed
+  distribution image. All-layers fixable high/critical =120.
+  Evaluate separate flattened artifact in future only with exact
+  config, labels, filesystem/ownership, startup and audit parity.
+  Do not silently change qualified artifact identity.
+- OpenCV/PyAV/FFmpeg and model licenses, exact corresponding source,
+  notices and publisher provenance still require distribution
+  review. No GHCR write permission or publication authorized.
+
+Integrate the hosted-passed recipe into standard approval-bound
+Core builder via lifecycle/webui_core_build.py. Identical composed
+WebUI Containerfile, exact upstream digest, four Debian replacements,
+ten Python replacements and two additions; no package changes.
+New standard receipt binds security scripts, exact archive/wheel
+locks and builder, base identity, context hashes, canonical plan;
+separate ACQUIRE and BUILD approvals, private disposable acquisition
+bundle, verified files before and after offline build; no deployment
+authority. Host-side wheel validation uses the established safe
+archive reader. Build-all uses separate per-component bundles.
+Historical core_build.py and original recipes preserved; old receipt
+reading remains supported, new local WebUI receipt registration
+requires current exact nonexperimental plan. Experimental hosted
+path remains available, with same smoke factored for normal hosted
+WebUI path. Inference recipe/pins unchanged, but shared routing
+module hash changes future Inference plan IDs; old receipts retained.
+Normal rehearsal with webui_security=false must now pass full smoke
+and audit before native portable VM update. No native validation,
+registry publication, risk acceptance or M3.6 completion yet.

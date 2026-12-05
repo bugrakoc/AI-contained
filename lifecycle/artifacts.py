@@ -2,7 +2,7 @@
 """Private local artifact receipts; not independent supply-chain attestation."""
 import os
 from pathlib import Path
-from lifecycle import core_build, lean_core_build, execution_build, preview
+from lifecycle import core_build, lean_core_build, execution_build, preview, webui_core_build
 import re
 from lifecycle import migration_config as cfg, migration_registry as reg
 from lifecycle import package_operations as ops, migration_diagnostics as diagnostic
@@ -108,6 +108,10 @@ def publish(record, podman, *, root=None):
             or (component == "inference" and
                 plan.get("ollama_source", {}).get("reference") != lean_core_build.OLLAMA)):
         raise Error("New artifact receipt does not match reviewed base pins")
+    if component == "webui":
+        current, _ = webui_core_build.prepare(lambda ref: core_build.image_info(podman, ref))
+        if plan != current:
+            raise Error("New WebUI artifact receipt does not match current reviewed security plan")
     root = root_path() if root is None else root
     private_directory(root)
     directory = private_directory(root / "artifacts")

@@ -137,6 +137,14 @@ def main():
     evidence = Path(os.environ["RUNNER_TEMP"])/"ai-contained-release-audit"
     evidence.mkdir(mode=0o700)
     (evidence/"build-record.json").write_text(json.dumps(record, sort_keys=True)+"\n")
+    smoke_result = smoke(image, plan)
+    (evidence/"webui-security-smoke.json").write_text(json.dumps(smoke_result, sort_keys=True)+"\n")
+    print(json.dumps({"operation": "webui-security-experiment", "source_commit": source,
+        "image_id": image, "image_size_bytes": int(builder.podman(
+            "image", "inspect", "--format", "{{.Size}}", image)), "published": False}, sort_keys=True), flush=True)
+
+
+def smoke(image, plan):
     probe = """import ssl, subprocess, sys, io, time, json
 from importlib.metadata import version
 for name in sys.argv[2:6]:
@@ -301,7 +309,7 @@ print('PASS independent local MP4 decoding through PyAV and OpenCV FFmpeg backen
             print(exc.stdout, flush=True)
         raise
     print(output, flush=True)
-    (evidence/"webui-security-smoke.json").write_text(json.dumps({
+    return {
         "exact_debian_versions": True, "exact_python_versions": True, "relay_imports": True,
         "jwt_jose_crypto_pdf_smoke": True, "node_driver_handshake": True,
         "local_html_partition": True, "spacy_model_preinstalled": True, "cached_cpu_embeddings": True,
@@ -309,10 +317,7 @@ print('PASS independent local MP4 decoding through PyAV and OpenCV FFmpeg backen
         "pyav_upstream_pin_retained": True,
         "fips_tested": False, "whisper_transcription_tested": False, "rapidocr_inference_tested": False,
         "browser_launch_tested": False, "application_startup_tested": False,
-        "published": False, "output": output}, sort_keys=True)+"\n")
-    print(json.dumps({"operation": "webui-security-experiment", "source_commit": source,
-        "image_id": image, "image_size_bytes": int(builder.podman(
-            "image", "inspect", "--format", "{{.Size}}", image)), "published": False}, sort_keys=True), flush=True)
+        "published": False, "output": output}
 
 
 if __name__ == "__main__":

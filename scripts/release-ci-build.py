@@ -102,6 +102,13 @@ def build(component):
         spec.loader.exec_module(module)
         smoke = module.smoke(result[0]["output_image_id"], lean_core_build.VERSION, security=True)
         (evidence / "lean-smoke.json").write_text(json.dumps(smoke, sort_keys=True)+"\n")
+    if component == "webui":
+        spec = importlib.util.spec_from_file_location("webui_smoke",
+            Path(__file__).with_name("release-ci-webui-security.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        smoke = module.smoke(result[0]["output_image_id"], result[0]["plan"])
+        (evidence / "webui-security-smoke.json").write_text(json.dumps(smoke, sort_keys=True)+"\n")
     print(json.dumps({"operation": "hosted-release-build-rehearsal",
                       "source_commit": source, "component": component,
                       "image_id": result[0]["output_image_id"],
