@@ -92,3 +92,44 @@ class AuditTests(unittest.TestCase):
         for key in set(context)-{"Containerfile"}:
             self.assertEqual(context[key], files[key])
         self.assertNotEqual(lean.PYTHON, lean.artifacts.PINS["inference"])
+
+
+    def test_oci_directory_verifies_all_layers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            layout = Path(tmp)
+            blobs = layout/"blobs"/"sha256"
+            blobs.mkdir(parents=True)
+            def blob(raw):
+                digest = hashlib.sha256(raw).hexdigest()
+                (blobs/digest).write_bytes(raw)
+                return {"digest":"sha256:"+digest,"size":len(raw)}
+            config = blob(json.dumps({"os":"linux","architecture":"amd64"}).encode())
+            layer = blob(b"synthetic compressed layer")
+            manifest = blob(json.dumps({"config":config,"layers":[layer]}).encode())
+            (layout/"index.json").write_text(json.dumps({"manifests":[manifest]}))
+            image = config["digest"][7:]
+            result = audit.verify_layout(layout,image)
+            self.assertEqual(result["source_format"],"oci-dir")
+            self.assertEqual(result["compressed_layer_bytes"],layer["size"])
+            with self.assertRaises(audit.ERROR):
+                audit.verify_layout(layout,"a"*64)
+            path = blobs/layer["digest"][7:]
+            path.write_bytes(b"x"*layer["size"])
+            with self.assertRaisesRegex(audit.ERROR,"OCI blob content differs"):
+                audit.verify_layout(layout,image)
+            path.unlink()
+            path.symlink_to("/dev/null")
+            with self.assertRaises(audit.ERROR):
+                audit.verify_layout(layout,image)
+
+    def test_scoped_retry_and_node24_action_pins(self):
+        root = Path(__file__).resolve().parents[1]/".github/workflows"
+        preview = (root/"release-build-preview.yml").read_text()
+        self.assertIn("component:",preview)
+        self.assertIn("fromJSON(inputs.component",preview)
+        self.assertIn("actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",preview)
+        for name in ("release-build-preview.yml","lifecycle-regression.yml"):
+            workflow = (root/name).read_text()
+            self.assertIn("actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd",workflow)
+            self.assertNotIn("ea165f8d65b6e75b540449e92b4886f43607fa02",workflow)
+            self.assertNotIn("11bd71901bbe5b1630ceea73d27597364c9af683",workflow)
