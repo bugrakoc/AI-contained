@@ -31,13 +31,32 @@ class ExecutionBuildTests(unittest.TestCase):
     def test_pinned_plan(self):
         plan, files, context = m.prepare(self.inspect)
         self.assertEqual(plan, m.prepare(self.inspect)[0])
-        self.assertEqual(plan["debian_packages"], 330)
+        self.assertEqual(plan["debian_packages"], 336)
         self.assertEqual(plan["python_wheels"], 12)
         self.assertEqual(plan["pull"], "never")
         self.assertEqual(plan["installation_network"], "none")
         self.assertFalse(plan["deploy"])
         self.assertIn(b"FROM " + b"\x24{BASE_IMAGE}", context["Containerfile"])
         self.assertEqual(set(context), {"Containerfile", "install.sh"})
+
+    def test_reviewed_security_replacements(self):
+        root = m.ROOT / "execution"
+        upgrades = {
+            "libssl3t64": ("3.5.9-1~deb13u1", "3.5.10-1~deb13u1"),
+            "openssl": ("3.5.9-1~deb13u1", "3.5.10-1~deb13u1"),
+            "openssl-provider-legacy": ("3.5.9-1~deb13u1", "3.5.10-1~deb13u1"),
+            "libzstd1": ("1.5.7+dfsg-1", "1.5.7+dfsg-1+deb13u1"),
+            "login.defs": ("1:4.17.4-2", "1:4.17.4-2+deb13u1"),
+            "passwd": ("1:4.17.4-2", "1:4.17.4-2+deb13u1"),
+        }
+        lock = dict(line.split("=", 1) for line in (root/"apt.lock").read_text().splitlines())
+        before = (root/"install.sh").read_text().split("cat > /tmp/security-before <<'EOF'\n")[1].split("\nEOF")[0]
+        self.assertEqual(dict(line.split("=", 1) for line in before.splitlines()),
+                         {k: v[0] for k,v in upgrades.items()})
+        self.assertEqual({k:lock[k] for k in upgrades}, {k:v[1] for k,v in upgrades.items()})
+        self.assertIn('diff -u /tmp/security-before /tmp/removals', (root/"install.sh").read_text())
+        self.assertIn('"${security[@]}"', (root/"acquire.sh").read_text())
+        self.assertIn('diff -u apt.lock /tmp/resolved', (root/"acquire.sh").read_text())
 
     def test_base_without_digest_fails(self):
         with self.assertRaises(core_build.BuildError):
