@@ -706,3 +706,25 @@ with build plan caf1125551975afbc79b40b79db0ce8626e78a8c020dda6802172d1bb8f40ce4
 listed. No image switch performed; manual WebUI and actual model generation
 not explicitly reported in this baseline transcript. Native update preview
 and approval remain separate. No historical migration replay or cleanup.
+
+### Migrated NVIDIA Inference switch — native scoped pass (2026-12-06)
+
+Reviewed and applied UPDATE plan
+c407f5c8745c95fd9de6cfa3b326910a9336e66c771475718bc7b14206dfca92
+from baseline configuration c95808d02bdf314e2c8d0be0c574a4dfb06043081e6e5e04a4f1d050981db474.
+Verified pre-switch backup manual-backup-xbn35a62 retained. Inference
+3550f84f2bb408ca3146ba31b202d4e891d8aff9c4108b280c7a5ee16af01ee6
+selected, previous 4bc38fa3344375e047879e5c7d8c38b67762cc54c2c2b41db061c7722b1b6265
+retained; Execution and WebUI IDs and all five volume mappings unchanged.
+All three components healthy, authenticated Execution, mounts, model
+inventory, NVIDIA probe and security/network verification passed.
+Migration transaction and guards verified; legacy inactive, no observation
+errors; status directs component-specific rollback. Ollama 0.40.21,
+all four existing Ornith model IDs unchanged; no loaded model at observation.
+SELinux Enforcing, broad devices off, temporary xserver devices on,
+no host policy change. Idle GPU usage 770 MiB of 12282 MiB, available
+RAM 23 GiB, swap unused. No actual generation or manual WebUI chat
+inspection reported in this transcript; those and explicit Inference
+rollback remain pending. Singular image fields continue to describe
+Execution for backward compatibility; full component maps are authoritative,
+clarify during guided UX work. No deletion or historical rollback applied.
