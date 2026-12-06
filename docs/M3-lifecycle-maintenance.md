@@ -798,3 +798,27 @@ Inference and original WebUI/Execution, all five accepted volume mappings
 unchanged, guards and transaction verified, no observation errors,
 SELinux Enforcing. No deployment switch; native WebUI update preview,
 application checks and rollback/reactivation remain pending.
+
+### Migrated NVIDIA WebUI activation — shutdown checkpoint (2026-12-06)
+
+Reviewed UPDATE plan f5c342dcf78293121635591a49daf607ea0e9ac48d92943de5e1b3bafd79567d
+from configuration d08c13a696669007569feabfbe36ac8fa07fea82966a6c5a783f209115231fae
+passed with backup manual-backup-8abovdcd. WebUI
+f9394902394aaf9c385d1a26dd497db2ce97fcb5034d391995a7cda269a0a05e
+active; previous 7351d0b1e9a03c9a7efea5ea5670acb0a05eb1c1fe2fa7514f379409ac28cc0a
+retained. Refreshed Inference 3550f84f2bb408ca3146ba31b202d4e891d8aff9c4108b280c7a5ee16af01ee6
+and its previous pointer 4bc38fa3344375e047879e5c7d8c38b67762cc54c2c2b41db061c7722b1b6265
+unchanged; original Execution unchanged. All five accepted volume mappings
+preserved, all three healthy, legacy inactive, guards and migration
+transaction verified, no observation errors. Authenticated Execution,
+mounts, model inventory, NVIDIA and security/network probes passed.
+Ollama 0.40.21 and all four existing Ornith model IDs confirmed.
+SELinux Enforcing, broad devices off, temporary xserver devices on;
+no host policy change. Operator needs to shut down before manual checks.
+Resume after reboot by checking status and GPU, restoring the explicitly
+approved temporary xserver devices boolean if off, then reviewing and
+starting the selected deployment if stopped. Manual WebUI login/chat
+persistence, generation, new conversation refresh, PDF extraction and
+model-driven Execution checks pending; WebUI rollback and reactivation
+also pending. Automated model_generation_tested=false. No further
+changes or cleanup authorized at this checkpoint.
