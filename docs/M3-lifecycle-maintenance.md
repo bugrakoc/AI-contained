@@ -679,3 +679,30 @@ existing historical Execution package operations are unchanged.
 Migrated image removal remains unsupported. Native review and CI are
 pending. Do not apply an update on the migrated NVIDIA deployment until
 the exact local artifact and native preview have been reviewed.
+
+### Migrated NVIDIA pre-switch baseline — passed (2026-12-06)
+
+At 512404b6d2b659799216c2146afaceccf7579f52 hosted regression
+47633290308 passed; physical Fedora native 563/563 tests in 11.138s.
+After reboot both device booleans were off; operator explicitly restored
+only temporary container_use_xserver_devices=on (no -P), broad devices
+permission remained off, SELinux Enforcing. Original migration transaction
+d3c3fae228764cf1aa2d82248531fd50 remained verified and completed.
+Explicit START plan 8727e66eb3d6477896458f3458d27f8b2bdf174c80c139d73e829ccb61b32bc5
+passed with configuration
+c95808d02bdf314e2c8d0be0c574a4dfb06043081e6e5e04a4f1d050981db474,
+original Execution aa370b90746db9c90b9dbff168cbce751d339fcad4790cbe750f154818bc8397,
+Inference 4bc38fa3344375e047879e5c7d8c38b67762cc54c2c2b41db061c7722b1b6265,
+WebUI 7351d0b1e9a03c9a7efea5ea5670acb0a05eb1c1fe2fa7514f379409ac28cc0a.
+All previous selections null, original five volume mappings preserved
+(models ai-contained-m1-models, writable restore set 5deff6eb4e79409d484dd143
+is the accepted migration mapping, not a subsequent manual data switch).
+All three new-role containers healthy, legacy inactive, no observation
+errors; NVIDIA, authenticated Execution, mounts, inventory, security/network
+probes passed. Four existing Ornith entries listed, ollama ps empty.
+Replacement local Inference artifact
+3550f84f2bb408ca3146ba31b202d4e891d8aff9c4108b280c7a5ee16af01ee6
+with build plan caf1125551975afbc79b40b79db0ce8626e78a8c020dda6802172d1bb8f40ce4
+listed. No image switch performed; manual WebUI and actual model generation
+not explicitly reported in this baseline transcript. Native update preview
+and approval remain separate. No historical migration replay or cleanup.
