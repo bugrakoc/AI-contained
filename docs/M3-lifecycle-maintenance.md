@@ -779,3 +779,22 @@ activation, not repeated after rollback or reactivation. Migrated
 Inference update/rollback/reactivation scoped native qualification
 complete. WebUI switch, Execution Core/package-base integration and
 migrated retirement remain pending. No publication or M3.6 acceptance.
+
+### Migrated NVIDIA WebUI build — passed (2026-12-06)
+
+Native pull-bases preview required no pulls. Separate ACQUIRE and BUILD
+approvals used digest fbc0c42c6039467c3ffa77478d2f55b943c78667f97f8342611deb4d257e12c5;
+verified security archives, offline network none and pull never.
+Local WebUI build plan eddfb2be7734ae3523a03f950714116f3e1eb788df0487f21110f1aecb447779
+produced f9394902394aaf9c385d1a26dd497db2ce97fcb5034d391995a7cda269a0a05e,
+tag localhost/ai-contained-webui:m3-ecd35ed046c95447027a4306.
+Receipt listed by artifacts; runtime_validated, independent_attestation
+and deployment_authorized false. Four Debian replacements and twelve
+Python wheels (ten replacements, two additions) in reviewed plan.
+Build plan differs from earlier CPU VM plan; CLI source is included in
+hashed inputs. No assertion of bit-identical image or independent
+attestation. Existing migrated deployment remained healthy with refreshed
+Inference and original WebUI/Execution, all five accepted volume mappings
+unchanged, guards and transaction verified, no observation errors,
+SELinux Enforcing. No deployment switch; native WebUI update preview,
+application checks and rollback/reactivation remain pending.
