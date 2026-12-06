@@ -728,3 +728,12 @@ inspection reported in this transcript; those and explicit Inference
 rollback remain pending. Singular image fields continue to describe
 Execution for backward compatibility; full component maps are authoritative,
 clarify during guided UX work. No deletion or historical rollback applied.
+
+Follow-up application smoke (2026-12-06): operator reports normal WebUI
+model response on updated migrated Inference. Ollama ps shows
+ornith-q6-goose:latest (e5233a59129a), 10 GB, reported 3%/97% CPU/GPU,
+32768 context, llamacpp runner. NVIDIA-SMI confirms llama-server using
+10400 MiB, total VRAM 11176/12282 MiB; available RAM 24 GiB, swap used
+2.4/8 GiB. Actual GPU-assisted generation passed; no controlled throughput
+comparison, long-context stress test or explicit previous-chat inventory
+confirmation. Native Inference rollback and reactivation remain pending.
