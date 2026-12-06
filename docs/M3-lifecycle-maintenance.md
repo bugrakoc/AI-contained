@@ -737,3 +737,23 @@ ornith-q6-goose:latest (e5233a59129a), 10 GB, reported 3%/97% CPU/GPU,
 2.4/8 GiB. Actual GPU-assisted generation passed; no controlled throughput
 comparison, long-context stress test or explicit previous-chat inventory
 confirmation. Native Inference rollback and reactivation remain pending.
+
+### Migrated NVIDIA Inference rollback — native scoped pass (2026-12-06)
+
+Operator unloaded ornith-q6-goose:latest; ollama ps empty.
+ROLLBACK-IMAGE plan 4af2d332981d8346894fbe2cae0fae96a3a32ca158a64d5cb8c6cb6602e2b47d
+passed from updated configuration
+ d08c13a696669007569feabfbe36ac8fa07fea82966a6c5a783f209115231fae.
+Verified pre-rollback backup manual-backup-u0el345m retained.
+Original Inference 4bc38fa3344375e047879e5c7d8c38b67762cc54c2c2b41db061c7722b1b6265
+selected; all previous-image pointers null and all original-source
+selection flags true. Execution and WebUI IDs and all five accepted
+volume mappings unchanged. All three healthy, legacy inactive,
+transaction and guard integrity verified, zero observation errors.
+Authenticated Execution, mounts, model inventory, NVIDIA and network/
+security probes passed. Ollama 0.40.18, four existing model IDs unchanged,
+SELinux Enforcing, idle VRAM 771/12282 MiB, no runner listed in NVIDIA-SMI.
+No host policy change, data deletion or historical migration rollback.
+Exact post-rollback configuration digest and manual generation/chat
+persistence on rolled-back image not explicitly observed in this
+transcript. Reactivation of the refreshed Inference image remains pending.
