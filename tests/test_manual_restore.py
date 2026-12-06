@@ -97,7 +97,11 @@ class RestoreTests(unittest.TestCase):
         context = dict(CONTEXT, mode="cpu", manifest={"after": original})
         reviewed = {"target_image": "a"*64, "next_previous_image": None,
                     "target_volumes": MAPPING, "restore_record": self.record(),
-                    "candidate_smoke": None, "deployment_state": "active"}
+                    "candidate_smoke": None, "deployment_state": "active",
+                    "component": "execution", "images": plan["candidate_images"],
+                    "target_images": plan["candidate_images"],
+                    "target_previous_images": dict.fromkeys(plan["candidate_images"]),
+                    "backup_before_switch": False}
         registry = Mock(root=Path("/fixture/backups/migration-transactions"))
         manager = Mock()
         manager.permit.return_value = True
