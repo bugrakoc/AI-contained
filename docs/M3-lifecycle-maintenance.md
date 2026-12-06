@@ -757,3 +757,25 @@ No host policy change, data deletion or historical migration rollback.
 Exact post-rollback configuration digest and manual generation/chat
 persistence on rolled-back image not explicitly observed in this
 transcript. Reactivation of the refreshed Inference image remains pending.
+
+### Migrated NVIDIA Inference reactivation — scoped qualification complete (2026-12-06)
+
+Read-only update preview after rollback confirmed exact original configuration
+c95808d02bdf314e2c8d0be0c574a4dfb06043081e6e5e04a4f1d050981db474
+and identical reviewed UPDATE plan
+c407f5c8745c95fd9de6cfa3b326910a9336e66c771475718bc7b14206dfca92.
+Explicit UPDATE passed, pre-switch backup manual-backup-d7zf7txe retained.
+Refreshed Inference 3550f84f2bb408ca3146ba31b202d4e891d8aff9c4108b280c7a5ee16af01ee6
+active, original 4bc38fa3344375e047879e5c7d8c38b67762cc54c2c2b41db061c7722b1b6265
+retained as previous. Original Execution and WebUI and all five accepted
+volume mappings unchanged. All three components healthy; authenticated
+Execution, mounts, model inventory, NVIDIA and security/network checks
+passed, no host policy change. Guard and historical transaction verified,
+legacy inactive, no observation errors. Ollama 0.40.21 and all four
+original model IDs confirmed; SELinux Enforcing. Maintainer explicitly
+confirmed existing Open WebUI conversations remain accessible after
+reactivation. Actual GPU-assisted generation demonstrated during first
+activation, not repeated after rollback or reactivation. Migrated
+Inference update/rollback/reactivation scoped native qualification
+complete. WebUI switch, Execution Core/package-base integration and
+migrated retirement remain pending. No publication or M3.6 acceptance.
