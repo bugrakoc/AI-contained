@@ -1105,3 +1105,31 @@ unchanged; FFmpeg 7.1.6 and OpenSSL 3.5.10 retained. Scoped Python lifecycle
 passed; earlier build-stage retention unresolved, no forced cleanup.
 Automated model generation not tested during rollback. APT lifecycle and
 final integration pending. No executable changes.
+
+### Migrated refreshed-base APT resolution/acquisition/build — passed; cleanup retained (2026-12-08)
+
+Explicit RESOLVE-APT plan 7aa5b74ad9eb59be71f981e4d007e10686980014302860e895815c0bfea6d5c7
+resolved only tree 2.2.1-1, SHA-256
+123f5e15790fee551c52f56bb930e3eadd77f74af0819c8bec243e26521e98f5.
+Resolution operation 9069147452d91dac2fa56b2aee576e63 cleanup complete.
+ACQUIRE-APT slot caa09d73ffd8044b31af7bab5aca8fd1ae8e17270b4113892f646975cdc9e936
+passed, one archive tree_2.2.1-1_amd64.deb, 59392 bytes, exact SHA-256.
+Acquisition operation c52649010ee6140716d59aedca433210 cleanup complete.
+BUILD-APT offline plan c4fabc715d39bdb6c09693c5fce847d10ee695e85253c3d48bed596d219a3d08
+passed, network none, pull never, candidate
+localhost/ai-contained-execution:apt-v1-cde3fe94505c1392a42ea922,
+immutable image be021649f7ce5967ca232ad2ad8a4c11e7c19c0bd8882973687a52e418700019.
+Build operation 6071f5d68a21fb26af8fb585a7db52c0 cleanup incomplete:
+retained because Container bind consumer overlaps disposable stage, no
+cleanup actions or blockers. Same refusal as Python build on native host;
+cause unverified. Preserve stages and archives; no forced cleanup or new
+cleanup workaround recommended at this checkpoint. Candidate review returned
+exactly two current-base candidates (Python and APT), both verified bundle
+and published journal, zero blockers. Execution base and active image
+fae12d3e1a4ccabc74436c46ce1956b5fc460d0a7c7f063cb51e4e1e4c35fd34,
+previous null. Inference/WebUI and previous pointers, five mappings and
+migration identity d3c3fae228764cf1aa2d82248531fd50 unchanged. All three
+healthy, legacy inactive, SELinux Enforcing, guard and transaction verified,
+zero observation errors. APT disposable runtime qualification, activation,
+functional verification and rollback pending. No independent attestation,
+executable changes or publication authorization.
