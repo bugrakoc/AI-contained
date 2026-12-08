@@ -865,3 +865,21 @@ operator-reported application checks, all five scoped manual WebUI
 acceptance checks passed. This establishes model-driven Execution smoke,
 not exhaustive tool/security qualification. WebUI rollback and reactivation
 remain pending. No executable changes.
+
+### Migrated NVIDIA WebUI rollback — scoped native pass (2026-12-08)
+
+Operator unloaded Ornith; ollama ps empty. Explicit ROLLBACK-IMAGE
+plan 305ad474e9414e2ce310f2ec10fbc517711cf90424dcfb47f3c9e5546849511b
+from configuration 7e06954eea45dff3471eb2aba20c20711f05d7483cb357cb51df420f2986310b
+passed; pre-rollback backup manual-backup-7pzyuu1y retained.
+Original WebUI 7351d0b1e9a03c9a7efea5ea5670acb0a05eb1c1fe2fa7514f379409ac28cc0a
+restored and WebUI previous pointer cleared. Refreshed Inference
+3550f84f2bb408ca3146ba31b202d4e891d8aff9c4108b280c7a5ee16af01ee6
+and its previous pointer 4bc38fa3344375e047879e5c7d8c38b67762cc54c2c2b41db061c7722b1b6265
+unchanged; original Execution and all five accepted volume mappings unchanged.
+All three containers healthy, legacy inactive, guard and historical migration
+transaction verified, no observation errors. Authenticated Execution, mounts,
+model inventory, NVIDIA and security/network probes passed. Ollama 0.40.21,
+SELinux Enforcing; no host policy change or data deletion. Exact post-rollback
+configuration digest and manual conversation persistence remain to be checked.
+Reactivation pending; no claim of full M3.6 acceptance.
