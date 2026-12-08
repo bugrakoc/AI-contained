@@ -28,16 +28,18 @@ class ConfigError(ValueError):
 
 
 def volume_keys(profile):
-    if profile not in PROFILES:
+    if not isinstance(profile, str) or profile not in PROFILES:
         raise ConfigError("Unsupported installation profile")
     return tuple(key for component in PROFILES[profile] for key in MOUNTS[component])
 
 
 def validate(value):
-    if not isinstance(value, dict) or set(value) != {"schema", "profile", "mode", "images", "volumes"}:
+    if not isinstance(value, dict) or set(value) != {"schema", "identity", "profile", "mode", "images", "volumes"}:
         raise ConfigError("Unexpected configuration fields")
     if type(value["schema"]) is not int or value["schema"] != 1:
         raise ConfigError("Unsupported configuration schema")
+    if not isinstance(value["identity"], str) or not re.fullmatch(r"[0-9a-f]{32}", value["identity"]):
+        raise ConfigError("Invalid installation identity")
     profile, mode = value["profile"], value["mode"]
     if not isinstance(profile, str) or profile not in PROFILES or mode not in ("cpu", "nvidia"):
         raise ConfigError("Invalid installation profile")
@@ -53,8 +55,8 @@ def validate(value):
     return value
 
 
-def fresh(profile, mode, images):
-    return validate({"schema": 1, "profile": profile, "mode": mode,
+def fresh(profile, mode, images, identity):
+    return validate({"schema": 1, "identity": identity, "profile": profile, "mode": mode,
                      "images": dict(images),
                      "volumes": {key: PREFIX + key for key in volume_keys(profile)}})
 

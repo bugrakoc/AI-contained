@@ -11,7 +11,7 @@ ROOT = Path("/fixture/config")
 
 class ConfigTests(unittest.TestCase):
     def test_full_profile(self):
-        value = c.fresh("local", "nvidia", IMAGES)
+        value = c.fresh("local", "nvidia", IMAGES, "d"*32)
         files = c.render(value, ROOT)
         self.assertEqual(len(files), 7)
         self.assertEqual(len(value["volumes"]), 5)
@@ -27,7 +27,7 @@ class ConfigTests(unittest.TestCase):
         self.assertNotIn("AI_CONTAINED_EXECUTION=disabled", str(files))
 
     def test_core_profile_omits_execution_resources(self):
-        value = c.fresh("core", "cpu", {k:v for k,v in IMAGES.items() if k != "execution"})
+        value = c.fresh("core", "cpu", {k:v for k,v in IMAGES.items() if k != "execution"}, "d"*32)
         files = c.render(value, ROOT)
         self.assertEqual(set(files), {c.NETWORK, c.TARGET, c.container_path("webui"), c.container_path("inference")})
         self.assertEqual(set(value["volumes"]), {"models", "ollama-state", "ui", "cache"})
@@ -45,7 +45,7 @@ class ConfigTests(unittest.TestCase):
             self.assertIn("Pull=never\n", files[c.container_path(component)])
 
     def test_mapping_preserved_and_deterministic(self):
-        value = c.fresh("local", "cpu", IMAGES)
+        value = c.fresh("local", "cpu", IMAGES, "d"*32)
         value["volumes"]["ui"] = "ai-contained-m3-restore-fixture-ui"
         before = copy.deepcopy(value)
         first = c.render(value, ROOT)
@@ -56,7 +56,7 @@ class ConfigTests(unittest.TestCase):
             self.assertIn("AssertPathExists=/fixture/config/ai-contained/s1/start.permit\n", first[rel])
 
     def test_invalid_configuration(self):
-        base = c.fresh("local", "cpu", IMAGES)
+        base = c.fresh("local", "cpu", IMAGES, "d"*32)
         cases = [
             {"schema": True}, {"profile": "other"}, {"profile": "core"},
             {"mode": "auto"}, {"images": dict(IMAGES, webui="latest")},
@@ -75,4 +75,4 @@ class ConfigTests(unittest.TestCase):
 
     def test_core_cannot_accept_execution_image(self):
         with self.assertRaises(c.ConfigError):
-            c.fresh("core", "cpu", IMAGES)
+            c.fresh("core", "cpu", IMAGES, "d"*32)
