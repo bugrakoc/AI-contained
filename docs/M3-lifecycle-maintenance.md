@@ -1048,3 +1048,20 @@ Existing Core selections, previous pointers, all five mappings and migration
 unchanged, three healthy components, legacy inactive, SELinux Enforcing,
 guards and transaction verified, no observation errors. Disposable runtime
 qualification and activation pending. No executable changes.
+
+### Migrated refreshed-base Python disposable qualification — passed (2026-12-08)
+
+Explicit QUALIFY plan 24bb3fc69fb3044a4134b9c516196f2c11ba20a8d3b17710340c3d3da7bbb934
+passed for candidate f91adfa95071d3d3b21bd9db822db7a9021645733d7f5bf238fa12e79f874e73,
+build plan d53574475383b256cad1e5b8ba98d67a155ce3540cff43d7e1a6a0d5bdc98209.
+Installed lock metadata, confinement and synthetic authenticated IPC smoke
+passed; disposable container 7238c4eecef4d0986136b737759ffc9424a58f5e34a566d09f97e7ad1872f74f
+removed. First approval attempt used incorrect phrase QUALIFY-CANDIDATE
+and was correctly refused; exact QUALIFY succeeded. No deployment changes,
+independent attestation or full runtime validation. All three Core images,
+previous pointers, volume mappings and transaction unchanged; healthy,
+legacy inactive, SELinux Enforcing, zero observation errors. Container
+inventory shows only three running project containers and unrelated stopped
+containers, no visible disposable project container. Earlier retained
+build stage cause not established; do not remove unrelated containers.
+Activation and actual package invocation pending.
