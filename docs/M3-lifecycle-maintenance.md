@@ -1155,3 +1155,24 @@ Workspace marker SHA-256 50b698eca4296e50fd28fd6071ad85411987da81a98038ea19dae5f
 unchanged. Automated model generation not tested, no independent attestation.
 Rollback to refreshed base pending. Earlier conservative build-stage retention
 remains unresolved; no forced cleanup or executable changes.
+
+### Migrated refreshed-base APT rollback — scoped lifecycle passed (2026-12-08)
+
+Explicit ROLLBACK-IMAGE plan 975ea5622f31506a0a311d1e37323c04fd8d4e696575df9cf49ceb9095fbcdbb
+from configuration d8a62f598332231002eb6850b2deb0604b7362e5134c6222a1da8694ed7aa582
+passed. No pre-switch backup by derivative rollback design. Active Execution
+and selected base restored to fae12d3e1a4ccabc74436c46ce1956b5fc460d0a7c7f063cb51e4e1e4c35fd34,
+previous pointer null. Inference/WebUI selections and previous pointers,
+five volume mappings and migration reference unchanged. All three healthy,
+legacy inactive, guard and transaction verified, zero observation errors,
+rootless and SELinux Enforcing. Authenticated Execution, mounts, inventory,
+NVIDIA and security/network probes passed; no host policy change.
+Candidate review returned two current-base candidates with verified bundles,
+published journals and zero blockers. tree absent; native workspace marker
+SHA-256 50b698eca4296e50fd28fd6071ad85411987da81a98038ea19dae5fd7a0f19e5
+unchanged; FFmpeg 7.1.6 and OpenSSL 3.5.10 retained. Scoped refreshed-base
+Python and APT lifecycles both passed on native NVIDIA deployment. Build-stage
+retention remains unresolved; no forced cleanup. Automated generation not
+repeated during rollback; candidate review is not independent attestation.
+Final integrated verification and maintainer scope review remain pending.
+No executable changes or distribution authorization.
