@@ -14,7 +14,7 @@ One installation and lifecycle interface, a planned six standalone rootless Podm
 | Cloud agents | Official Codex and Claude Code subscription integrations, restricted agent adapter |
 | Connectivity | Search, fetch, quarantined downloads and metadata-only update detection |
 
-Local-only operation is the default. Cloud and general web access are separately opt-in. No paid inference API key or cloud subscription is required for local use. Subscription-based access is planned through the official CLIs and their supported authentication flows, subject to provider terms and limits.
+Local-only operation is the default. Development is an independent, default-off installation option: users who do not need OpenCode can omit its image, toolchains, services, volumes and dedicated inference access, and add it later through the guided lifecycle interface. Cloud and general web access are separately opt-in. No paid inference API key or cloud subscription is required for local use. Subscription-based access is planned through the official CLIs and their supported authentication flows, subject to provider terms and limits.
 
 Persistent data is independent of container replacement. Repair/reinstall retains data by default. Updates may be detected automatically, but downloading and applying software updates requires an explicit operator command. Additional software requires explicit human authorization.
 
