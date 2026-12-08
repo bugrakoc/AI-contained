@@ -943,3 +943,27 @@ all five volume mappings and migration transaction unchanged. All three
 healthy, legacy inactive, guard and transaction verified, SELinux Enforcing,
 no observation errors. Core switch and refreshed-base package qualification
 pending. No executable changes or release authorization.
+
+### Migrated NVIDIA Execution Core activation and stale-base rejection — passed (2026-12-08)
+
+Explicit UPDATE plan 658752c1b92c6244d7f135b9e9b1606250a934092d3ca994dabe21de4db65192
+from configuration 7e06954eea45dff3471eb2aba20c20711f05d7483cb357cb51df420f2986310b
+passed; pre-switch backup manual-backup-m6yccz80 retained. Execution
+base and active image fae12d3e1a4ccabc74436c46ce1956b5fc460d0a7c7f063cb51e4e1e4c35fd34,
+previous aa370b90746db9c90b9dbff168cbce751d339fcad4790cbe750f154818bc8397.
+Refreshed Inference/WebUI and their previous pointers, all five volume
+mappings and migration transaction unchanged. All three healthy, legacy
+inactive, guards and migration transaction verified, no observation errors.
+Authenticated Execution, mounts, inventory, NVIDIA and security/network
+probes passed, SELinux Enforcing; no host policy change. Actual FFmpeg
+7.1.6-0+deb13u1 and OpenSSL 3.5.10 verified. Candidate review returned
+zero eligible candidates and zero blockers, bound to migration identity
+d3c3fae228764cf1aa2d82248531fd50 and refreshed base build plan
+bc4e344c6529ebbce20dbfb291ba18236935dfdd2924e85e46abdf2576ffab20.
+Read-only activation previews of historical Python slot
+6c005d64d6a89d741f748053c6e240ea8ed5b531e04c6bd361388a5008c7b5f0
+and APT slot a497fa0cd273ac9f9c3a160d3356302a7404023b34b8f2600283bd81a0cd2cb9
+both refused with "Candidate belongs to a different installation or Execution base".
+No deletion, acquisition or attempted stale activation. Direct application
+smoke, Core rollback/reactivation and refreshed-base derivatives remain
+pending; automated model generation not tested.
