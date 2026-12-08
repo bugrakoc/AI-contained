@@ -1176,3 +1176,41 @@ retention remains unresolved; no forced cleanup. Automated generation not
 repeated during rollback; candidate review is not independent attestation.
 Final integrated verification and maintainer scope review remain pending.
 No executable changes or distribution authorization.
+
+## Final integrated native verification checkpoint (2026-12-08)
+
+Operator fast-forwarded main from ed71538 to exact revision
+1deb99fee2b5d1634b6c618405df51788150386e (documentation-only changes)
+and ran python3 -B -m unittest discover -s tests: 570/570 passed in
+10.670 seconds. Native status: one healthy new deployment, all three
+components active/healthy, legacy inactive, rootless true, SELinux
+Enforcing, startup fences present, guard/transaction integrity verified,
+no observation errors, migration reference d3c3fae228764cf1aa2d82248531fd50.
+Active refreshed Core IDs: Inference
+3550f84f2bb408ca3146ba31b202d4e891d8aff9c4108b280c7a5ee16af01ee6;
+Execution fae12d3e1a4ccabc74436c46ce1956b5fc460d0a7c7f063cb51e4e1e4c35fd34
+(selected base identical, previous null); WebUI
+f9394902394aaf9c385d1a26dd497db2ce97fcb5034d391995a7cda269a0a05e.
+Inference/WebUI previous pointers and all five live volume mappings unchanged.
+Candidate review returned two verified current-base candidates (Humanize
+and tree), published journals, zero blockers. Review is not attestation or
+activation authorization. Podman running inventory showed three project
+containers only; WebUI bound to 127.0.0.1:18080. NVIDIA RTX 4070 Ti driver
+620.73.04, CUDA UMD 13.5, 747/12282 MiB GPU memory, 38 C, 12 W; system
+RAM 30 GiB, 5.4 GiB used, 24 GiB available; swap 1.7/8 GiB used. This is
+a pre-generation snapshot, not an inference benchmark.
+Operator reported final WebUI model response with correct SHA-256 of
+AI-contained-M36 without newline:
+64703d339d45ecab9ee7e98f39bf0ea4b34c3483bf28304300bdd02479a07673,
+and confirmed all previous conversations accessible. Model claimed Python
+hashlib execution; no raw invocation trace supplied for this final check,
+so command execution is not independently established by the response.
+Prior native tool-call evidence remains separate. Integrated native
+functional checkpoint passed at tested scope. Repeated conservative build
+stage retention remains unresolved; no forced cleanup. Positive Core image
+retirement, migrated retirement, optional flattened WebUI native qualification,
+distribution licensing/provenance, residual vulnerability review and verified
+registry acquisition remain open or require explicit scope decisions. No
+publication or release authorization. Recommend maintainer review of remaining
+M3.6 scope before further implementation, in light of simple-and-secure
+principles. M3.6 not marked accepted; no executable changes.
