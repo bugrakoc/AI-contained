@@ -1025,3 +1025,26 @@ accepted migration identity. Core update/rollback/reactivation cycle
 passed; refreshed-base Python/APT lifecycle and final integration remain
 pending. Automated model generation not tested during reactivation.
 No executable changes, data deletion or publication authorization.
+
+### Migrated refreshed-base Python acquisition/build — passed; cleanup retained (2026-12-08)
+
+Humanize 4.17.0 exact reviewed wheel SHA-256
+02d0899527760efe18011944f882df4970943b4cdff7b5a0ba7fed43a576ef98,
+133715 bytes. Refreshed Execution base fae12d3e1a4ccabc74436c46ce1956b5fc460d0a7c7f063cb51e4e1e4c35fd34,
+Core build plan bc4e344c6529ebbce20dbfb291ba18236935dfdd2924e85e46abdf2576ffab20,
+migration identity d3c3fae228764cf1aa2d82248531fd50.
+ACQUIRE-PACKAGES slot 04268a2825e035364b844d5a905b88fadd595c8548a2762d374b6656405d8904
+passed, acquisition operation d6b0a13d5979a93f38e6277389eb164d cleanup complete.
+BUILD-PACKAGES offline plan d53574475383b256cad1e5b8ba98d67a155ce3540cff43d7e1a6a0d5bdc98209
+passed, network none, pull never, candidate
+localhost/ai-contained-execution:pkg-v1-d2ee63ac62ed0bfe4c484716,
+immutable image f91adfa95071d3d3b21bd9db822db7a9021645733d7f5bf238fa12e79f874e73.
+Build operation 818ff9c10a3c6dde1fb8b03df203cd0d automatic cleanup incomplete:
+retained stage because Container bind consumer overlaps disposable stage;
+no actions, no blockers, no deletion. Cause not established; preserve
+resources, do not bypass retention checks. Candidate review returned exactly
+one eligible candidate, published journal and verified bundle, zero blockers.
+Existing Core selections, previous pointers, all five mappings and migration
+unchanged, three healthy components, legacy inactive, SELinux Enforcing,
+guards and transaction verified, no observation errors. Disposable runtime
+qualification and activation pending. No executable changes.
