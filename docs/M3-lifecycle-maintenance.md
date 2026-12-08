@@ -840,3 +840,14 @@ Execution, mounts, model inventory, NVIDIA and security/network probes
 passed. SELinux Enforcing, no host policy change by startup, no deletion
 or additional backup. Manual WebUI application checks, component-specific
 WebUI rollback and reactivation remain pending; automated generation not tested.
+
+### Migrated NVIDIA WebUI application checks — partial pass (2026-12-08)
+
+Maintainer reports PASS for existing conversations, model generation,
+conversation persistence after refresh, and PDF comprehension on the
+refreshed WebUI after reboot. Native function calling NOT TESTED.
+These are operator-reported application checks; no PDF extraction trace,
+function-calling mode or generation timing supplied in this report.
+Authenticated WebUI–Execution connectivity already passed automated
+runtime probes, but model-driven Execution remains unverified.
+Native function-calling smoke, WebUI rollback and reactivation pending.
