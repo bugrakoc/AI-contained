@@ -2,6 +2,8 @@
 
 Support existing ChatGPT and Claude subscriptions through official Codex CLI and Claude Code CLI authentication and supported Open WebUI agent integrations. No mandatory API credits. Conventional provider APIs may be optional later. Subscription entitlements, supported models, limits and terms can change; verify current eligibility and official integration details at implementation and each upgrade. No unofficial OAuth-to-API proxy, browser token extraction or reverse-engineered consumer endpoints.
 
+Prefer the official CLIs and native Open WebUI integrations; add only a narrow adapter when a demonstrated missing capability requires it. This personal deployment does not require a general orchestration platform, centralized identity or a custom data-loss prevention system. Keep actual disclosure review and independent isolation; if upstream integrations cannot enforce a required boundary, limit or disable that capability rather than silently weakening it or building an elaborate substitute.
+
 ## Delegation
 
 Cloud agents plan, decompose and evaluate; local models process files, invoke approved tools and return bounded results. Evaluate the documented Open WebUI native agent integrations and sub-agent support independently: native CLI integration does not establish that ordinary model delegation works with that agent. If necessary implement a narrow MCP tool (e.g. delegate_to_local) backed by Core, not an arbitrary shell or generic WebUI API proxy.

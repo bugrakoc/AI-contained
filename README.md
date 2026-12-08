@@ -1,6 +1,8 @@
 # AI-contained
 
-A reproducible, security-first local and hybrid AI agent deployment for Linux.
+A reproducible local and hybrid AI agent deployment for Linux.
+
+**Simple and secure.** Protect the host and user data from untrusted model-generated actions using practical isolation, safe defaults and existing tools. Prefer the simplest design that demonstrably meets the [security policy](docs/security.md); avoid enterprise infrastructure and custom mechanisms without a concrete need.
 
 One installation and lifecycle interface, a planned six standalone rootless Podman containers organized into five logical components. Fedora with SELinux enforcing is the initial target.
 

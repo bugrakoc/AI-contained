@@ -1,5 +1,11 @@
 # Security policy
 
+## Security objective and proportionality
+
+Primary goal: prevent untrusted model-generated commands, code and tool requests from harming the host, accessing unrelated user data or credentials, or gaining provisioning/management authority. Also protect explicitly scoped data from accidental lifecycle deletion and prevent unintended disclosure. This is a personal deployment, not an enterprise multi-tenant service. The operator and reviewed host infrastructure are trusted; a LAN is not proof of client identity.
+
+Prefer enforced isolation and minimal interfaces over complex permission frameworks, custom authentication infrastructure or model-enforced policy. Use established controls, safe defaults and straightforward operator approval. Do not introduce enterprise identity management, custom PKI, distributed orchestration or exhaustive attack-simulation programs absent a concrete requirement. If a simpler control demonstrably meets the same boundary, prefer it. Keep approved mandatory controls and release gates; the principle is not permission to skip verification or silently relax a boundary.
+
 ## Mandatory controls
 
 - Rootless Podman; no privileged mode, host network/PID/IPC, engine sockets or broad host mounts. Drop capabilities, no-new-privileges, bounded resources, read-only root filesystems with justified writable paths. Non-root services where compatible. SELinux enforcing on Fedora; any necessary per-container exception requires explicit review, not silent relaxation.

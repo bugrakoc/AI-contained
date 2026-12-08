@@ -2,6 +2,18 @@
 
 Approved six-container, five-component architecture (three optional satellites: Development, Cloud agents and Connectivity); no pods. Milestones require test evidence; no replacement of existing personal stack before acceptance.
 
+## Engineering policy — simple and secure
+
+At each milestone, review proposed and existing mechanisms against the primary host-protection threat model and [design principles](docs/architecture.md#design-principles--simple-and-secure). Reuse proven mechanisms and upstream features, remove demonstrably redundant machinery when touched, and document concrete justification for additional services, state machines or abstractions. Prefer functional delivery, focused tests and usable defaults. No standalone architectural rewrite or speculative hardening milestone; preserve qualified behavior, evidence, data and mandatory acceptance gates. Requalify any changed safety boundary before acceptance.
+
+### Simplification priorities (2026-12-08)
+
+- M3: Finish the current in-flight lifecycle qualification first. In remaining routine maintenance and guided UX work, use one reviewed operation with internal exact-plan binding; avoid exposing hashes or requiring separate routine approvals when the complete scope is already known. Keep legacy migration/recovery isolated from ordinary install/update/repair. Reuse existing ownership and data-protection helpers; prefer simple image replacement, a known-good rollback and bounded cache reuse/cleanup. Do not remove historical recovery support, rewrite accepted migration code, or introduce a general transaction engine. Any code consolidation must be tied to a concrete maintenance problem and regression-tested.
+- M4: Keep Development genuinely optional, reuse existing inference and extend the existing proxy for only required inference operations where practical. Use one approved workspace, straightforward toolchain profiles and operator-controlled dependency provisioning; allow agent-authored code and local build artifacts in the sandbox. No separate inference backend, orchestration platform or enterprise authorization system. Design a configurable inference endpoint so a future approved LAN option need not require redesign; LAN support itself remains a separate design decision.
+- M5: Prefer official subscription CLIs and upstream integrations; add a small bounded delegation adapter only if needed. Keep provider credentials and host access isolated, default to local processing, and disable unsupported or unsafe optional capabilities rather than build elaborate substitutes. Do not add centralized identity, generic agent routing frameworks, or custom DLP infrastructure. Retain disclosure safeguards and existing gates.
+- M6: Reuse established search/fetch components, simple allowlists and explicit download/import approval; no generic network proxy, custom crawler, host daemon or enterprise network policy system. Metadata-only update detection remains distinct from acquisition/application.
+- M7: Run practical native functional, isolation, recovery and release tests against the stated threat model. Consolidate repetitive evidence collection where possible; do not mark skipped mandatory checks as passes or expand scope merely to simulate enterprise threats.
+
 ## M0 — Foundation (completed)
 Consolidate four-component design, security, persistent-data recovery, subscription integration and acceptance criteria. Preserve GPLv3. Review foundation before implementation.
 
