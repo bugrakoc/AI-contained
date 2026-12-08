@@ -1,6 +1,6 @@
 # M3 simplification — approved scope and S1 implementation plan
 
-Status: S0 scope approved by maintainer 2026-12-08. S1 plan prepared; **implementation not authorized**. Review baseline: [e1372f77](https://github.com/bugrakoc/AI-contained/commit/e1372f77c2f21ce15d603e97b74f847051357c66). Maintainer confirms in-flight M3.6 Execution qualification complete; A06–A09 and release gates remain open.
+Status: S0 scope approved and S1 implementation subsequently authorized by maintainer. S1 native CPU lifecycle qualification completed 2026-12-09; [qualification evidence and limitations](M3-S1-qualification.md). Final CI and maintainer acceptance pending; S2 not authorized. Review baseline: [e1372f77](https://github.com/bugrakoc/AI-contained/commit/e1372f77c2f21ce15d603e97b74f847051357c66). Maintainer confirms in-flight M3.6 Execution qualification complete; A06–A09 and release gates remain open.
 
 ## Approved scope
 
@@ -64,3 +64,7 @@ Implementation authorized by maintainer. Branch `m3-simplification` begins with 
 ## S1 implementation checkpoint 2 — unified lifecycle candidate
 
 The temporary development entrypoint `python3 -B -m lifecycle.s1` adds fresh install preview/apply, status/doctor, start/stop and repair for both profiles, using one desired configuration, standard Quadlets, a single cooperative lock and a simple startup permit. A stable installation ID labels newly created volumes; no transaction lineage. The entrypoint refuses preexisting project resources rather than adopting them. Existing build receipts and reviewed vendor drop-in/network check helpers are reused as transitional low-level code (no migration record or journal is read). S4 will remove remaining obsolete imports and CLI duplication. S1 selects explicit local image IDs during development; final guided selection remains outstanding. No software downloads or data deletion. Unknown partial installation or stopped-container residue requires manual inspection, not automatic cleanup. Add/remove Execution after installation is deferred to S2/S5. Source/loaded-unit checks and structural runtime probes require native Fedora validation, including generator behavior, start/stop dependencies, app authentication, Core-only machine denials and actual inference. No existing deployment authorization. Do not run against the migrated installation.
+
+## S1 native qualification checkpoint — 2026-12-09
+
+Both profiles passed fresh installation, routine lifecycle, independent repair, reboot and recovery on disposable Fedora CPU accounts. See [S1 qualification](M3-S1-qualification.md) for exact artifacts, observed evidence, the narrowly updated Execution dependency lock and remaining limitations. No lifecycle implementation changes during native testing. Do not treat this as full security, model-tool, GPU or release qualification. Maintainer review and final CI are pending. Main and the existing NVIDIA deployment remain unchanged; S2 requires explicit authorization.
