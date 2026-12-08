@@ -1133,3 +1133,25 @@ healthy, legacy inactive, SELinux Enforcing, guard and transaction verified,
 zero observation errors. APT disposable runtime qualification, activation,
 functional verification and rollback pending. No independent attestation,
 executable changes or publication authorization.
+
+### Migrated refreshed-base APT qualification and activation — passed (2026-12-08)
+
+Explicit QUALIFY smoke plan d9834bf0af3d41a924a43ec0ee3c70adcad870133c76a8987d4fd916ef7f60e3
+passed for APT candidate be021649f7ce5967ca232ad2ad8a4c11e7c19c0bd8882973687a52e418700019;
+disposable container b49c194fe49d024863ff2dda8eed89e45bc2beb4a1c4f43f91a14ed023120c10 removed.
+Explicit ACTIVATE plan 9dff8ab926d0cecac66ce93f8f6220e902795d3a90887f07dfb4e61cc44dc373
+from configuration b9227cce94e038662491e580330c8fb58caf0488c13b001b1a704bdaacc9d9b9
+passed. Repeated smoke passed, container c80c9172679c03016a6d8407824d937fc8bfe935603c9bff418d1f7a511a7976
+removed. Active Execution candidate exact; base and previous image both
+fae12d3e1a4ccabc74436c46ce1956b5fc460d0a7c7f063cb51e4e1e4c35fd34.
+No pre-switch backup by package activation design. Inference/WebUI selections
+and previous pointers, five live mappings and migration reference unchanged.
+All three healthy, legacy inactive, rootless, SELinux Enforcing, guard and
+transaction verified, zero observation errors. Authenticated Execution,
+mounts, inventory, NVIDIA and security/network probes passed; host policy
+unchanged. Actual tree --version returned 2.2.1; dpkg-query -W tree returned
+2.2.1-1; tree listed proof.txt in the native workspace test directory.
+Workspace marker SHA-256 50b698eca4296e50fd28fd6071ad85411987da81a98038ea19dae5fd7a0f19e5
+unchanged. Automated model generation not tested, no independent attestation.
+Rollback to refreshed base pending. Earlier conservative build-stage retention
+remains unresolved; no forced cleanup or executable changes.
