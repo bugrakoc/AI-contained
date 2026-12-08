@@ -1004,3 +1004,24 @@ no candidate activation attempted on restored original base. No deletion.
 Exact configuration reversal and reactivation still to be verified by
 matching the original update preview. Refreshed-base Python and APT
 qualification pending; automated model generation not tested by rollback.
+
+### Migrated NVIDIA Execution Core reactivation — scoped Core cycle passed (2026-12-08)
+
+Read-only update preview after rollback matched original configuration
+7e06954eea45dff3471eb2aba20c20711f05d7483cb357cb51df420f2986310b
+and original UPDATE plan 658752c1b92c6244d7f135b9e9b1606250a934092d3ca994dabe21de4db65192.
+Explicit UPDATE passed with backup manual-backup-jmdhmt3j retained.
+Execution base and active image fae12d3e1a4ccabc74436c46ce1956b5fc460d0a7c7f063cb51e4e1e4c35fd34,
+previous aa370b90746db9c90b9dbff168cbce751d339fcad4790cbe750f154818bc8397.
+Inference/WebUI selections and previous pointers, all five volumes and
+migration transaction unchanged. All three healthy, legacy inactive,
+guard and transaction verified, no observation errors, SELinux Enforcing.
+Authenticated Execution, mounts, inventory, NVIDIA and security/network
+checks passed. Workspace marker checksum unchanged
+50b698eca4296e50fd28fd6071ad85411987da81a98038ea19dae5fd7a0f19e5.
+FFmpeg 7.1.6 and OpenSSL 3.5.10 verified. Candidate review returned zero
+eligible candidates and zero blockers, bound to refreshed base and
+accepted migration identity. Core update/rollback/reactivation cycle
+passed; refreshed-base Python/APT lifecycle and final integration remain
+pending. Automated model generation not tested during reactivation.
+No executable changes, data deletion or publication authorization.
