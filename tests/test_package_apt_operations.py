@@ -11,6 +11,7 @@ from unittest.mock import Mock,patch
 
 from lifecycle import package_apt_operations as apt
 from lifecycle import package_cli
+from lifecycle import maintenance
 from test_package_operations import evidence,observed,lock
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -171,7 +172,8 @@ class HostTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)/"review.json"
             path.write_text(json.dumps(value()))
-            with patch.object(package_cli, "local_evidence",return_value=evidence()), \
+            with patch.object(maintenance, "package_context", return_value=(observed(), evidence(),
+                      evidence()["components"]["execution"]["image_id"])), \
                  patch.object(package_cli.migration_status,"report",return_value=observed()):
                 package_cli.run("plan",path,Path(tmp),host_check=Mock(),query=Mock(),
                     podman=Mock(return_value=self.plan["review"]["base"]["image_id"]),
@@ -252,7 +254,8 @@ class ResolutionTests(unittest.TestCase):
             path=Path(tmp)/"request.json"
             path.write_text(json.dumps(request))
             show=Mock()
-            with patch.object(package_cli, "local_evidence",return_value=evidence()), \
+            with patch.object(maintenance, "package_context", return_value=(observed(), evidence(),
+                      evidence()["components"]["execution"]["image_id"])), \
                  patch.object(package_cli.migration_status,"report",return_value=observed()):
                 package_cli.run("resolve-plan",path,Path(tmp),host_check=Mock(),query=Mock(),
                     podman=Mock(return_value=plan["base"]["image_id"]),

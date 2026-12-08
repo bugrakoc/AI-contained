@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from lifecycle import candidate_review, candidate_qualification, migration_status
-from lifecycle import migration_diagnostics, package_operations, execution_build
+from lifecycle import migration_diagnostics, package_operations, execution_build, maintenance
 
 loader = importlib.machinery.SourceFileLoader("candidate_cli_entry", str(Path(__file__).resolve().parents[1] / "ai-contained"))
 spec = importlib.util.spec_from_loader(loader.name, loader)
@@ -38,6 +38,8 @@ class CandidateDispatcherTests(unittest.TestCase):
             with self.subTest(blockers=blockers), patch.object(cli, "host"), \
                  patch.object(migration_diagnostics, "lock_runtime", side_effect=nullcontext), \
                  patch.object(migration_status, "report", return_value={"fixture": True}), \
+                 patch.object(maintenance, "package_context", return_value=(
+                     {"fixture": True}, {"components":{"execution":{"image_id":"b"*64}}}, "b"*64)), \
                  patch.object(package_operations, "cache_path", return_value=Path("/fixture/package")), \
                  patch.object(execution_build, "cache_path", return_value=Path("/fixture/legacy")), \
                  patch.object(candidate_review, "report", return_value={"blockers": blockers}) as review, \
@@ -54,7 +56,10 @@ class CandidateDispatcherTests(unittest.TestCase):
             self.assertEqual(current(), {"fixture_plan": True})
             return 0
         with patch.object(cli, "host"), \
-             patch.object(migration_status, "report", side_effect=AssertionError("qualification must not inspect deployment")), \
+             patch.object(migration_status, "report", return_value={"fixture": True}), \
+             patch.object(maintenance, "package_context", return_value=(
+                 {"installation":{"identity":"c"*32,"base":{"image_id":"b"*64,
+                   "plan_sha256":"d"*64,"platform":"linux/amd64"}}}, {}, "b"*64)), \
              patch.object(package_operations, "cache_path", return_value=Path("/fixture/package")), \
              patch.object(candidate_qualification, "plan", return_value={"fixture_plan": True}) as plan, \
              patch.object(candidate_qualification, "run", side_effect=preview), \
@@ -62,6 +67,7 @@ class CandidateDispatcherTests(unittest.TestCase):
             self.assertEqual(cli.main(["qualify", slot]), 0, err.getvalue())
             self.assertEqual(plan.call_args.args[:2], (slot, Path("/fixture/package")))
             self.assertEqual(len(plan.call_args.args), 3)
+            self.assertEqual(plan.call_args.kwargs["installation"]["base"]["image_id"], "b"*64)
 
 
 if __name__ == "__main__":

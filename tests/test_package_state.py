@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from lifecycle import package_state as state, package_cli
+from lifecycle import maintenance
 from lifecycle import package_operations as python_ops, package_apt_operations as apt
 from test_package_operations import observed, evidence, locked
 from test_package_apt_operations import value
@@ -102,7 +103,8 @@ class StoppedMaintenanceTests(unittest.TestCase):
             path=Path(tmp)/"request.json"
             path.write_text(json.dumps(value()["request"]))
             show=Mock()
-            with patch.object(package_cli, "local_evidence",return_value=evidence()), \
+            with patch.object(maintenance, "package_context", return_value=(stopped(), evidence(),
+                      evidence()["components"]["execution"]["image_id"])), \
                  patch.object(package_cli.migration_status,"report",return_value=stopped()):
                 package_cli.run("resolve-plan",path,Path(tmp),host_check=Mock(),
                     query=query,podman=Mock(return_value=""),exists=Mock(),

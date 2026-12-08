@@ -373,5 +373,123 @@ class MaintenanceTests(unittest.TestCase):
         self.assertEqual(self.show.call_args.args[0]["deployment_state"], "stopped")
 
 
+class ExecutionBaseReviewTests(unittest.TestCase):
+    def setUp(self):
+        self.registry = Mock(root=Path("/fixture/backups/migration-transactions"))
+        self.config = Path("/fixture/config")
+        self.cache = Path("/fixture/cache")
+        self.images = {"execution":BASE,"inference":"d"*64,"webui":"e"*64}
+        self.plan = {"id":"a"*32,"plan_sha256":"f"*64,"candidate_images":self.images,
+                     "source_volumes":{"workspace":"existing-workspace"}}
+        self.actual = {m.EXEC: ORIGINAL}
+        self.context = {"secret_names":[],"mode":"cpu"}
+        self.binding = {"identity":self.plan["id"],"base":{
+            "image_id":NEW,"plan_sha256":"d"*64,"platform":"linux/amd64"}}
+        self.podman = Mock(return_value="existing-workspace")
+        for obj,name,value in ((m,"baseline",(self.plan,self.context,self.actual,BASE,None)),
+            (m.guard,"verify","new"), (m,"check_prerequisites",None),
+            (m,"effective_volumes",self.plan["source_volumes"]),
+            (m,"core_selections",{"inference":("d"*64,None),"webui":("e"*64,None)}),
+            (m,"verify_core_image",None),(m,"unit_snapshot","active"),
+            (m,"verify_execution_base",None),(m,"verify_execution_selection",None)):
+            p = patch.object(obj,name,return_value=value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def choose(self,image,previous,base=None):
+        actual = {m.EXEC:m.execution_source(ORIGINAL,image,previous,base=base)}
+        m.baseline.return_value = self.plan,self.context,actual,image,previous
+
+    def review(self,operation,slot=None,image=None):
+        return m.review(self.config,self.registry,operation,slot,self.cache,
+                        Mock(),self.podman,Mock(),update_image=image)
+
+    def test_core_update_requires_plain_base_and_backup(self):
+        reviewed = self.review("update",image=NEW)
+        self.assertEqual(reviewed["execution_base"],BASE)
+        self.assertEqual(reviewed["target_execution_base"],NEW)
+        self.assertEqual(reviewed["target_images"],dict(self.images,execution=NEW))
+        self.assertEqual(reviewed["target_previous_images"]["execution"],BASE)
+        self.assertTrue(reviewed["backup_before_switch"])
+        self.choose(PREVIOUS,BASE)
+        with self.assertRaisesRegex(m.Error,"Activate the selected Execution base"):
+            self.review("update",image=NEW)
+
+    def test_core_rollback_to_original_and_derivative_rollback_to_selected_base(self):
+        self.choose(NEW,BASE,NEW)
+        result = self.review("rollback-image")
+        self.assertEqual(result["target_execution_base"],BASE)
+        self.assertEqual(result["target_image"],BASE)
+        self.assertTrue(result["backup_before_switch"])
+        self.choose(PREVIOUS,NEW,NEW)
+        result = self.review("rollback-image")
+        self.assertEqual(result["target_execution_base"],NEW)
+        self.assertEqual(result["target_image"],NEW)
+        self.assertFalse(result["backup_before_switch"])
+        self.assertEqual(self.review("activate",slot="base")["target_image"],NEW)
+
+    def test_activation_uses_selected_binding_and_refuses_stale_candidate(self):
+        self.choose(NEW,BASE,NEW)
+        slot = "7"*64
+        with patch.object(m,"execution_binding",return_value=self.binding), \
+             patch.object(m.qualification,"plan",return_value={"candidate":{"image_id":PREVIOUS}}) as smoke:
+            result = self.review("activate",slot=slot)
+            smoke.assert_called_once_with(slot,self.cache,self.podman,installation=self.binding)
+            self.assertEqual(result["target_execution_base"],NEW)
+            self.assertEqual(result["target_image"],PREVIOUS)
+            smoke.side_effect = m.Error("Candidate belongs to a different installation or Execution base")
+            with self.assertRaisesRegex(m.Error,"different installation"):
+                self.review("activate",slot=slot)
+
+
+class RefreshedPackageBindingTests(unittest.TestCase):
+    def test_managed_derivative_requires_bound_receipt_even_without_base_marker(self):
+        from lifecycle import cache_ownership
+        registry = Mock()
+        plan = {"candidate_images":{"execution":BASE}}
+        owner = "1"*32
+        slot = "2"*64
+        cache = Path("/fixture/cache")
+        podman = Mock()
+        row = {"phase":"published","kind":"python-build","image_id":PREVIOUS,"slot":slot}
+        binding = {"identity":"3"*32,"base":{"image_id":NEW,
+                   "plan_sha256":"4"*64,"platform":"linux/amd64"}}
+        with patch.object(m,"selected_image"), \
+             patch.object(ops,"image_config",return_value=({}, {cache_ownership.LABEL:owner})), \
+             patch.object(cache_ownership,"records",return_value=([row],[])) as records, \
+             patch.object(m,"execution_binding",side_effect=lambda r,p,b,q: binding if b==NEW else None), \
+             patch.object(m.qualification,"plan",return_value={"candidate":{"image_id":PREVIOUS}}) as smoke:
+            m.verify_execution_selection(registry,plan,PREVIOUS,NEW,podman,cache)
+            records.assert_called_once_with(cache,operation_id=owner,receipt_only=True)
+            smoke.assert_called_once_with(slot,cache,podman,installation=binding)
+            smoke.side_effect = m.Error("Candidate belongs to a different installation or Execution base")
+            with self.assertRaisesRegex(m.Error,"different installation"):
+                m.verify_execution_selection(registry,plan,PREVIOUS,BASE,podman,cache)
+            self.assertIsNone(smoke.call_args.kwargs["installation"])
+            records.return_value = ([],["invalid record"])
+            with self.assertRaisesRegex(m.Error,"ownership differs"):
+                m.verify_execution_selection(registry,plan,PREVIOUS,NEW,podman,cache)
+
+    def test_package_context_verifies_running_identity_and_migration_binding(self):
+        from test_package_operations import observed
+        observation = observed()
+        ref = observation["transaction"]["reference"]
+        plan = dict(ref,candidate_images={"execution":BASE})
+        binding = {"identity":ref["id"],"base":{"image_id":NEW,
+                   "plan_sha256":"4"*64,"platform":"linux/amd64"}}
+        actual = {m.EXEC:m.execution_source(ORIGINAL,NEW,BASE,base=NEW)}
+        podman = Mock(return_value=NEW)
+        with patch.object(m,"baseline",return_value=(plan,{},actual,NEW,BASE)), \
+             patch.object(m,"verify_execution_base"), patch.object(m,"verify_execution_selection"), \
+             patch.object(m,"execution_binding",return_value=binding):
+            result,evidence,running = m.package_context(None,Mock(),observation,Mock(),podman)
+            self.assertEqual(result,{"installation":binding,"deployment_state":"active"})
+            self.assertEqual(evidence["components"]["execution"],binding["base"])
+            self.assertEqual(running,NEW)
+            podman.return_value = BASE
+            with self.assertRaises(ops.Error):
+                m.package_context(None,Mock(),observation,Mock(),podman)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -16,6 +16,7 @@ from unittest.mock import Mock, patch
 import zipfile
 
 from lifecycle import adoption_preview, package_cli, package_operations as ops
+from lifecycle import maintenance
 from test_package_operations import evidence, observed, locked, request
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -241,7 +242,8 @@ class CLITests(unittest.TestCase):
 
     def test_running_image_drift_blocks_plan(self):
         self.path.write_text(json.dumps(locked()))
-        with patch.object(package_cli, "local_evidence", return_value=evidence()), \
+        with patch.object(maintenance, "package_context", return_value=(observed(), evidence(),
+                      evidence()["components"]["execution"]["image_id"])), \
              patch.object(package_cli.migration_status, "report", return_value=observed()):
             with self.assertRaises(ops.Error):
                 package_cli.run("plan", self.path, self.root, host_check=Mock(),
@@ -252,7 +254,8 @@ class CLITests(unittest.TestCase):
         self.path.write_text(json.dumps(locked()))
         image = adoption_preview.REVIEWED["execution"][0]
         show = Mock()
-        with patch.object(package_cli, "local_evidence", return_value=evidence()), \
+        with patch.object(maintenance, "package_context", return_value=(observed(), evidence(),
+                      evidence()["components"]["execution"]["image_id"])), \
              patch.object(package_cli.migration_status, "report", return_value=observed()):
             result = package_cli.run("plan", self.path, self.root, host_check=Mock(),
                                     query=Mock(), podman=Mock(return_value=image),

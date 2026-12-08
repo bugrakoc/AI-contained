@@ -136,13 +136,17 @@ def verify_execution_base(registry, plan, base, podman):
 
 def verify_execution_selection(registry, plan, image, base, podman, cache_root):
     selected_image(podman, image, base)
-    if image == base or base == plan["candidate_images"]["execution"]:
+    if image == base:
         return
-    # Newly built derivatives must have an exact published owner and slot
-    # receipt bound to this migration and the selected immutable base.
+    # Managed derivatives must have an exact published owner and slot
+    # receipt. Check even on the original base so removing a base marker
+    # cannot make a refreshed-base derivative appear historical.
     from lifecycle import cache_ownership
     labels = ops.image_config(podman, image)[1]
     owner = labels.get(cache_ownership.LABEL)
+    if owner is None and base == plan["candidate_images"]["execution"]:
+        # Preserve pre-ownership historical package compatibility.
+        return
     if not isinstance(owner, str) or not cache_ownership.IDENTITY.fullmatch(owner):
         raise Error("Refreshed-base derivative lacks exact ownership label")
     rows, blockers = cache_ownership.records(cache_root, operation_id=owner, receipt_only=True)
@@ -160,6 +164,8 @@ def package_context(config, registry, observed, query, podman):
     from lifecycle import package_state, adoption_preview
     state = package_state.mode(observed)
     plan, _, actual, image, _ = baseline(config, registry)
+    if observed["transaction"]["reference"] != reg.reference(plan):
+        raise Error("Package observation differs from accepted migration")
     base = execution_base(plan, actual)
     verify_execution_base(registry, plan, base, podman)
     verify_execution_selection(registry, plan, image, base, podman, ops.cache_path())
