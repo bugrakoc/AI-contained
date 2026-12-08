@@ -1085,3 +1085,23 @@ SHA-256 50b698eca4296e50fd28fd6071ad85411987da81a98038ea19dae5fd7a0f19e5
 unchanged. Automated generation not tested. Rollback to refreshed Core base
 pending; earlier retained build stage remains unresolved, non-blocking for
 activation. No executable changes.
+
+### Migrated refreshed-base Python rollback — scoped lifecycle passed (2026-12-08)
+
+Explicit ROLLBACK-IMAGE plan 571b2b14c73576c54259dd8cc24ccd6000085d10c96587b9e5db50b70f1b822c
+from configuration afd23ec9f328aa84dc5975b6e7799f69cede1fff30838957a15259304ada67b5
+passed, no pre-switch backup by derivative rollback design. Active image
+and selected base restored to fae12d3e1a4ccabc74436c46ce1956b5fc460d0a7c7f063cb51e4e1e4c35fd34,
+previous Execution pointer null. Inference/WebUI selections and previous
+pointers, five volumes and migration reference unchanged. All three healthy,
+legacy inactive, guard and transaction verified, no observation errors.
+Authenticated Execution, mounts, inventory, NVIDIA and security/network
+probes passed; SELinux Enforcing, no host policy change. Candidate review
+returned one eligible Python candidate, verified bundle and published
+journal, zero blockers. Dedicated package interpreter absent. Native
+workspace marker SHA-256
+50b698eca4296e50fd28fd6071ad85411987da81a98038ea19dae5fd7a0f19e5
+unchanged; FFmpeg 7.1.6 and OpenSSL 3.5.10 retained. Scoped Python lifecycle
+passed; earlier build-stage retention unresolved, no forced cleanup.
+Automated model generation not tested during rollback. APT lifecycle and
+final integration pending. No executable changes.
