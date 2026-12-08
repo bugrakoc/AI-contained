@@ -12,11 +12,11 @@ One installation and lifecycle interface, a planned six standalone rootless Podm
 | --- | --- |
 | Core | Separate Open WebUI and Ollama/inference-filter containers, local inference and controlled delegation |
 | Execution | Open Terminal, approved computation tools and private workspace |
-| Development (optional, M4) | OpenCode, isolated development repositories, approved toolchains, local coding using existing inference |
+| Development (optional, M4) | OpenCode, isolated development repositories, approved toolchains, local coding using existing inference on the same device or an explicitly enabled LAN inference server |
 | Cloud agents | Official Codex and Claude Code subscription integrations, restricted agent adapter |
 | Connectivity | Search, fetch, quarantined downloads and metadata-only update detection |
 
-Local-only operation is the default. Development is an independent, default-off installation option: users who do not need OpenCode can omit its image, toolchains, services, volumes and dedicated inference access, and add it later through the guided lifecycle interface. Cloud and general web access are separately opt-in. No paid inference API key or cloud subscription is required for local use. Subscription-based access is planned through the official CLIs and their supported authentication flows, subject to provider terms and limits.
+Local-only operation is the default. Development is an independent, default-off installation option: users who do not need OpenCode can omit its image, toolchains, services, volumes and dedicated inference access, and add it later through the guided lifecycle interface. M4 also plans a standalone Development-only installation on another LAN device, using a configured authenticated, encrypted inference endpoint without downloading a local model or installing the rest of the stack. LAN inference access is independently opt-in on the server. Cloud and general web access are separately opt-in. No paid inference API key or cloud subscription is required for local use. Subscription-based access is planned through the official CLIs and their supported authentication flows, subject to provider terms and limits.
 
 Persistent data is independent of container replacement. Repair/reinstall retains data by default. Updates may be detected automatically, but downloading and applying software updates requires an explicit operator command. Additional software requires explicit human authorization.
 
