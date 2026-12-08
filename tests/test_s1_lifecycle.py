@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from lifecycle import config as c, s1
-from lifecycle.host import HostError, scope, write_new, decode
+from lifecycle.host import HostError, scope, write_new, decode, unit_for, unit_paths
 
 IMAGES={"inference":"a"*64,"webui":"b"*64,"execution":"c"*64}
 
@@ -80,3 +80,30 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(path.read_bytes(),b"approved")
         with self.assertRaises(HostError):
             decode(b'{"schema":1,"schema":2}')
+
+    def test_quadlet_network_service_name(self):
+        self.assertEqual(unit_for(c.NETWORK),"ai-contained-network.service")
+        files=c.render(self.value,self.root)
+        self.assertEqual(set(unit_paths(files)), {
+            "ai-contained-network.service","ai-contained.target","ai-contained-ipc.service",
+            "ai-contained-inference.service","ai-contained-webui.service","ai-contained-execution.service",
+        })
+
+    def test_stop_checks_actual_container_state(self):
+        self.host.prop.return_value="inactive"
+        self.host.snapshot.side_effect=[
+            self.host.snapshot.return_value,
+            dict(self.host.snapshot.return_value,execution={
+                "unit":"inactive","container":{"state":"running","health":"healthy"}}),
+        ]
+        with self.assertRaisesRegex(HostError,"Container stop not established"):
+            s1.stop_checked(self.host,self.value,("ai-contained-execution.service",))
+        self.host.resources.assert_not_called()
+
+    def test_start_refuses_running_orphan_container(self):
+        self.host.snapshot.return_value["execution"]={
+            "unit":"inactive","container":{"state":"running","health":"healthy"}}
+        plan=s1.operation_plan(self.host,"start","execution")
+        with self.assertRaisesRegex(HostError,"Container and unit state differ"):
+            s1.routine(self.host,plan,lock=nullcontext)
+        self.host.system.assert_not_called()

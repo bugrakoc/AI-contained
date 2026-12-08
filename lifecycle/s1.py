@@ -44,7 +44,7 @@ def health(host, value, components, *, clock=time.monotonic, sleep=time.sleep):
                and snapshot[k]["container"]["state"]=="running"
                and snapshot[k]["container"]["health"]=="healthy" for k in components):
             break
-        if clock()>=deadline:
+        if any(snapshot[k]["unit"]=="failed" for k in components) or clock()>=deadline:
             raise HostError("Component health was not established")
         sleep(2)
     host.resources(value)
@@ -55,13 +55,19 @@ def health(host, value, components, *, clock=time.monotonic, sleep=time.sleep):
 
 def stop_checked(host, value, units):
     host.effective(value)
-    host.resources(value)
+    # Missing software/credentials must not by themselves prevent safe stop.
     # Inspect identity/mounts before invoking generated stop commands.
     host.snapshot(value)
     host.system("stop", *units, timeout=180)
     for unit in units:
         if host.prop(unit, "ActiveState") not in ("inactive","failed"):
             raise HostError("Stop not established: " + unit)
+    after = host.snapshot(value)
+    for key, row in after.items():
+        if TARGET in units or c.PREFIX+key+".service" in units:
+            if row["unit"] not in ("inactive", "failed") or (
+                    row["container"] and row["container"]["state"] not in ("exited", "stopped", "configured", "created")):
+                raise HostError("Container stop not established: "+key)
 
 
 def start_checked(host, value, units, components):
@@ -99,8 +105,12 @@ def apply_install(host, value, reviewed, ask, secret_input, *, lock=core_build.l
             try:
                 snapshot = start_checked(host,value,scope(value,None),tuple(value["images"]))
             except BaseException:
-                host.inhibit()
-                stop_checked(host,value,scope(value,None))
+                try:
+                    host.inhibit()
+                    stop_checked(host,value,scope(value,None))
+                except BaseException:
+                    print("Startup failed; stopped or inhibited state unverified. Inspect manually.",
+                          file=sys.stderr)
                 raise
         except BaseException:
             # Deliberately do not delete any partially created resources.
@@ -115,10 +125,10 @@ def operation_plan(host, operation, component=None):
     host.host_check()
     value = host.read()
     host.effective(value)
-    host.resources(value)
     snapshot = host.snapshot(value)
     units = scope(value,component)
     if operation in ("start","repair"):
+        host.resources(value)
         host.images(value)
         host.hardware(value["mode"])
     components = tuple(value["images"]) if component is None else (component,)
@@ -161,8 +171,9 @@ def routine(host, reviewed, *, lock=core_build.lock_runtime):
         else:
             for key in components:
                 row=reviewed["observed"][key]
-                if row["container"] and row["container"]["state"]!="running":
-                    raise HostError("Stopped container residue; inspect before start: "+key)
+                if ((row["container"] and (row["container"]["state"]!="running" or row["unit"]!="active"))
+                        or (row["unit"]=="active" and not row["container"])):
+                    raise HostError("Container and unit state differ; inspect or repair: "+key)
         try:
             result=start_checked(host,value,units,components)
         except BaseException:
@@ -184,22 +195,24 @@ def routine(host, reviewed, *, lock=core_build.lock_runtime):
         return {"outcome":"passed","components":result,"downloads":False,"deletes_data":False}
 
 
-def show(value, as_json):
+def show(value, as_json, stream=None):
+    stream = sys.stdout if stream is None else stream
     if as_json:
-        print(json.dumps(value,indent=2,sort_keys=True))
+        print(json.dumps(value,indent=2,sort_keys=True), file=stream)
         return
     if "configuration" in value:
         cfg=value["configuration"]
-        print(value["operation"].upper(), cfg["profile"], cfg["mode"])
+        print(value["operation"].upper(), cfg["profile"], cfg["mode"], file=stream)
         for key,image in cfg["images"].items():
-            print("  "+key+": "+image)
+            print("  "+key+": "+image, file=stream)
         for key,name in cfg["volumes"].items():
-            print("  "+key+" volume: "+name)
+            print("  "+key+" volume: "+name, file=stream)
         if "units" in value:
-            print("  units: "+", ".join(value["units"]))
-        print("  No downloads or persistent-data deletion.")
+            print("  units: "+", ".join(value["units"]), file=stream)
+            print("  verify components: "+", ".join(value["verify_components"]), file=stream)
+        print("  No downloads or persistent-data deletion.", file=stream)
     else:
-        print(json.dumps(value,indent=2,sort_keys=True))
+        print(json.dumps(value,indent=2,sort_keys=True), file=stream)
 
 
 def confirm(word):
@@ -253,7 +266,7 @@ def main(argv=None, *, host=None):
                 return 0
             value=c.fresh(profile,args.mode,images,secrets.token_hex(16))
             plan=install_plan(host,value)
-            show(plan,args.json)
+            show(plan,args.json,sys.stderr if args.apply and args.json else None)
             if args.apply:
                 show(apply_install(host,value,plan,confirm,secret_input),args.json)
             return 0
@@ -275,8 +288,9 @@ def main(argv=None, *, host=None):
             show(result,args.json)
             return 0
         plan=operation_plan(host,args.operation,args.component)
-        show(plan,args.json)
-        if args.dry_run or (args.operation=="repair" and not args.apply):
+        preview = args.dry_run or (args.operation=="repair" and not args.apply)
+        show(plan,args.json,sys.stderr if args.json and not preview else None)
+        if preview:
             return 0
         if args.operation=="repair" and not confirm("REPAIR"):
             raise HostError("Repair not authorized")

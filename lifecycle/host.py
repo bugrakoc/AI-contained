@@ -111,7 +111,9 @@ def command(*args, timeout=60, input_text=None):
 
 
 def unit_for(rel):
-    if rel.endswith(".container") or rel.endswith(".network"):
+    if rel.endswith(".network"):
+        return Path(rel).stem + "-network.service"
+    if rel.endswith(".container"):
         return Path(rel).stem + ".service"
     return Path(rel).name
 
@@ -267,6 +269,7 @@ class Host:
         if self.project_units() - set(units):
             raise HostError("Unexpected loaded project unit")
         self.generator(files)
+        fragments = []
         for unit, rel in units.items():
             fragment = self.prop(unit, "FragmentPath")
             source = self.prop(unit, "SourcePath") or fragment
@@ -282,6 +285,7 @@ class Host:
                     raise HostError("Unexpected generated unit path")
             elif fragment != str(self.config/rel):
                 raise HostError("Unexpected native unit path")
+            fragments.append(fragment)
             if any(not row["reviewed_policy_matches"] for row in
                    adoption_checks.dropin_summary(self.prop(unit, "DropInPaths"))):
                 raise HostError("Unreviewed effective drop-in")
@@ -293,6 +297,8 @@ class Host:
                 if any(n.startswith("ai-contained") and n not in units
                        for n in self.prop(unit, prop).split()):
                     raise HostError("Dependency on omitted or historical component")
+        command("systemd-analyze", "--user", "verify", "--man=no", "--generators=no",
+                *fragments, timeout=60)
         return files
 
     def volume(self, value, key):
@@ -322,7 +328,7 @@ class Host:
             raise HostError("Required credential reference missing")
         if value["profile"] == "core" and "ai-contained-execution-key" in names:
             raise HostError("Unexpected Execution secret in Core-only profile")
-        if self.names("container") & {"ai-contained-"+k for k in c.MOUNTS} - selected_names(value):
+        if self.names("container") & ({"ai-contained-"+k for k in c.MOUNTS} - selected_names(value)):
             raise HostError("Container for omitted component exists")
         if any(n.startswith(("ai-contained-m1", "ai-contained-m2")) for n in self.names("container")):
             raise HostError("Historical container exists")
