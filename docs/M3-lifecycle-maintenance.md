@@ -851,3 +851,17 @@ function-calling mode or generation timing supplied in this report.
 Authenticated WebUI–Execution connectivity already passed automated
 runtime probes, but model-driven Execution remains unverified.
 Native function-calling smoke, WebUI rollback and reactivation pending.
+
+### Migrated NVIDIA WebUI native function calling — passed (2026-12-08)
+
+Maintainer supplied actual chat trace from ornith-q6-goose:latest:
+Ran 1 command, python3 -c "import hashlib; print(hashlib.sha256(b'AI-contained-M36').hexdigest())",
+reported exit code 0 and output
+64703d339d45ecab9ee7e98f39bf0ea4b34c3483bf28304300bdd02479a07673.
+Expected digest independently recomputed and matched exactly. Operator
+reported native function calling test with configured Execution machine;
+no independent raw backend trace supplied. Together with prior four
+operator-reported application checks, all five scoped manual WebUI
+acceptance checks passed. This establishes model-driven Execution smoke,
+not exhaustive tool/security qualification. WebUI rollback and reactivation
+remain pending. No executable changes.
