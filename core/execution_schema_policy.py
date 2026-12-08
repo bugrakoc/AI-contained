@@ -2,6 +2,7 @@
 """Reviewed static Open Terminal discovery contract; no runtime schema trust."""
 import copy
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -52,7 +53,8 @@ def approved_schema():
 async def reviewed_tool_server_data(url, headers, service="open_terminal", user_id=None):
     # Do not query the runtime server for tool definitions. Return a fresh
     # copy because WebUI modifies the title in the returned document.
-    if str(url) != SCHEMA_URL or service != "open_terminal":
+    if (os.environ.get("AI_CONTAINED_EXECUTION", "enabled") != "enabled"
+            or str(url) != SCHEMA_URL or service != "open_terminal"):
         raise MachinePolicyError("AI-contained: machine destination blocked")
     return approved_schema()
 

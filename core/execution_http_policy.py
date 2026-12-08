@@ -142,6 +142,8 @@ class RestrictedSession:
 
 
 def restricted_machine_client(url, user_id=None, service="open_terminal", **kwargs):
+    if os.environ.get("AI_CONTAINED_EXECUTION", "enabled") != "enabled":
+        raise MachinePolicyError("AI-contained: machine access disabled")
     check_destination(url)
     if service != "open_terminal":
         raise MachinePolicyError("AI-contained: machine service blocked")

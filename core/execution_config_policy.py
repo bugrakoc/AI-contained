@@ -20,7 +20,7 @@ def denied():
     return HTTPException(status_code=403, detail="AI-contained: operator-managed connection configuration")
 
 
-def install_config_policy():
+def install_config_policy(*, execution_enabled=True):
     from open_webui.models.config import Config
     if getattr(Config, "_ai_contained_connection_policy", False):
         return
@@ -29,23 +29,27 @@ def install_config_policy():
     locked = copy.deepcopy({k: v for k, v in Config.DEFAULTS.items() if protected(k)})
     connections = locked.get("machines.connections")
     key = os.environ.get("OPEN_TERMINAL_API_KEY", "")
-    if not isinstance(connections, list) or len(connections) != 1:
-        raise RuntimeError("Expected exactly one operator-managed machine")
-    machine = connections[0]
-    if not key or not isinstance(machine.get("key"), str) or not hmac.compare_digest(
-        machine["key"].encode("utf-8"), key.encode("utf-8")
-    ):
-        raise RuntimeError("Machine credential does not match operator-managed key")
-    if (machine.get("id") != "ai-contained-execution"
-            or machine.get("url") != "http://127.0.0.1:18081"
-            or machine.get("path") != "/openapi.json"
-            or machine.get("auth_type") != "bearer"
-            or machine.get("forward_cookies") is not False
-            or machine.get("enabled") is not True
-            or machine.get("server_type") != "terminal"
-            or machine.get("service", "open_terminal") != "open_terminal"
-            or (machine.get("config") or {}).get("chat_uploads") != "filesystem"):
-        raise RuntimeError("Unexpected machine configuration")
+    if not execution_enabled:
+        if connections != [] or key:
+            raise RuntimeError("Core-only requires empty machine configuration")
+    else:
+        if not isinstance(connections, list) or len(connections) != 1:
+            raise RuntimeError("Expected exactly one operator-managed machine")
+        machine = connections[0]
+        if not key or not isinstance(machine.get("key"), str) or not hmac.compare_digest(
+            machine["key"].encode("utf-8"), key.encode("utf-8")
+        ):
+            raise RuntimeError("Machine credential does not match operator-managed key")
+        if (machine.get("id") != "ai-contained-execution"
+                or machine.get("url") != "http://127.0.0.1:18081"
+                or machine.get("path") != "/openapi.json"
+                or machine.get("auth_type") != "bearer"
+                or machine.get("forward_cookies") is not False
+                or machine.get("enabled") is not True
+                or machine.get("server_type") != "terminal"
+                or machine.get("service", "open_terminal") != "open_terminal"
+                or (machine.get("config") or {}).get("chat_uploads") != "filesystem"):
+            raise RuntimeError("Unexpected machine configuration")
     if locked.get("tool_server.connections") != [] or locked.get("openai.enable") is not False:
         raise RuntimeError("Unexpected external connection configuration")
 

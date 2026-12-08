@@ -26,7 +26,7 @@ def within(path, prefix):
     return path == prefix or path.startswith(prefix + "/")
 
 
-def blocked(scope):
+def blocked(scope, *, execution_enabled=True):
     kind = scope.get("type")
     if kind not in {"http", "websocket"}:
         return False
@@ -44,6 +44,8 @@ def blocked(scope):
         suffix = path[len(MACHINES):]
         if suffix in {"", "/"}:
             return kind != "http" or scope.get("method") not in {"GET", "HEAD", "OPTIONS"}
+        if not execution_enabled:
+            return True
         parts = suffix[1:].split("/")
         if parts[0] != MACHINE_ID:
             return True
@@ -65,12 +67,13 @@ def blocked(scope):
 
 
 class ExecutionRouteGuard:
-    def __init__(self, app):
+    def __init__(self, app, *, execution_enabled=True):
         self.app = app
+        self.execution_enabled = execution_enabled
         self.active_transfers = 0
 
     async def __call__(self, scope, receive, send):
-        if not blocked(scope):
+        if not blocked(scope, execution_enabled=self.execution_enabled):
             prefix = MACHINES + "/" + MACHINE_ID + "/"
             if scope["type"] == "http" and scope["path"].startswith(prefix):
                 path = machine_proxy_path(scope["path"][len(prefix):].split("/"))

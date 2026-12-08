@@ -56,3 +56,7 @@ One implementation of ordinary install/status/start/stop/repair for both profile
 ## Decisions still to validate
 
 Schema/file names and exact module layout are engineering proposals, not mandates. Reuse existing WebUI image only if verified startup policy permits; otherwise qualify a changed image without weakening full-profile behavior. Native test environment availability, exact add-Execution sequencing, backup compatibility and final cutover procedure remain to be established. No implementation or tests performed by this planning commit.
+
+## S1 implementation checkpoint 1 (authorized)
+
+Implementation authorized by maintainer. Branch `m3-simplification` begins with pure desired configuration and profile rendering (`lifecycle/config.py`), plus explicit Core-only WebUI startup and machine-policy changes. No installer/lifecycle mutation is introduced in this checkpoint; old CLI and templates remain unchanged while replacement is built. A new reviewed WebUI image is required for Core-only; do not select an old full-profile image for that mode. Focused configuration and ASGI route tests added. Real pinned upstream startup, effective units, actual runtime isolation and native workloads remain unqualified. S1 is not accepted; no main merge or existing deployment changes.
