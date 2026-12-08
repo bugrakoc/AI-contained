@@ -1065,3 +1065,23 @@ inventory shows only three running project containers and unrelated stopped
 containers, no visible disposable project container. Earlier retained
 build stage cause not established; do not remove unrelated containers.
 Activation and actual package invocation pending.
+
+### Migrated refreshed-base Python activation — passed (2026-12-08)
+
+Explicit ACTIVATE plan 20deb52bb8d2dbaa431ac45dc18a957d4766e12c7c30fcb8e08fd3e8a6468419
+from configuration 3a93db288fcd007bc9b74a69f0d8550167a23289b988b166dc15662242b832a4
+passed. Repeated disposable smoke passed and container
+12ff7d52dce13347bd5c345d5571ce94e154825ac9d172d6c4bf0ad2a72d0e57 removed.
+Active Execution f91adfa95071d3d3b21bd9db822db7a9021645733d7f5bf238fa12e79f874e73,
+base and previous image both fae12d3e1a4ccabc74436c46ce1956b5fc460d0a7c7f063cb51e4e1e4c35fd34.
+No pre-switch backup by package activation design. Inference/WebUI and their
+previous pointers, five volume mappings and migration reference unchanged.
+Three healthy components, legacy inactive, guards and transaction verified,
+zero observation errors, SELinux Enforcing. Authenticated Execution, mounts,
+model inventory, NVIDIA and security/network probes passed; host policy
+unchanged. Dedicated package interpreter returned Humanize 4.17.0 and
+12,345; default python3 find_spec returned None. Native workspace marker
+SHA-256 50b698eca4296e50fd28fd6071ad85411987da81a98038ea19dae5fd7a0f19e5
+unchanged. Automated generation not tested. Rollback to refreshed Core base
+pending; earlier retained build stage remains unresolved, non-blocking for
+activation. No executable changes.
