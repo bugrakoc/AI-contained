@@ -479,31 +479,33 @@ def main(argv=None):
                     result=portable_packages.candidates(portable,config,query,local,execution_build.cache_path())
                 show(result)
                 return 1 if result["blockers"] else 0
-            if args.command == "qualify":
-                from lifecycle import candidate_qualification
-                def current():
-                    host(run)
-                    return candidate_qualification.plan(args.slot, package_operations.cache_path(), local)
-                return candidate_qualification.run(current,
-                    local, lambda name: exists(run, "container", name),
-                    lambda phrase: input("Type QUALIFY to approve this disposable smoke test: "),
-                    lambda data: print(json.dumps(data, indent=2, sort_keys=True), flush=True),
-                    apply=args.apply, interactive=sys.stdin.isatty() and sys.stdout.isatty() and sys.stderr.isatty())
             base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
             if not base.is_absolute():
                 raise PreflightError("XDG_DATA_HOME must be absolute")
             registered = migration_registry.Registry(base / "ai-contained/backups/migration-transactions")
             query = lambda *a: checked(run, "systemctl", "--user", *a)
+            from lifecycle import maintenance
+            if args.command == "qualify":
+                from lifecycle import candidate_qualification
+                def current():
+                    host(run)
+                    observed = migration_status.report(config, registered, query, local)
+                    observed, _, _ = maintenance.package_context(config, registered, observed, query, local)
+                    return candidate_qualification.plan(args.slot, package_operations.cache_path(), local,
+                                                        installation=observed.get("installation"))
+                return candidate_qualification.run(current,
+                    local, lambda name: exists(run, "container", name),
+                    lambda phrase: input("Type QUALIFY to approve this disposable smoke test: "),
+                    lambda data: print(json.dumps(data, indent=2, sort_keys=True), flush=True),
+                    apply=args.apply, interactive=sys.stdin.isatty() and sys.stdout.isatty() and sys.stderr.isatty())
             with migration_diagnostics.lock_runtime():
                 observed = migration_status.report(config, registered, query, local)
-                if observed.get("single_healthy_deployment") is True:
-                    from lifecycle import maintenance
-                    result = candidate_review.report(package_operations.cache_path(),
-                        execution_build.cache_path(), observed, query, local,
-                        active_image=lambda image: maintenance.package_image(config, registered, observed, image, local))
-                else:
-                    result = candidate_review.report(package_operations.cache_path(),
-                        execution_build.cache_path(), observed, query, local)
+                observed, evidence, running = maintenance.package_context(config, registered, observed, query, local)
+                selected_base = evidence["components"]["execution"]["image_id"]
+                result = candidate_review.report(package_operations.cache_path(),
+                    execution_build.cache_path(), observed, query, local,
+                    base_review=lambda local:(selected_base, package_operations.image_config(local, selected_base)[0]),
+                    active_image=lambda _:running)
             print(json.dumps(result, indent=2, sort_keys=True), flush=True)
             return 1 if result["blockers"] else 0
         if args.command == "cache":
@@ -586,10 +588,13 @@ def main(argv=None):
                         accepted, context, actual, selected, previous = maintenance.baseline(config, registered)
                         volumes = maintenance.effective_volumes(accepted, actual)
                         result["selected_live_volumes"] = volumes
-                        baseline_selected = selected == accepted["candidate_images"]["execution"] and previous is None
+                        selected_base = maintenance.execution_base(accepted, actual)
+                        baseline_selected = (selected == selected_base == accepted["candidate_images"]["execution"]
+                                             and previous is None)
                         if volumes != accepted["source_volumes"]:
                             result["data_selection"] = {"original_mapping_selected": False, "restore_original_command": "select-restore original --apply"}
                         result["execution_selection"] = {"image_id": selected, "previous_image_id": previous,
+                            "base_image_id": selected_base,
                             "rollback_command": "rollback-image", "migration_rollback_is_separate": True,
                             "original_source_selected": baseline_selected}
                         core = maintenance.core_selections(accepted, context, actual, volumes)

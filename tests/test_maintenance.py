@@ -41,6 +41,21 @@ class SourceTests(unittest.TestCase):
             with self.assertRaises(m.Error):
                 m.execution_source(ORIGINAL, image, previous)
 
+    def test_execution_base_marker_round_trip_and_rejects_drift(self):
+        current = m.execution_source(ORIGINAL, NEW, BASE, base=NEW)
+        self.assertEqual(m.selection(ORIGINAL, current), (NEW, BASE))
+        self.assertEqual(m.execution_base({"candidate_images":{"execution":BASE}}, {m.EXEC:current}), NEW)
+        derivative = m.execution_source(ORIGINAL, PREVIOUS, NEW, base=NEW)
+        self.assertEqual(m.selection(ORIGINAL, derivative), (PREVIOUS, NEW))
+        for text in (current["content"] + "# unrelated\n",
+                     current["content"].replace(NEW+"\n", "bad\n"),
+                     current["content"] + m.BASE_MARK.decode()+NEW+"\n"):
+            with self.assertRaises(m.Error):
+                m.selection(ORIGINAL, pub.record(text.encode(), 0o600))
+        with self.assertRaises(m.Error):
+            m.execution_source(ORIGINAL, NEW, base=BASE)
+        self.assertEqual(m.execution_source(ORIGINAL, BASE), ORIGINAL)
+
     def test_core_source_preserves_policy_and_uses_component_specific_marker(self):
         for component in m.CORE:
             current=m.component_source(ORIGINAL,NEW,BASE,component=component)
@@ -323,6 +338,29 @@ class MaintenanceTests(unittest.TestCase):
             self.files[m.CORE["inference"]],component="inference"),(NEW,images["inference"]))
         self.assertEqual(self.runtime.call_args.args[3],target)
         self.assertEqual(self.show.call_args.args[0]["backup_path"],"/fixture/backups/manual-backup-test")
+
+    def test_execution_base_switch_and_exact_reverse(self):
+        images = self.plan["candidate_images"]
+        self.value = ops.seal({"operation":"update","component":"execution",
+            "target_image":NEW,"current_image":BASE,"next_previous_image":BASE,
+            "deployment_state":"active","candidate_smoke":None,
+            "execution_base":BASE,"target_execution_base":NEW,
+            "backup_before_switch":True})
+        with patch.object(m,"create_backup",return_value="/fixture/backups/manual-backup-test"), \
+             patch.object(m.policy,"source_path",side_effect=lambda unit:
+                          "containers/systemd/"+unit.removesuffix(".service")+".container"):
+            self.assertEqual(self.run_m("update",update_image=NEW),0)
+            self.assertEqual(m.execution_base(self.plan,self.files),NEW)
+            self.assertEqual(m.selection(ORIGINAL,self.files[m.EXEC]),(NEW,BASE))
+            selected = dict(self.files)
+            m.baseline.return_value = self.plan,self.context,selected,NEW,BASE
+            self.value = ops.seal({"operation":"rollback-image","component":"execution",
+                "target_image":BASE,"current_image":NEW,"next_previous_image":None,
+                "deployment_state":"active","candidate_smoke":None,
+                "execution_base":NEW,"target_execution_base":BASE,
+                "backup_before_switch":True})
+            self.assertEqual(self.run_m("rollback-image"),0)
+            self.assertEqual(self.files,self.actual)
 
     def test_stop_does_not_start_or_replace(self):
         self.value = ops.seal({"operation": "stop", "target_image": BASE, "current_image": BASE,

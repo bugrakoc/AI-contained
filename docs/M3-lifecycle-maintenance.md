@@ -904,3 +904,22 @@ repeated after reactivation. Scoped migrated Inference and WebUI maintenance
 qualification complete. Migrated Execution Core/package-base integration,
 retirement and remaining distribution/security gates are not closed.
 No executable changes, deletion, registry publication or M3.6 acceptance.
+
+### Migrated Execution Core and package-base integration — implementation pending qualification
+
+An optional exact final Execution source comment records the selected refreshed
+Core base. Original migration sources, record schema and original-base package
+receipts remain unchanged. Refreshed-base packages reuse the existing base-bound
+receipt format, with the accepted migration identity as the installation identity.
+No portable installation manifest is created. Package plan, build, review,
+qualification and activation bind to the selected Core base; refreshed derivatives
+must also have a published ownership record and exact candidate receipt. Core
+switches require the plain selected base (reset derivatives with activate base),
+explicit approval and verified pre-switch backup. Rollback between Core bases
+retains the original migration fallback. Package activation uses the existing
+one-step previous-image pointer, so resetting to base consumes that pointer;
+explicit update to a retained approved Core base remains available. No automatic
+package rebuild, carry-over, cleanup, rebind, data deletion or historical migration
+replay. Historical-base candidates are not eligible on the refreshed base.
+Qualification now requires a healthy or fully stopped accepted deployment.
+Native and hosted verification pending; do not activate until regression passes.

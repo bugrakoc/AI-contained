@@ -60,14 +60,12 @@ def run(operation, path, config, *, host_check, query, podman, exists,
             from lifecycle import portable_packages
             observed,evidence,running = portable_packages.observe(portable,config,query,podman)
         else:
-            evidence = local_evidence(podman)
+            from lifecycle import maintenance
             observed = migration_status.report(config, registry, query, podman)
+            observed, evidence, running = maintenance.package_context(config, registry, observed, query, podman)
         plan = (apt_ops.resolution_plan(value, evidence, observed) if resolving
                 else backend.acquisition_plan(value, evidence, observed))
         image = plan["base"]["image_id"] if resolving else plan["review"]["base"]["image_id"]
-        if "installation" not in observed:
-            from lifecycle import maintenance
-            running = maintenance.package_image(config, registry, observed, image, podman)
         if package_state.verify(observed, query, podman, running) != plan["deployment_state"]:
             raise ops.Error("Package deployment observation changed")
         if running != image:

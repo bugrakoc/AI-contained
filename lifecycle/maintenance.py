@@ -24,6 +24,7 @@ from lifecycle import package_operations as ops, preview, install_checks, adopti
 Error = cfg.Error
 EXEC = "containers/systemd/ai-contained-execution.container"
 MARK = b"# AI-contained previous Execution image: "
+BASE_MARK = b"# AI-contained selected Execution Core base: "
 CORE = {component: "containers/systemd/ai-contained-" + component + ".container"
         for component in ("inference", "webui")}
 IMAGE = re.compile(rb"(?m)^Image=(sha256:)?([0-9a-f]{64})$")
@@ -70,12 +71,109 @@ def component_selection(original, current, *, component):
     return image, previous
 
 
-def execution_source(original, image, previous=None):
-    return component_source(original, image, previous, component="execution")
+def split_execution_base(current):
+    """Separate the optional exact, final base marker from image metadata."""
+    data, mode = pub.unpack(current)
+    if BASE_MARK not in data:
+        return current, None
+    lines = data.splitlines(keepends=True)
+    tail = lines[-1]
+    if data.count(BASE_MARK) != 1 or not tail.startswith(BASE_MARK) or not tail.endswith(b"\n"):
+        raise Error("Unexpected Execution base metadata")
+    base = tail[len(BASE_MARK):-1].decode("ascii")
+    if not reg.valid_digest(base):
+        raise Error("Invalid Execution base identity")
+    return pub.record(b"".join(lines[:-1]), mode), base
+
+
+def execution_source(original, image, previous=None, *, base=None):
+    selected = component_source(original, image, previous, component="execution")
+    if base is None:
+        return selected
+    raw, mode = pub.unpack(original)
+    if not reg.valid_digest(base) or base == IMAGE.findall(raw)[0][1].decode():
+        raise Error("Invalid or redundant Execution base marker")
+    data, _ = pub.unpack(selected)
+    return pub.record(data + BASE_MARK + base.encode() + b"\n", mode)
 
 
 def selection(original, current):
-    return component_selection(original, current, component="execution")
+    stripped, base = split_execution_base(current)
+    image, previous = component_selection(original, stripped, component="execution")
+    if execution_source(original, image, previous, base=base) != current:
+        raise Error("Unexpected Execution source metadata")
+    return image, previous
+
+
+def execution_base(plan, actual):
+    """Caller must have validated the full sources against the migration."""
+    return split_execution_base(actual[EXEC])[1] or plan["candidate_images"]["execution"]
+
+
+def execution_binding(registry, plan, base, podman):
+    """Old receipts keep their legacy format; refreshed ones bind to this migration."""
+    if base == plan["candidate_images"]["execution"]:
+        return None
+    from lifecycle import portable_packages, package_state
+    return package_state.portable_binding({
+        "identity": plan["id"],
+        "base": portable_packages.artifact_base(registry.root.parent.parent, base, podman)})
+
+
+def verify_execution_base(registry, plan, base, podman):
+    if not reg.valid_digest(base):
+        raise Error("Select a full immutable Execution Core base ID")
+    if base == plan["candidate_images"]["execution"]:
+        from lifecycle import candidate_review
+        if candidate_review.reviewed_base(podman)[0] != base:
+            raise Error("Original Execution base differs from reviewed migration")
+        return
+    execution_binding(registry, plan, base, podman)
+    selected_image(podman, base, base)
+    if "io.ai-contained.package-plan" in ops.image_config(podman, base)[1]:
+        raise Error("A package derivative cannot be selected as a Core base")
+
+
+def verify_execution_selection(registry, plan, image, base, podman, cache_root):
+    selected_image(podman, image, base)
+    if image == base or base == plan["candidate_images"]["execution"]:
+        return
+    # Newly built derivatives must have an exact published owner and slot
+    # receipt bound to this migration and the selected immutable base.
+    from lifecycle import cache_ownership
+    labels = ops.image_config(podman, image)[1]
+    owner = labels.get(cache_ownership.LABEL)
+    if not isinstance(owner, str) or not cache_ownership.IDENTITY.fullmatch(owner):
+        raise Error("Refreshed-base derivative lacks exact ownership label")
+    rows, blockers = cache_ownership.records(cache_root, operation_id=owner, receipt_only=True)
+    if (blockers or len(rows) != 1 or rows[0]["phase"] != "published"
+            or not rows[0]["kind"].endswith("-build") or rows[0]["image_id"] != image):
+        raise Error("Refreshed-base derivative ownership differs")
+    smoke = qualification.plan(rows[0]["slot"], cache_root, podman,
+                               installation=execution_binding(registry, plan, base, podman))
+    if smoke["candidate"]["image_id"] != image:
+        raise Error("Refreshed-base derivative receipt differs")
+
+
+def package_context(config, registry, observed, query, podman):
+    """Reuse existing base-bound package receipt format, without a new manifest."""
+    from lifecycle import package_state, adoption_preview
+    state = package_state.mode(observed)
+    plan, _, actual, image, _ = baseline(config, registry)
+    base = execution_base(plan, actual)
+    verify_execution_base(registry, plan, base, podman)
+    verify_execution_selection(registry, plan, image, base, podman, ops.cache_path())
+    if package_state.verify(observed, query, podman, image) != state:
+        raise Error("Running Execution differs from selected image")
+    binding = execution_binding(registry, plan, base, podman)
+    if binding is None:
+        evidence = {"image_id": base, "plan_sha256": adoption_preview.REVIEWED["execution"][1],
+                    "platform": "linux/amd64"}
+    else:
+        evidence = binding["base"]
+        observed = {"installation": binding, "deployment_state": state}
+    return observed, {"local_execution_identity_matches": True,
+                      "components": {"execution": evidence}}, image
 
 
 def core_selections(plan, context, actual, volumes):
@@ -241,8 +339,6 @@ def review(config, registry, operation, slot, cache_root, query, podman, system_
            *, component="execution", update_image=None):
     if component not in ("execution", *CORE):
         raise Error("Select an explicit component")
-    if operation == "update" and component not in CORE:
-        raise Error("Migrated Execution Core update requires separate package-base integration")
     if component != "execution" and operation not in ("update", "rollback-image"):
         raise Error("Component selection applies only to image maintenance")
     plan, context, actual, image, previous = baseline(config, registry)
@@ -259,7 +355,9 @@ def review(config, registry, operation, slot, cache_root, query, podman, system_
         manual_restore.review_selection(registry.root.parent, current_token, plan, context, podman)
     if not set(volumes.values()) <= quiet.names(podman("volume", "ls", "--format", "{{.Name}}")):
         raise Error("Retained volume identities missing")
-    base = plan["candidate_images"]["execution"]
+    original_base = plan["candidate_images"]["execution"]
+    base = execution_base(plan, actual)
+    target_base = base
     core = core_selections(plan, context, actual, volumes)
     images = dict(plan["candidate_images"], execution=image)
     images.update({name: pair[0] for name, pair in core.items()})
@@ -270,12 +368,30 @@ def review(config, registry, operation, slot, cache_root, query, podman, system_
     fallback = (operation == "rollback-image" and component == "execution"
                 or (operation == "activate" and slot == "base"))
     if not fallback or state != "stopped":
-        selected_image(podman, image, base)
+        verify_execution_base(registry, plan, base, podman)
+        verify_execution_selection(registry, plan, image, base, podman, cache_root)
     target, prior, smoke = image, previous, None
     target_volumes, restore_record = volumes, None
     target_images, next_previous_images = dict(images), dict(previous_images)
-    core_switch = component in CORE
-    if core_switch:
+    execution_switch = component == "execution" and (
+        operation == "update" or (operation == "rollback-image" and image == base))
+    core_switch = component in CORE or execution_switch
+    if execution_switch:
+        if state == "degraded":
+            raise Error("Stop or repair degraded deployment before Core image switching")
+        if image != base:
+            raise Error("Activate the selected Execution base before a Core update")
+        if operation == "update":
+            target = update_image
+            prior = None if target == original_base else image
+        else:
+            target = previous or original_base
+            prior = None
+        if target == image:
+            raise Error("No different Execution Core base selected")
+        verify_execution_base(registry, plan, target, podman)
+        target_base = target
+    elif component in CORE:
         if state == "degraded":
             raise Error("Stop or repair degraded deployment before Core image switching")
         original = plan["candidate_images"][component]
@@ -300,12 +416,13 @@ def review(config, registry, operation, slot, cache_root, query, podman, system_
         if slot == "base":
             target = base
         else:
-            smoke = qualification.plan(slot, cache_root, podman)
+            binding = execution_binding(registry, plan, base, podman)
+            smoke = qualification.plan(slot, cache_root, podman, installation=binding)
             target = smoke["candidate"]["image_id"]
-        if target == image and not (slot == "base" and previous is not None):
+        if target == image and not (slot == "base" and previous is not None and base == original_base):
             raise Error("Image already selected; use start or repair")
-        # Explicit base reset restores the original source and clears the
-        # selection pointer; it never deletes the derivative image.
+        # Reset to the selected Core base, not necessarily the migration
+        # original; the one-step previous-image pointer is consumed.
         prior = None if slot == "base" else image
     elif operation == "rollback-image":
         target = previous or base
@@ -323,12 +440,14 @@ def review(config, registry, operation, slot, cache_root, query, podman, system_
             raise Error("Start requires stopped deployment; use repair if degraded")
     elif operation not in ("stop", "repair", "backup"):
         raise Error("Unsupported maintenance operation")
-    selected_image(podman, target, base)
+    verify_execution_base(registry, plan, target_base, podman)
+    verify_execution_selection(registry, plan, target, target_base, podman, cache_root)
     target_images["execution"] = target
     next_previous_images["execution"] = prior
     return ops.seal({"schema": 1, "operation": operation, "transaction": reg.reference(plan),
                      "component": component, "images": images, "previous_images": previous_images,
                      "target_images": target_images, "target_previous_images": next_previous_images,
+                     "execution_base": base, "target_execution_base": target_base,
                      "backup_before_switch": core_switch,
                      "deployment_state": state, "permitted_role": role, "current_image": image,
                      "previous_image": previous, "target_image": target, "next_previous_image": prior,
@@ -390,7 +509,9 @@ def run(config, registry, operation, slot, cache_root, query, podman, system_que
         original = remapped_sources(context["manifest"]["after"], plan["source_volumes"], target_volumes)
         target = reviewed["target_image"]
         desired = remapped_sources(actual, volumes, target_volumes)
-        desired[EXEC] = execution_source(original[EXEC], target, reviewed["next_previous_image"])
+        target_base = reviewed.get("target_execution_base", plan["candidate_images"]["execution"])
+        desired[EXEC] = execution_source(original[EXEC], target, reviewed["next_previous_image"],
+            base=None if target_base == plan["candidate_images"]["execution"] else target_base)
         for name, rel in CORE.items():
             desired[rel] = component_source(original[rel], reviewed["target_images"][name],
                                              reviewed["target_previous_images"][name], component=name)
@@ -481,6 +602,7 @@ def run(config, registry, operation, slot, cache_root, query, podman, system_que
         show({"operation": operation, "outcome": "passed",
               "execution_image": target, "previous_image": reviewed["next_previous_image"],
               "component": reviewed["component"], "images": reviewed["target_images"],
+              "execution_base": target_base,
               "previous_images": reviewed["target_previous_images"], "backup_path": backup_path,
               "deployment_state": "stopped" if operation in ("stop", "backup") else "active",
               "runtime": report, "volumes": target_volumes, "persistent_data_preserved": True,
