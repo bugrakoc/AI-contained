@@ -983,3 +983,24 @@ Establish a native marker before rollback. Short targeted smoke complements
 prior CPU VM functional qualification; document conversion, OCR and media
 processing not repeated here. Rollback/reactivation and package derivatives
 remain pending. No executable changes.
+
+### Migrated NVIDIA Execution Core rollback — passed (2026-12-08)
+
+Native workspace marker /home/user/workspace/m36-native-eHe1AM/proof.txt
+SHA-256 50b698eca4296e50fd28fd6071ad85411987da81a98038ea19dae5fd7a0f19e5
+created before rollback; identical checksum after rollback. Ornith unloaded.
+Explicit ROLLBACK-IMAGE plan be765061c7a572362b8ab97c73c78582537d15c7f97c1315afdcbcc22c24bb4b
+from configuration 3a93db288fcd007bc9b74a69f0d8550167a23289b988b166dc15662242b832a4
+passed; backup manual-backup-0a_gfra6 retained. Original Execution base and
+active image aa370b90746db9c90b9dbff168cbce751d339fcad4790cbe750f154818bc8397
+restored with previous pointer null. Inference and WebUI and their previous
+pointers, all five volume mappings and migration reference unchanged.
+All three healthy, legacy inactive, guard and transaction verified, no
+observation errors. Authenticated Execution, mounts, model inventory,
+NVIDIA and security/network checks passed. SELinux Enforcing, no host
+policy change. FFmpeg 7.1.5 and OpenSSL 3.5.9 verified. All five historical
+package candidates visible and locally verified again with zero blockers;
+no candidate activation attempted on restored original base. No deletion.
+Exact configuration reversal and reactivation still to be verified by
+matching the original update preview. Refreshed-base Python and APT
+qualification pending; automated model generation not tested by rollback.
