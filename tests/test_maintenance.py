@@ -473,7 +473,8 @@ class RefreshedPackageBindingTests(unittest.TestCase):
     def test_package_context_verifies_running_identity_and_migration_binding(self):
         from test_package_operations import observed
         observation = observed()
-        ref = observation["transaction"]["reference"]
+        ref = {"id":"3"*32,"plan_sha256":"5"*64}
+        observation["transaction"]["reference"] = ref
         plan = dict(ref,candidate_images={"execution":BASE})
         binding = {"identity":ref["id"],"base":{"image_id":NEW,
                    "plan_sha256":"4"*64,"platform":"linux/amd64"}}
