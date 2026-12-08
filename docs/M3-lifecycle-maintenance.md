@@ -883,3 +883,24 @@ model inventory, NVIDIA and security/network probes passed. Ollama 0.40.21,
 SELinux Enforcing; no host policy change or data deletion. Exact post-rollback
 configuration digest and manual conversation persistence remain to be checked.
 Reactivation pending; no claim of full M3.6 acceptance.
+
+### Migrated NVIDIA WebUI reactivation — scoped qualification complete (2026-12-08)
+
+After WebUI rollback, read-only update preview confirmed exact original
+pre-WebUI-update configuration d08c13a696669007569feabfbe36ac8fa07fea82966a6c5a783f209115231fae
+and identical UPDATE plan f5c342dcf78293121635591a49daf607ea0e9ac48d92943de5e1b3bafd79567d.
+Explicit UPDATE passed; verified pre-switch backup manual-backup-m07ly4fm retained.
+WebUI f9394902394aaf9c385d1a26dd497db2ce97fcb5034d391995a7cda269a0a05e
+active with previous 7351d0b1e9a03c9a7efea5ea5670acb0a05eb1c1fe2fa7514f379409ac28cc0a.
+Inference and its previous pointer, original Execution and all five accepted
+volume mappings unchanged. All three healthy, legacy inactive, no observation
+errors; guard and historical migration transaction integrity verified.
+Authenticated Execution, mounts, inventory, NVIDIA and security/network
+probes passed; SELinux Enforcing, no host policy change. Maintainer confirmed
+all previous conversations accessible after reactivation. All five scoped
+manual WebUI application checks had passed before rollback, including actual
+model-driven native Execution smoke; generation and PDF/tool tests were not
+repeated after reactivation. Scoped migrated Inference and WebUI maintenance
+qualification complete. Migrated Execution Core/package-base integration,
+retirement and remaining distribution/security gates are not closed.
+No executable changes, deletion, registry publication or M3.6 acceptance.
