@@ -13,15 +13,20 @@ Record exact commit, pinned artifacts, platform, commands and sanitized evidence
 | A07 | M3 | Repair each container and full stack from approved local images; verify volumes, models, caches, chats, workspace, manifests and eventually credentials retained; no pulls. Missing image fails closed. |
 | A08 | M3 | Package approval binds exact plan; reject/no approval, replay, tampering, dependency drift and agent direct calls do nothing; approved image survives repair; rollback tested. |
 | A09 | M3 | Explicit update downloads/applies reviewed artifacts; failed update restores compatible image/state; backup/restore and data-preserving uninstall; scoped purge separately confirmed. |
-| A10 | M4 | Connectivity has no engine socket, private workspace or cloud credentials; search/fetch deny host/private/metadata addresses, redirect/rebinding bypasses and oversized responses. |
-| A11 | M4 | Checker receives metadata only, cannot acquire executable artifacts or apply updates; strict offline disables checks; binary download quarantine and operator import verified. |
+| A19 | M4 | OpenCode uses approved local model through restricted inference API; real repository edit/build/test workflow, meaningful regression checks, model/context and memory qualification; record review/rework and failure evidence. |
+| A20 | M4 | Development isolation: deny raw management APIs, unauthorized Core/Execution/Cloud/Connectivity access, host/private mounts, credentials, engine socket, external egress and unapproved dependency acquisition; verify rootless/SELinux and resource limits. |
+| A21 | M4 | Independent opt-in start/stop, verified approved image, scoped persistent repositories/caches, repair/update/rollback and data-preserving uninstall; unchanged existing stack and no unapproved protected-branch changes or pushes. |
+| A10 | M6 | Connectivity has no engine socket, private workspace or cloud credentials; search/fetch deny host/private/metadata addresses, redirect/rebinding bypasses and oversized responses. |
+| A11 | M6 | Checker receives metadata only, cannot acquire executable artifacts or apply updates; strict offline disables checks; binary download quarantine and operator import verified. |
 | A12 | M5 | Official subscription sign-in and persistent credential recovery; no paid API requirement or fallback; provider terms/entitlements reviewed. |
 | A13 | M5 | Cloud provider-only egress, no general web, private volumes, web credentials or unauthorized Core API; separate provider credential access tested; native agent shell/tool restrictions and nested sandbox verified without weakening outer controls. |
 | A14 | M5 | Delegation targets only authorized local models; bounded scope, iterations, time/output and retries; no recursion or paid delegation; local tools work without raw traces sent to cloud. |
 | A15 | M5 | All four operating profiles verified; cloud and web separate opt-in; stopped optional containers and denied bypass paths; no silent mode switching. |
-| A16 | M6 | Synthetic sensitive markers test initial cloud prompts, delegated responses, attachments, background tasks, history, logs and alternate outbound paths; required actual-content approval cannot be bypassed. |
-| A17 | M6 | Measure local/hybrid workload reliability, latency, memory/VRAM, output quality and cloud usage where observable. No unmeasured savings claim. |
-| A18 | M6 | Clean Fedora install, existing-stack coexistence, recovery, licensing and maintainer manual acceptance. |
+| A16 | M7 | Synthetic sensitive markers test initial cloud prompts, delegated responses, attachments, background tasks, history, logs and alternate outbound paths; required actual-content approval cannot be bypassed. |
+| A17 | M7 | Measure local/hybrid workload reliability, latency, memory/VRAM, output quality and cloud usage where observable. No unmeasured savings claim. |
+| A18 | M7 | Clean Fedora install, existing-stack coexistence, recovery, licensing and maintainer manual acceptance. |
+
+Gate IDs are stable; A19–A21 are new M4 gates. A10–A11 move to M6 and A16–A18 to M7. A15 retains its M5 scope; web-enabled profile checks requiring Connectivity remain open until M6. Historical evidence below retains its original scope and numbering.
 
 If cloud disclosure controls or internal API/egress restrictions fail, keep the affected functionality disabled. No claim of completed security assurance.
 
