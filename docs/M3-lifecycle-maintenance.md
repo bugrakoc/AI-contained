@@ -923,3 +923,23 @@ package rebuild, carry-over, cleanup, rebind, data deletion or historical migrat
 replay. Historical-base candidates are not eligible on the refreshed base.
 Qualification now requires a healthy or fully stopped accepted deployment.
 Native and hosted verification pending; do not activate until regression passes.
+
+### Migrated NVIDIA Execution Core build — passed (2026-12-08)
+
+At ed7153834cb16e3f71e7efc9cf00f650849e1808 hosted regression
+48097337565 passed and native regression passed 570/570 in 10.684s.
+Original Execution base identified correctly; five historical package
+candidates verified, zero review blockers. Approved portable-cache ACQUIRE
+fcae515ee42e639893e2667158211520d8a3ba57024a49cf191e94b371f56d4d
+completed 348 archives (336 Debian, 12 wheels), 386499059 bytes.
+Approved offline BUILD bc4e344c6529ebbce20dbfb291ba18236935dfdd2924e85e46abdf2576ffab20
+produced fae12d3e1a4ccabc74436c46ce1956b5fc460d0a7c7f063cb51e4e1e4c35fd34,
+tag localhost/ai-contained-execution:m3-8e59caab59fe6bac7b2dee4b.
+Network none, pull never, exact plan matched published local artifact receipt.
+Runtime validated, independent attestation and deployment authorized flags
+remain false. Original Execution aa370b90746db9c90b9dbff168cbce751d339fcad4790cbe750f154818bc8397
+still selected; refreshed Inference and WebUI and their previous pointers,
+all five volume mappings and migration transaction unchanged. All three
+healthy, legacy inactive, guard and transaction verified, SELinux Enforcing,
+no observation errors. Core switch and refreshed-base package qualification
+pending. No executable changes or release authorization.
