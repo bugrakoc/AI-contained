@@ -822,3 +822,21 @@ persistence, generation, new conversation refresh, PDF extraction and
 model-driven Execution checks pending; WebUI rollback and reactivation
 also pending. Automated model_generation_tested=false. No further
 changes or cleanup authorized at this checkpoint.
+
+### Migrated NVIDIA dual-Core post-reboot startup — passed (2026-12-08)
+
+Operator fast-forwarded to bb37cdb; both refreshed Core selections and
+previous-image pointers persisted across shutdown, all services initially
+inactive, guard and transaction integrity verified. Explicit temporary
+container_use_xserver_devices=on restored, broad devices remained off.
+START plan ed06b7465a4d0190661998409a639f4008103ff8e6331a25774978641485c93a
+from configuration 7e06954eea45dff3471eb2aba20c20711f05d7483cb357cb51df420f2986310b
+passed with Inference 3550f84f2bb408ca3146ba31b202d4e891d8aff9c4108b280c7a5ee16af01ee6,
+WebUI f9394902394aaf9c385d1a26dd497db2ce97fcb5034d391995a7cda269a0a05e,
+original Execution aa370b90746db9c90b9dbff168cbce751d339fcad4790cbe750f154818bc8397,
+both previous-image pointers and all five accepted volume mappings unchanged.
+All three healthy, legacy inactive, no observation errors; authenticated
+Execution, mounts, model inventory, NVIDIA and security/network probes
+passed. SELinux Enforcing, no host policy change by startup, no deletion
+or additional backup. Manual WebUI application checks, component-specific
+WebUI rollback and reactivation remain pending; automated generation not tested.
