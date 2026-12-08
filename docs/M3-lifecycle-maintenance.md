@@ -967,3 +967,19 @@ both refused with "Candidate belongs to a different installation or Execution ba
 No deletion, acquisition or attempted stale activation. Direct application
 smoke, Core rollback/reactivation and refreshed-base derivatives remain
 pending; automated model generation not tested.
+
+### Migrated NVIDIA Execution functional smoke (2026-12-08)
+
+Operator reported successful numpy, pandas, scipy, matplotlib, openpyxl
+and docx imports, LibreOffice 26.8.3.1, Tesseract eng/osd/tur language
+inventory and Pandoc 3.1.11.1 on refreshed Execution
+fae12d3e1a4ccabc74436c46ce1956b5fc460d0a7c7f063cb51e4e1e4c35fd34.
+Ornith native function calling reported one command and exact expected
+SHA-256 64703d339d45ecab9ee7e98f39bf0ea4b34c3483bf28304300bdd02479a07673.
+This is operator-reported model-driven smoke, not raw backend attestation.
+CPU VM workspace marker m36-execution-8zsz_43v/proof.txt absent on native
+host; no native baseline for that path exists, so not evidence of data loss.
+Establish a native marker before rollback. Short targeted smoke complements
+prior CPU VM functional qualification; document conversion, OCR and media
+processing not repeated here. Rollback/reactivation and package derivatives
+remain pending. No executable changes.
