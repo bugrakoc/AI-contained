@@ -4,9 +4,11 @@
 
 This is a personal/self-hosted AI stack, not a hostile multi-tenant platform. Protect the host and user data first. Treat agent-generated code, requests and tool outputs as untrusted even on a trusted home LAN. Prefer rootless Podman, SELinux, scoped storage, standard systemd/Quadlet lifecycle and existing upstream integrations to custom services, policy engines or orchestration. Keep optional components independent, default-off where specified, and easy to omit. Do not add enterprise identity, centralized administration, distributed control planes or custom PKI without a concrete demonstrated need.
 
-Use the smallest independently enforceable boundary that meets the threat model. Reuse existing proxies/adapters, and introduce another service or abstraction only when it solves an actual isolation, correctness or usability problem. Do not weaken approved confinement, data retention, update approval or recovery guarantees merely to reduce code. Validate changed boundaries with focused negative and functional tests; reuse evidence for unchanged behavior. Native qualification and existing release gates remain required.
+Use the smallest independently enforceable boundary that meets the threat model. Reuse existing proxies/adapters, and introduce another service or abstraction only when it solves an actual isolation, correctness or usability problem. Preserve essential confinement, data retention and operator-only provisioning. Revise nonessential recovery guarantees only with maintainer approval; do not retain implementations for their own sake. Validate changed boundaries with focused negative and functional tests; reuse evidence for unchanged behavior. Native qualification and existing release gates remain required.
 
 ## Approved decision
+
+**Approved target revision (2026-12-08), not implemented:** [M3 simplification](M3-simplification.md) defines one installation model, retires historical migration as a product feature, and makes Execution optional (included by default). Core-only includes WebUI and inference; omit Execution resources and disable its integration when absent. Preserve enforced runtime policies in both profiles.
 
 Six planned standalone containers grouped into five logical components; Core is split into WebUI and inference. No Podman pods. A single deployment interface manages the stack. No custom permanently running host-side service. The earlier monolithic and three-container proposals are superseded.
 
@@ -60,7 +62,7 @@ Repair recreates one or all containers from approved local images and retains vo
 
 ## Management
 
-Routine maintenance should be a direct reviewed stop/replace/start/verify workflow using retained approved images and data volumes, with a clear recovery path. Keep historical migration and its recovery records separate from normal installs and maintenance; do not generalize the migration journal into a platform-wide transaction framework. Prefer small shared helpers where genuine duplication is established, not speculative abstraction. Keep human-facing choices concise, with exact artifact identities and plan validation handled internally.
+Routine maintenance should be a direct reviewed stop/replace/start/verify workflow using retained approved images and data volumes, with a clear recovery path. Retire historical migration machinery after separately approved normalization. Ordinary maintenance must not depend on historical records. Keep one desired configuration, observed Podman/systemd state and minimal recovery state; no generalized transaction framework. Prefer small shared helpers where genuine duplication is established, not speculative abstraction. Keep human-facing choices concise, with exact artifact identities and plan validation handled internally.
 
 Rootless Podman Quadlet/user systemd for lifecycle. Trusted on-demand CLI handles install, plan/dry-run, start/stop, mode selection, status/doctor, repair, backup, check, explicit update, rollback, software approval and uninstall. No custom resident host daemon. Build/provisioning activities are operator-initiated and temporary, not accessible to agents. Pin reviewed images and dependency closures; no runtime pulls or automatic self-updates. Preserve upstream licenses and notices. Fedora first; CPU baseline and NVIDIA CDI profile, no silent SELinux relaxation.
 

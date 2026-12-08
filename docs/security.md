@@ -6,6 +6,10 @@ Primary goal: prevent untrusted model-generated commands, code and tool requests
 
 Prefer enforced isolation and minimal interfaces over complex permission frameworks, custom authentication infrastructure or model-enforced policy. Use established controls, safe defaults and straightforward operator approval. Do not introduce enterprise identity management, custom PKI, distributed orchestration or exhaustive attack-simulation programs absent a concrete requirement. If a simpler control demonstrably meets the same boundary, prefer it. Keep approved mandatory controls and release gates; the principle is not permission to skip verification or silently relax a boundary.
 
+## Approved M3 simplification boundary (2026-12-08)
+
+The [approved scope](M3-simplification.md) removes management bookkeeping, not enforced agent confinement. Historical migration journals, intermediate-stage recovery and elaborate cache expiry are not mandatory host security boundaries. Keep scoped locking, immutable approved images, operator-only provisioning, no agent access to host management, safe inhibition of incomplete data-sensitive changes, and explicit recovery. With Execution omitted, omit its service, IPC, workspace and secrets; deny arbitrary machine/tool provisioning and connections. Existing Core and installed-Execution restrictions remain mandatory. This document does not authorize implementation or host changes.
+
 ## Mandatory controls
 
 - Rootless Podman; no privileged mode, host network/PID/IPC, engine sockets or broad host mounts. Drop capabilities, no-new-privileges, bounded resources, read-only root filesystems with justified writable paths. Non-root services where compatible. SELinux enforcing on Fedora; any necessary per-container exception requires explicit review, not silent relaxation.

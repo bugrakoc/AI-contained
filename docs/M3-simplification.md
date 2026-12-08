@@ -1,0 +1,58 @@
+# M3 simplification — approved scope and S1 implementation plan
+
+Status: S0 scope approved by maintainer 2026-12-08. S1 plan prepared; **implementation not authorized**. Review baseline: [e1372f77](https://github.com/bugrakoc/AI-contained/commit/e1372f77c2f21ce15d603e97b74f847051357c66). Maintainer confirms in-flight M3.6 Execution qualification complete; A06–A09 and release gates remain open.
+
+## Approved scope
+
+1. Retire M1/M2 migration as a supported product feature.
+2. Replace dual lifecycle implementations.
+3. Remove generalized migration transaction and continuation machinery.
+4. Simplify backup and rollback.
+5. Replace complex package orchestration; retain exact approval and isolation.
+6. Retire elaborate M3.5 cache lifecycle; report unknown residues, never delete uncertain resources.
+7. Preserve current runtime isolation and security adapters.
+8. Defer final release distribution to M7; retain qualified recipes and material security review.
+9. Adopt revised M3 roadmap, acceptance criteria and documentation.
+10. Make Execution optional (included by default). This is the clearer wording for the approved "WebUI-only" option: Core remains WebUI plus inference.
+
+Preserve necessary outcomes, not prior implementations. Historical evidence remains at pinned Git revisions. No generalized transaction engine, component framework or resident host daemon. S1–S5 require separate authorization; no existing-deployment changes before separately approved S5 cutover. Final distribution gates in M7. M4–M7 order unchanged.
+
+## S1 detailed plan — one installation model
+
+Goal: one local desired configuration and native systemd/Podman operations for Core+Execution and Core-only. Use a dedicated branch (proposed m3-simplification) after explicit authorization; keep main and live deployment unchanged until integrated acceptance. Temporary source coexistence is permitted only during replacement, not a supported dual runtime architecture. No automatic legacy dispatch or adoption.
+
+### S1.1 — Configuration and resource scope
+
+- Review lifecycle/preview.py, install_checks.py, portable_install.py, maintenance.py, artifacts.py, migration_diagnostics.py, migration_config.py and templates. Reuse only necessary narrow helpers; do not wrap legacy transaction code.
+- Design a small private schema (JSON using Python standard library suggested), with explicit hardware profile, enabled components, immutable approved local image IDs, actual named volume mappings and secret references, not values. Reserve minimal previous-image field for S2 if necessary. No historical receipts, role ancestry or duplicated runtime inventory. Validate strict types, safe names, required dependencies, local ownership, no foreign resource reuse, and image existence/identity. Preserve all five mappings for the full profile; Core-only has its four Core volumes, no Execution workspace. Future normalization must use actual live mapping rather than guessed defaults.
+- One authoritative desired state; render deterministic Quadlets from it, use Podman/systemd for observed state. Private XDG config/state, no agent-writable mounts; atomic same-directory replacement and one cooperative lock. Do not claim protection against malicious same-UID host code. Refuse unexpected managed source drift or incomplete publication. A minimal startup inhibition during incomplete config publication may be retained; no transaction journal or automatic replay.
+- Use a static component mapping, not a registration database. Validate port/network collisions, local rootless engine, SELinux, CPU/NVIDIA profile, GPU/CDI prerequisites. No sudo or silent host policy change.
+
+### S1.2 — Make Execution optional
+
+- Default install Core+Execution; explicit Core-only profile. Core-only keeps filtered inference, authenticated loopback WebUI and private Core networking. No Execution acquisition/build requirement, container/unit, workspace, IPC service/socket/mount, or Execution API key creation. Existing unrelated resources are not adopted or deleted.
+- Current WebUI Quadlet and target unconditionally depend on Execution/IPC. Render dependencies, mounts, secret references and target membership conditionally. Preserve installed-Execution configuration and enforcement.
+- Current core/execution_webui_start.py unconditionally requires the Execution key, read-only IPC mount, socket, live schema and authentication. Design an explicit trusted startup mode with default full-profile behavior; never silently fall back when Execution is missing or unhealthy. Prefer reusing the same reviewed WebUI image/entrypoint with a narrowly scoped Core-only branch; verify actual standard image recipe before changes. In Core-only, disable machine/tool provisioning, relay, code execution, unapproved plugins, persisted config overrides, arbitrary connections and other denied APIs; keep applicable route/config guard protections. Do not assume disabling a single environment flag is sufficient. Review core/execution_guard.py, execution_config_policy.py, execution_http_policy.py and related policy tests; test persisted settings and direct API bypasses. Keep all full-profile checks unchanged. A changed WebUI image must be separately identified and qualified.
+- Later addition of Execution is supported by target design; implement explicit add if small and safe in S1, otherwise complete in S2/S5 before M3 acceptance. No runtime toggle that grants provisioning authority. Removing an installed Execution service/data belongs to S2; retain its data by default.
+
+### S1.3 — Lifecycle CLI and operations
+
+- Proposed modules: lifecycle/config.py, host.py, install.py and narrow maintenance functions; names are illustrative, prefer fewer modules. Reuse existing templates and scoped checks, keep new path independent of migration registry and historical build reconstruction.
+- Proposed CLI: install [profile selection], status, doctor, start [component], stop [component], repair [component], dry-run and JSON. Use human-readable defaults, exact local image selection from reviewed artifacts, concise approval on install/repair with fresh recheck under lock; routine start/stop are direct operator intent. No noninteractive blanket authorization; can initially reject unsupported noninteractive mutations. No runtime pulls or auto acquisition. Existing build artifacts are inputs, not S1 provisioning changes.
+- Installation: preflight read-only, check collisions and images, review plan, lock/recheck, create only scoped resources, render/validate effective units, reload/start selected services, verify health and runtime security. Preserve preexisting data; never blindly remove on failure. Idempotent repeated install reports current state, refuses changed/foreign config rather than implicitly updating. Unknown partial state stops safely and reports manual repair/inspection, never resumes transaction or prunes.
+- Start/stop use standard user systemd operations; ensure dependency ordering, no hidden activation of omitted components; independent WebUI restart does not unload inference. Repair only approved component and necessary dependents, with exact immutable images, existing volumes/credentials and no downloads. Refuse missing or changed data mappings, unexpected consumers or unsafe config. Recreate containers only, never delete named volumes. Full target repair supported. Report failed startup accurately and keep data; no automatic fallback.
+- S1 excludes update/rollback, backup format replacement, restore, uninstall/purge, package workflows, cache deletion, historical normalization, release distribution and M4. Existing main commands remain available only at their current revision; do not promise compatibility from the new path.
+
+### S1.4 — Tests and qualification
+
+Add focused unit tests for schema, profiles, deterministic rendering, dependency selection, immutable images, dry-run no writes, collision detection, stale plan rejection, lock contention, failure reporting, missing image refusal, safe scoped resource operations and no migration-record dependency. Test full and Core-only startup behavior, no silent fallback, disabled machine routes/config mutation, stale persisted machine settings, prohibited runtime acquisition, no IPC/Execution secret in omitted profile. Preserve existing runtime-policy tests; new tests cover behavior, not retired implementation details.
+
+Disposable Fedora CPU environment only after separate authorization for native mutations: install default and Core-only independently from approved local artifacts; verify rootless/SELinux, actual mounts/capabilities/network/no pulls, authentication, local inference with approved model, chat persistence, Execution tool/workspace persistence in full profile, no tool or machine access in Core-only. Exercise independent restart, start/stop, repair, repeated install, missing image, simulated interrupted configuration and failed health; verify unrelated resources unchanged, no data loss, no legacy records required. Check reboot/start behavior and startup inhibition. Run focused tests plus existing suite while code retained, report actual results; skipped mandatory checks are not passes. NVIDIA existing-host cutover is S5, not S1. If no native test access, report blockers and provide exact reproducible operator steps; do not claim pass.
+
+### S1 exit gate
+
+One implementation of ordinary install/status/start/stop/repair for both profiles, no historical transaction/registry requirement in new path, approved image identity and runtime confinement preserved, disposable qualification evidence and clear unresolved items. No existing deployment mutation. Maintainer reviews before S2. S4 removes superseded source/tests only after replacement coverage; S5 separately approved normalization inventories actual images/volumes/secrets and effective units, preserves backups and disables competing legacy startup. Do not release or merge unqualified replacement to main.
+
+## Decisions still to validate
+
+Schema/file names and exact module layout are engineering proposals, not mandates. Reuse existing WebUI image only if verified startup policy permits; otherwise qualify a changed image without weakening full-profile behavior. Native test environment availability, exact add-Execution sequencing, backup compatibility and final cutover procedure remain to be established. No implementation or tests performed by this planning commit.
