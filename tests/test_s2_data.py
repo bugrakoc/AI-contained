@@ -131,6 +131,7 @@ class RecoveryTests(unittest.TestCase):
     def test_incomplete_backup_and_traversal_refused(self):
         path = d.backup_path(self.host, NAME)
         path.mkdir(mode=0o700, parents=True)
+        path.parent.chmod(0o700)
         with self.assertRaises(OSError):
             d.restore_plan(self.host, NAME, TOKEN)
         with self.assertRaises(HostError):
