@@ -35,7 +35,9 @@ def review_artifact(host, component, image):
         paths = ("execution/Containerfile", "execution/install.sh")
     else:
         inputs = plan.get("inputs")
-        paths = tuple("core/"+name for name in core_build.INPUTS[component])
+        paths = tuple("core/"+name for name in (
+            "Containerfile."+component, "Containerfile."+component+"-m2",
+            *core_build.INPUTS[component]))
         if component == "inference" and not isinstance(plan.get("ollama_source"), dict):
             raise HostError("Inference requires the reviewed lean build")
     if not isinstance(inputs, dict) or any(
