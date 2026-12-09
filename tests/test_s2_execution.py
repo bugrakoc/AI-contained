@@ -2,6 +2,7 @@
 import copy
 from contextlib import nullcontext
 import json
+import socket
 from pathlib import Path
 import tempfile
 import unittest
@@ -214,6 +215,21 @@ class TransitionTests(unittest.TestCase):
         self.host.podman.side_effect = [json.dumps(v) for v in (
             ["podman","run","image"],[{"Type":"volume","Source":"/unrelated"}],[])]
         e.foreign_consumers(self.host,self.value)
+
+    def test_active_ipc_directory_refuses_unknown_content(self):
+        self.full()
+        path = self.host.runtime/e.IPC_PATH
+        path.mkdir()
+        path.chmod(0o770)
+        with socket.socket(socket.AF_UNIX) as sock:
+            sock.bind(str(path/"terminal.sock"))
+            e.check_ipc(self.host,self.value,{"state":"running"})
+            (path/"unexpected").write_text("keep")
+            with self.assertRaisesRegex(HostError,"IPC contents"):
+                e.check_ipc(self.host,self.value,{"state":"running"})
+            self.assertEqual((path/"unexpected").read_text(),"keep")
+        with self.assertRaisesRegex(HostError,"IPC path"):
+            e.check_ipc(self.host,self.value,{"state":"stopped"})
 
     def test_core_runtime_denial(self):
         self.host.podman.return_value = "denied"
