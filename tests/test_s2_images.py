@@ -49,6 +49,10 @@ class ImageTests(unittest.TestCase):
                 self.assertEqual(after["volumes"], self.value["volumes"])
                 self.assertEqual(after["identity"], self.value["identity"])
                 self.assertEqual(c.secret_names(after), c.secret_names(self.value))
+                old_files = c.render(self.value, "/fixture/config")
+                new_files = c.render(after, "/fixture/config")
+                self.assertEqual({k for k in old_files if old_files[k] != new_files[k]},
+                                 {c.container_path(component)})
                 back = images.selection(after, "rollback-image", component)
                 self.assertEqual(back["images"], IMAGES)
                 self.assertEqual(back["previous"][component], NEXT)
@@ -124,6 +128,16 @@ class ImageTests(unittest.TestCase):
         publish.assert_not_called()
         resume.assert_not_called()
 
+    def test_changed_receipt_after_backup_prevents_switch(self):
+        plan = self.plan()
+        self.review_mock.side_effect = [IMAGES["webui"], NEXT, IMAGES["webui"], "0"*64]
+        with patch.object(images.data,"freeze"), patch.object(images.data,"create_archives"), \
+                patch.object(images.data,"quiescent"), \
+                patch.object(images.data,"publish_same_profile") as publish:
+            with self.assertRaisesRegex(HostError,"evidence changed"):
+                images.apply_image(self.host,plan,lambda _:True,lock=nullcontext)
+        publish.assert_not_called()
+
     def test_partial_publication_not_replayed(self):
         plan = self.plan()
         with patch.object(images.data,"freeze"), patch.object(images.data,"create_archives"), \
@@ -169,7 +183,9 @@ class ArtifactPolicyTests(unittest.TestCase):
                 if component == "execution":
                     paths = ("execution/Containerfile","execution/install.sh")
                 else:
-                    paths = tuple("core/"+n for n in core_build.INPUTS[component])
+                    paths = tuple("core/"+n for n in (
+                        "Containerfile."+component, "Containerfile."+component+"-m2",
+                        *core_build.INPUTS[component]))
                 inputs = {p: core_build.preview.digest((core_build.ROOT/p).read_bytes()) for p in paths}
                 plan = {"plan_sha256": "f"*64, "inputs": inputs,
                         "acquisition": {"inputs":inputs}, "ollama_source": {}}
