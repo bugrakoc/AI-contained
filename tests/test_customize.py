@@ -100,7 +100,7 @@ class CustomizeTests(unittest.TestCase):
         rows=[{"name":"humanize","version":"4.17.0","sha256":"a"*64}]
         plan=c.plan_for(base,req,rows,c.source_inputs(req))
         record={"output_image_id":"d"*64,"plan":plan}
-        def find(root, component, podman, exists, matches):
+        def find(root, component, podman, exists, matches, **kwargs):
             self.assertTrue(matches(plan, component))
             return record
         with patch.object(c,"standard_base",return_value=base), \

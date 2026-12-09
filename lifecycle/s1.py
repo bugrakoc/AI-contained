@@ -217,10 +217,10 @@ def show(value, as_json, stream=None):
         print("  No downloads or persistent-data deletion.", file=stream)
     elif value.get("operation") in ("update", "rollback-image") and "desired" in value:
         component = value["component"]
-        print(value["operation"].upper() + " " + component, file=stream)
-        print("  Current:  " + value["configuration"]["images"][component], file=stream)
-        print("  Selected: " + value["desired"]["images"][component], file=stream)
-        print("  Selected build plan: " + value["selected_build_plan"], file=stream)
+        keys = (component,) if isinstance(component,str) else component
+        print(value["operation"].upper() + " " + ", ".join(keys), file=stream)
+        for key in keys:
+            print("  "+key+": "+value["configuration"]["images"][key]+" -> "+value["desired"]["images"][key],file=stream)
         print("  Verified backup before switch: " + value["backup"]["backup"], file=stream)
         print("  Full stack will stop; restart if previously running.", file=stream)
         print("  Image rollback does not undo application data migrations.", file=stream)

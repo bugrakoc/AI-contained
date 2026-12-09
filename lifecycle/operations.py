@@ -142,10 +142,23 @@ def run(host, operation, *, component=None, mode="cpu", without_execution=False,
                 host.clean()
             elif host.read() != before or data.observed(host,before) != observed:
                 raise HostError("Installation changed during operation; review again")
+        def report(details):
+            nonlocal apt_resolution
+            if details.get("operation") == "acquire-apt":
+                apt_resolution = details["lock"]
+            show(details)
+        apt_resolution = None
         def authorized(word):
             unchanged()
             if word == "ACQUIRE-APT":
-                return ask(word)
+                if apt_resolution is None:
+                    raise HostError("Missing resolved APT scope")
+                if expected_locks is not None:
+                    if apt_resolution != expected_locks.get("apt"):
+                        raise HostError("APT resolution differs from retained exact customization")
+                    return True
+                requested_names = {r["name"] for r in customize.selections(request)["apt"]["packages"]}
+                return (ask(word) if {r["name"] for r in apt_resolution} - requested_names else True)
             if word not in ("PULL","ACQUIRE","BUILD","INSTALL","UPDATE","ADD-EXECUTION"):
                 raise HostError("Unexpected approval scope")
             return True
@@ -159,7 +172,7 @@ def run(host, operation, *, component=None, mode="cpu", without_execution=False,
         unchanged()
         if request is not None:
             result = customize.customize(host,selected["execution"],python,apt_specs=apt,
-                                        apply=True,ask=authorized,show=show,lock=nullcontext,
+                                        apply=True,ask=authorized,show=report,lock=nullcontext,
                                         preferred=before["images"]["execution"],expected_locks=expected_locks)
             selected["execution"] = result["image_id"]
         unchanged()

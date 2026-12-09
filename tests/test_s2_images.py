@@ -127,6 +127,21 @@ class ImageTests(unittest.TestCase):
         self.assertFalse(result["runtime_validated"])
         self.assertEqual(result["previous"],IMAGES["webui"])
 
+    def test_coordinated_update_uses_one_backup_and_publication(self):
+        chosen={"webui":"e"*64,"execution":"f"*64}
+        plan=images.image_plan(self.host,"update",tuple(chosen),chosen,BACKUP)
+        self.assertEqual(plan["desired"]["previous"]["execution"],IMAGES["execution"])
+        with patch.object(images.data,"freeze") as freeze, \
+             patch.object(images.data,"create_archives") as backup, \
+             patch.object(images.data,"quiescent"), \
+             patch.object(images.data,"publish_same_profile") as publish, \
+             patch.object(images.data,"resume",return_value="stopped"):
+            result=images.apply_image(self.host,plan,lambda _:True,lock=nullcontext)
+        freeze.assert_called_once()
+        backup.assert_called_once()
+        publish.assert_called_once()
+        self.assertEqual(result["image"],chosen)
+
     def test_backup_failure_prevents_switch(self):
         plan = self.plan()
         with patch.object(images.data,"freeze"), \
