@@ -15,6 +15,8 @@ def selection(value, operation, component, image=None):
         if image is not None:
             raise HostError("Rollback uses the recorded previous image")
         image = after["previous"][component]
+        if image is None:
+            raise HostError("No previous image recorded for " + component)
     elif operation != "update":
         raise HostError("Unsupported image maintenance operation")
     if not isinstance(image, str) or not c.IMAGE.fullmatch(image) or image == current:
@@ -26,7 +28,15 @@ def selection(value, operation, component, image=None):
 
 def review_artifact(host, component, image):
     """Local controlled-build evidence plus unchanged reviewed runtime policy."""
-    record = artifacts.read(host.data, image, component, host.podman)
+    try:
+        record = artifacts.read(host.data, image, component, host.podman)
+    except FileNotFoundError:
+        raise HostError("No local build receipt for " + component + " image " + image) from None
+    except core_build.BuildError as exc:
+        # Do not expose arbitrary receipt contents or underlying diagnostics.
+        if str(exc) == "Artifact receipt component or image differs":
+            raise HostError("Artifact receipt component or image differs: " + component) from None
+        raise HostError("Local build receipt validation failed: " + component) from None
     plan = record["plan"]
     if "experimental" in plan:
         raise HostError("Experimental image is not eligible")
@@ -54,7 +64,11 @@ def image_plan(host, operation, component, image, backup):
     # Require both current and proposed immutable images locally. Do not
     # implicitly repair a missing active image or replace a rollback artifact.
     host.images(before)
-    host.images(after)
+    try:
+        host.images(after)
+    except (HostError, core_build.BuildError):
+        raise HostError("Proposed local image could not be verified for " + component
+                        + "; check immutable image ID and platform") from None
     host.hardware(before["mode"])
     current = review_artifact(host, component, before["images"][component])
     chosen = review_artifact(host, component, after["images"][component])
