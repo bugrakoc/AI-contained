@@ -136,9 +136,13 @@ def validate_record_metadata(record):
     digest = plan.get("plan_sha256")
     if (component not in PINS or not valid_digest(image) or not valid_digest(digest)
             or core_build.canonical({k:v for k,v in plan.items() if k != "plan_sha256"}) != digest
-            or plan.get("operation") != ("offline-execution-build" if component == "execution" else "offline-core-build")
+            or plan.get("operation") not in (("offline-execution-build", "offline-execution-customization") if component == "execution" else ("offline-core-build",))
             or plan.get("pull") != "never" or plan.get("network") != "none" or plan.get("deploy") is not False):
         raise Error("Invalid offline build plan")
+    if plan.get("operation") == "offline-execution-customization":
+        from lifecycle import customize
+        customize.validate_plan(plan)
+        return component, image
     acquisition = plan.get("acquisition") if component == "execution" else plan
     base = acquisition.get("base") if isinstance(acquisition, dict) else None
     if not isinstance(base, dict):
@@ -179,16 +183,20 @@ def validate_record(record, podman):
 def publish(record, podman, *, root=None):
     component, image = validate_record(record, podman)
     plan = record["plan"]
-    base = plan["acquisition"]["base"] if component == "execution" else plan["base"]
-    if (base["reference"] != PINS[component] or "experimental" in plan
+    root = root_path() if root is None else root
+    if plan.get("operation") == "offline-execution-customization":
+        from lifecycle import customize
+        customize.verify_image(root, plan, image, podman)
+    else:
+        base = plan["acquisition"]["base"] if component == "execution" else plan["base"]
+        if (base["reference"] != PINS[component] or "experimental" in plan
             or (component == "inference" and
                 plan.get("ollama_source", {}).get("reference") != lean_core_build.OLLAMA)):
-        raise Error("New artifact receipt does not match reviewed base pins")
+            raise Error("New artifact receipt does not match reviewed base pins")
     if component == "webui":
         current, _ = webui_core_build.prepare(lambda ref: core_build.image_info(podman, ref))
         if plan != current:
             raise Error("New WebUI artifact receipt does not match current reviewed security plan")
-    root = root_path() if root is None else root
     private_directory(root)
     directory = private_directory(root / "artifacts")
     path = directory / (image + ".json")
@@ -206,6 +214,9 @@ def read(root, image, component, podman):
     record = read_receipt(directory / (image + ".json"))
     if validate_record(record, podman) != (component, image):
         raise Error("Artifact receipt component or image differs")
+    if record["plan"].get("operation") == "offline-execution-customization":
+        from lifecycle import customize
+        customize.verify_image(root, record["plan"], image, podman)
     return record
 
 

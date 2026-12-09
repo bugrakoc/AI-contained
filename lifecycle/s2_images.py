@@ -40,6 +40,9 @@ def review_artifact(host, component, image):
     plan = record["plan"]
     if "experimental" in plan:
         raise HostError("Experimental image is not eligible")
+    if component == "execution" and plan.get("operation") == "offline-execution-customization":
+        # artifacts.read already checks standard base, reviewed installer and inherited config.
+        return plan["plan_sha256"]
     if component == "execution":
         inputs = plan.get("acquisition", {}).get("inputs")
         paths = ("execution/Containerfile", "execution/install.sh")
