@@ -11,7 +11,7 @@ import tarfile
 
 from lifecycle import config as c, core_build, migration_archive as archive
 from lifecycle.host import (HostError, TARGET, directory, owned_bytes, decode,
-                            encode, replace_owned, write_new, scope)
+                            encode, replace_owned, write_new, scope, sync_directory)
 
 ROOT = Path(__file__).resolve().parents[1]
 BACKUP = re.compile(r"s2-backup-[0-9a-f]{16}")
@@ -71,6 +71,7 @@ def permit_present(host):
 def observed(host, value):
     host.effective(value)
     host.resources(value)
+    host.maintenance_mounts(value)
     snapshot = host.snapshot(value)
     states = {unit: host.prop(unit, "ActiveState") for unit in scope(value, None)}
     active = all(row["unit"] == "active" and row["container"]
@@ -86,6 +87,10 @@ def observed(host, value):
         run_state = "stopped"
     else:
         raise HostError("Backup/restore requires a fully healthy or completely stopped stack")
+    host.maintenance_ipc(value, stopped=run_state == "stopped")
+    if run_state == "running":
+        for component in value["images"]:
+            host.container(value, component, running=True)
     return {"snapshot": snapshot, "units": states, "permit": permit, "state": run_state}
 
 
@@ -101,11 +106,15 @@ def quiescent(host, value):
         raise HostError("Deployment not stopped")
     if any(row["container"] is not None for row in host.snapshot(value).values()):
         raise HostError("Stopped container residue; inspect before maintenance")
+    host.maintenance_mounts(value)
+    host.maintenance_ipc(value, stopped=True)
 
 
 def freeze(host, value):
     from lifecycle.s1 import stop_checked
     host.inhibit()
+    host.maintenance_mounts(value)
+    host.maintenance_ipc(value)
     stop_checked(host, value, scope(value, None))
     quiescent(host, value)
 
@@ -122,6 +131,8 @@ def resume(host, value, before, *, changed=False):
     except BaseException:
         try:
             host.inhibit()
+            host.maintenance_mounts(value)
+            host.maintenance_ipc(value)
             stop_checked(host, value, scope(value, None))
             quiescent(host, value)
         except BaseException:
@@ -164,6 +175,8 @@ def publish_same_profile(host, before, after):
                 raise HostError("Startup permit appeared during publication")
             replace_owned(host.config/rel, old[rel].encode(), new[rel].encode(),
                           mode=0o700 if rel.endswith(".sh") else 0o600)
+    if permit_present(host):
+        raise HostError("Startup permit appeared before manifest publication")
     replace_owned(host.manifest, raw, encode(after))
     host.system("daemon-reload")
     quiescent(host, after)
@@ -206,6 +219,7 @@ def create_archives(host, plan):
     target = backup_path(host, plan["backup"])
     directory(target.parent, create=True, private=True)
     target.mkdir(mode=0o700)
+    sync_directory(target.parent)
     paths = {key: host.volume(value, key) for key in plan["keys"]}
     estimate = 0
     for path in paths.values():
