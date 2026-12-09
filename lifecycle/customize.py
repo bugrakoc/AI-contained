@@ -4,7 +4,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import sys
 import tempfile
 
@@ -435,33 +434,20 @@ def customize(host, image, specs, *, apt_specs=(), apply, ask, show, exists=prov
                         "output_image_id":output,"platform":"linux/amd64","runtime_validated":False,
                         "independent_attestation":False,"deployment_authorized":False}
                 artifacts.publish(record,host.podman,root=host.data)
-            # Same conservative, single-operation disposal principle as standard provisioning.
-            residue=sorted(provision.containers(host)-before)
-            current=stage.lstat()
-            expected={"bundle","context"}|{"step-"+str(n)+".log" for n in range(1,count+1)}
+            expected={"bundle","context"}
             if built:
                 expected.add("image-id")
-            if (not residue and stage.resolve()==stage and
-                    (current.st_dev,current.st_ino)==(original.st_dev,original.st_ino)
-                    and shutil.rmtree.avoids_symlink_attacks
-                    and {p.name for p in stage.iterdir()}==expected
-                    and provision.stage_unmounted(host,stage,before)):
+            def verify_stage():
                 verify_bundle(bundle,plan)
                 check_context()
                 if built:
                     files.regular(iid,256)
-                for n in range(1,count+1):
-                    # Check metadata only; logs can be large.
-                    log=stage/("step-"+str(n)+".log")
-                    info=log.lstat()
-                    import stat
-                    if (not stat.S_ISREG(info.st_mode) or info.st_nlink!=1
-                            or info.st_uid!=os.getuid() or info.st_mode&0o077):
-                        raise Error("Unexpected customization log; retain stage")
-                shutil.rmtree(stage)
+            residue, retention = provision.dispose_stage(host,stage,original,before,
+                                                         expected,count,verify_stage)
             return {"operation":"customize-execution","image_id":record["output_image_id"],
                     "built":built,"deployment_changes":False,"new_container_residue":residue,
-                    "temporary_inputs_retained":str(stage) if stage.exists() else None}
+                    "temporary_inputs_retained":str(stage) if stage.exists() else None,
+                    "retention_reason":retention}
         finally:
             if stage.exists():
                 print("Temporary customization inputs retained: "+str(stage),file=sys.stderr,flush=True)

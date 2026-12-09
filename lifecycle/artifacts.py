@@ -341,6 +341,12 @@ def eligible(root, component, podman, exists, matches, *, preferred=None):
         body = material_plan(plan)
         if "acquisition" in body:
             body["acquisition"] = material_plan(body["acquisition"])
+        if plan.get("operation") == "offline-execution-customization":
+            # An explicit version and an unversioned request may resolve to
+            # identical bytes. Preserve requested package names and exact lock.
+            from lifecycle import customize
+            body["request"] = {kind: sorted(row["name"] for row in req["packages"])
+                               for kind, req in customize.selections(plan["request"]).items()}
         return core_build.canonical(body)
     if len({identity(r) for r in candidates}) != 1:
         raise Error("Multiple reviewed artifacts with different inputs; select an exact version or image")

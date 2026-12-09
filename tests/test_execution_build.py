@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from lifecycle import core_build, execution_build as m
+from lifecycle import artifacts, core_build, execution_build as m
 
 
 class ExecutionBuildTests(unittest.TestCase):
@@ -38,6 +38,25 @@ class ExecutionBuildTests(unittest.TestCase):
         self.assertFalse(plan["deploy"])
         self.assertIn(b"FROM " + b"\x24{BASE_IMAGE}", context["Containerfile"])
         self.assertEqual(set(context), {"Containerfile", "install.sh"})
+
+    def test_standard_receipt_checks_locks_and_legacy_identity(self):
+        acquisition, files, _ = m.prepare(self.inspect)
+        apt, wheels = m.locks(files)
+        archives = {"debs/example"+str(i)+".deb":"f"*64 for i in range(len(apt))}
+        archives.update({"wheels/example"+str(i)+".whl":digest
+                         for i,digest in enumerate(wheels)})
+        evidence = {"archives":archives,"archive_bytes":1234}
+        legacy = dict(acquisition, implementation={"ai-contained":"f"*64})
+        legacy["plan_sha256"] = core_build.canonical({k:v for k,v in legacy.items()
+                                                       if k != "plan_sha256"})
+        plan = m.installation_plan(legacy,evidence)
+        self.assertTrue(artifacts.standard_matches(plan,"execution"))
+        wrong = dict(archives)
+        wrong["wheels/example0.whl"] = "0"*64
+        self.assertFalse(artifacts.standard_matches(m.installation_plan(
+            legacy,dict(evidence,archives=wrong)),"execution"))
+        legacy["inputs"] = dict(legacy["inputs"], **{"execution/install.sh":"0"*64})
+        self.assertFalse(artifacts.standard_matches(m.installation_plan(legacy,evidence),"execution"))
 
     def test_reviewed_security_replacements(self):
         root = m.ROOT / "execution"

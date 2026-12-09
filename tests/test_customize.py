@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
+from contextlib import nullcontext
 from pathlib import Path
 import tempfile
 import unittest
@@ -92,6 +93,24 @@ class CustomizeTests(unittest.TestCase):
                                   lambda _:False,Mock(),Mock())
                 self.assertEqual(run.call_count,1)
                 self.assertEqual(run.call_args.args[3],"resolve")
+
+    def test_unversioned_request_reuses_exact_reviewed_artifact(self):
+        base={"image_id":"b"*64,"build_plan":"c"*64}
+        req=c.request(["humanize==4.17.0"])
+        rows=[{"name":"humanize","version":"4.17.0","sha256":"a"*64}]
+        plan=c.plan_for(base,req,rows,c.source_inputs(req))
+        record={"output_image_id":"d"*64,"plan":plan}
+        def find(root, component, podman, exists, matches):
+            self.assertTrue(matches(plan, component))
+            return record
+        with patch.object(c,"standard_base",return_value=base), \
+             patch.object(c,"image_config",return_value={}), \
+             patch.object(c.artifacts,"eligible",side_effect=find):
+            result=c.customize(Mock(),base["image_id"],["humanize"],apply=True,
+                               ask=Mock(side_effect=AssertionError),show=Mock(),
+                               lock=nullcontext,staging=Mock(side_effect=AssertionError))
+        self.assertEqual(result["image_id"],record["output_image_id"])
+        self.assertFalse(result["built"])
 
     def test_qualified_python_plan_unchanged(self):
         base={"image_id":"0eb6aff0fa8038e5cd4c697a9401562d17eee7f26f158c2e8778d384467e3503",

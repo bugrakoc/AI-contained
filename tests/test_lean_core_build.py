@@ -26,6 +26,15 @@ class LeanCoreTests(unittest.TestCase):
         self.assertEqual(artifacts.base_references("inference"), (m.PYTHON, m.OLLAMA))
         self.assertNotEqual(core_build.PINS["inference"], m.PYTHON)
 
+    def test_receipt_matches_without_upstream_images(self):
+        for component in ("inference","webui"):
+            plan, _ = m.prepare(component,self.inspect)
+            self.assertTrue(artifacts.standard_matches(plan,component))
+            legacy = dict(plan, inputs=dict(plan["inputs"], **{"ai-contained":"f"*64}))
+            self.assertTrue(artifacts.standard_matches(legacy,component))
+            legacy["context"] = dict(plan["context"], Containerfile="0"*64)
+            self.assertFalse(artifacts.standard_matches(legacy,component))
+
     def test_second_source_rechecked(self):
         plan, ctx = m.prepare("inference", self.inspect)
         def wrong(ref):

@@ -153,8 +153,8 @@ def stage_unmounted(host, stage, ids):
     return True
 
 
-def dispose(host, stage, original, before, pending, plans, prepared, build, counter):
-    """Only dispose the current successful operation's known verified files."""
+def dispose_stage(host, stage, original, before, expected, counter, verify):
+    """Remove only the current verified, unmounted operation directory."""
     residue = sorted(containers(host)-before)
     current = stage.lstat()
     if (residue or stage.is_symlink() or stage.resolve() != stage
@@ -164,27 +164,10 @@ def dispose(host, stage, original, before, pending, plans, prepared, build, coun
     try:
         if not stage_unmounted(host, stage, before):
             return residue, "Temporary inputs may still be mounted"
-        expected = set(pending) | {"step-"+str(n)+".log" for n in range(1,counter+1)}
-        if "execution" in build:
-            expected |= {"context", "image-id"}
+        expected = set(expected) | {"step-"+str(n)+".log" for n in range(1,counter+1)}
         if {x.name for x in stage.iterdir()} != expected:
             return residue, "Unexpected temporary directory entries"
-        for c in pending:
-            plan = plans[c]
-            if c == "execution":
-                if execution.verify_bundle(stage/c, prepared[c][1]) != plan["bundle"]:
-                    return residue, "Execution bundle changed"
-            else:
-                (core.verify_bundle if c == "inference" else webui.verify_bundle)(stage/c, plan)
-        if "execution" in build:
-            context = prepared["execution"][2]
-            execution.directory(stage/"context")
-            if {x.name for x in (stage/"context").iterdir()} != set(context):
-                return residue, "Unexpected build context entries"
-            if any(execution.regular(stage/"context"/name, 1024**2) != data
-                   for name, data in context.items()):
-                return residue, "Build context changed"
-            execution.regular(stage/"image-id", 256)
+        verify()
         for n in range(1,counter+1):
             info = (stage/("step-"+str(n)+".log")).lstat()
             if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
@@ -194,6 +177,30 @@ def dispose(host, stage, original, before, pending, plans, prepared, build, coun
         return residue, "Could not verify temporary inputs for disposal"
     shutil.rmtree(stage)
     return residue, None
+
+
+def dispose(host, stage, original, before, pending, plans, prepared, build, counter):
+    expected = set(pending)
+    if "execution" in build:
+        expected |= {"context", "image-id"}
+    def verify():
+        for c in pending:
+            plan = plans[c]
+            if c == "execution":
+                if execution.verify_bundle(stage/c, prepared[c][1]) != plan["bundle"]:
+                    raise Error("Execution bundle changed")
+            else:
+                (core.verify_bundle if c == "inference" else webui.verify_bundle)(stage/c, plan)
+        if "execution" in build:
+            context = prepared["execution"][2]
+            execution.directory(stage/"context")
+            if {x.name for x in (stage/"context").iterdir()} != set(context):
+                raise Error("Unexpected build context entries")
+            if any(execution.regular(stage/"context"/name, 1024**2) != data
+                   for name, data in context.items()):
+                raise Error("Build context changed")
+            execution.regular(stage/"image-id", 256)
+    return dispose_stage(host, stage, original, before, expected, counter, verify)
 
 
 def provision(host, components, *, apply, ask, show, exists=image_exists,
