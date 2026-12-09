@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Experimental unified S1 lifecycle for disposable fresh Fedora installs.
+"""Unified S1/S2 lifecycle for disposable fresh Fedora installs.
 
-No historical adoption, update, backup, purge, package acquisition or cleanup.
+No historical adoption, purge, package acquisition or cleanup.
 Do not run against the existing deployment. The old CLI is retained on main.
 """
 import argparse
@@ -200,7 +200,20 @@ def show(value, as_json, stream=None):
     if as_json:
         print(json.dumps(value,indent=2,sort_keys=True), file=stream)
         return
-    if "configuration" in value:
+    if value.get("operation") in ("backup", "restore"):
+        print(value["operation"].upper() + " " + value["backup"], file=stream)
+        print("  Current state: " + value["observed"]["state"], file=stream)
+        print("  Full stack will be stopped; restart if previously running.", file=stream)
+        if value["operation"] == "backup":
+            print("  Archive volumes: " + ", ".join(value["keys"]), file=stream)
+            print("  Same-installation recovery only; no secret export or image layers.", file=stream)
+        else:
+            print("  Backup SHA-256: " + value["backup_sha256"], file=stream)
+            for key, target in sorted(value["targets"].items()):
+                print("  " + key + " -> " + target, file=stream)
+            print("  Original volumes retained; current images and credentials unchanged.", file=stream)
+        print("  No downloads or persistent-data deletion.", file=stream)
+    elif "configuration" in value:
         cfg=value["configuration"]
         print(value["operation"].upper(), cfg["profile"], cfg["mode"], file=stream)
         for key,image in cfg["images"].items():
@@ -243,6 +256,12 @@ def parser():
         cmd.add_argument("--dry-run",action="store_true")
         if operation=="repair":
             cmd.add_argument("--apply",action="store_true")
+    backup = sub.add_parser("backup")
+    backup.add_argument("--include-models", action="store_true")
+    backup.add_argument("--apply", action="store_true")
+    restore = sub.add_parser("restore")
+    restore.add_argument("backup")
+    restore.add_argument("--apply", action="store_true")
     sub.add_parser("status")
     sub.add_parser("doctor")
     return p
@@ -253,6 +272,19 @@ def main(argv=None, *, host=None):
     host=Host() if host is None else host
     try:
         host.host_check()
+        if args.operation in ("backup", "restore"):
+            from lifecycle import s2_data as data
+            token = data.new_token()
+            if args.operation == "backup":
+                plan = data.backup_plan(host, "s2-backup-"+token, args.include_models)
+                apply = data.apply_backup
+            else:
+                plan = data.restore_plan(host, args.backup, token)
+                apply = data.apply_restore
+            show(plan, args.json, sys.stderr if args.apply and args.json else None)
+            if args.apply:
+                show(apply(host, plan, confirm), args.json)
+            return 0
         if args.operation=="install":
             profile="core" if args.without_execution else "local"
             images={k:getattr(args,k+"_image") for k in c.MOUNTS if getattr(args,k+"_image") is not None}
