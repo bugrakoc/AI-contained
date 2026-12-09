@@ -273,9 +273,11 @@ def show(value, as_json=False, stream=None, *, verbose=False):
         line("Profile: "+value["profile"])
     if "startup_inhibited" in value:
         line("Startup inhibited: "+("yes" if value["startup_inhibited"] else "no"))
-    for key,row in value.get("components",{}).items():
-        container=row.get("container") or {}
-        line("  "+key+": "+row["unit"]+" / "+container.get("health","not running"))
+    components=value.get("components",{})
+    if isinstance(components,dict):
+        for key,row in components.items():
+            container=row.get("container") or {}
+            line("  "+key+": "+row["unit"]+" / "+str(container.get("health","not running")))
     if value.get("rootless") is True:
         line("Rootless Podman: yes; SELinux: "+value.get("selinux","unknown"))
     if value.get("temporary_inputs_retained"):
@@ -327,7 +329,6 @@ def parser():
     command("uninstall","Detach runtime; retain data")
     command("status","Show current state")
     command("doctor","Check local host and installation")
-    p.set_defaults()  # Flags use SUPPRESS so either position works.
     return p
 
 
@@ -344,12 +345,19 @@ def status(host, doctor=False):
             host.images(value)
             host.hardware(value["mode"])
     else:
+        warnings=[]
+        try:
+            snapshot=host.snapshot(value)
+        except (HostError,ValueError,OSError) as exc:
+            if doctor:
+                raise
+            snapshot={}
+            warnings.append("Component inspection failed: "+(str(exc) if isinstance(exc,HostError) else type(exc).__name__))
         result={"state":"installed","profile":value["profile"],"images":value["images"],
                 "previous":value.get("previous",dict.fromkeys(value["images"])),
                 "volumes":value["volumes"],"retained_workspace":value.get("retained_workspace"),
-                "startup_inhibited":not data.permit_present(host),"components":host.snapshot(value)}
+                "startup_inhibited":not data.permit_present(host),"components":snapshot}
         # Status should remain useful when an image or unit is missing.
-        warnings=[]
         for check in (host.effective,host.resources):
             try:
                 check(value)
@@ -373,6 +381,7 @@ def main(argv=None, *, host=None):
     dry=getattr(args,"dry_run",False)
     as_json=getattr(args,"json",False)
     verbose=getattr(args,"verbose",False)
+    previous_preview=getattr(host,"preview_only",False)
     host.preview_only=dry
     def emit(value,stream=None):
         show(value,as_json,stream,verbose=verbose or dry)
@@ -401,7 +410,7 @@ def main(argv=None, *, host=None):
                 if name is None:
                     rows=data.backup_choices(host)
                     if dry:
-                        emit({"operation":"restore","backups":rows})
+                        emit({"operation":"restore","backups":rows,"dry_run":True})
                         return 0
                     if not rows:
                         raise HostError("No compatible backups")
@@ -458,6 +467,8 @@ def main(argv=None, *, host=None):
     except KeyboardInterrupt:
         print("AI-contained interrupted; inspect status before retry.",file=sys.stderr)
         return 130
+    finally:
+        host.preview_only=previous_preview
 
 
 if __name__=="__main__":

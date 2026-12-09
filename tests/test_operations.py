@@ -121,7 +121,7 @@ class IntegratedTests(unittest.TestCase):
 
     def test_core_install_plans_only_core_components(self):
         self.host.manifest.unlink()
-        result=o.run(self.host,"install",without_execution=True,apply=False,
+        result=o.run(self.host,"install",mode="cpu",without_execution=True,apply=False,
                      ask=self.ask,show=Mock(),lock=self.lock)
         self.assertEqual(result["components"],["inference","webui"])
         self.assertNotIn("execution",result["reviewed_sources"])

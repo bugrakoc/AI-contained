@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 """AI-contained operator entrypoint."""
+import sys
+sys.dont_write_bytecode = True
 from lifecycle.s1 import main
 
 if __name__ == "__main__":
