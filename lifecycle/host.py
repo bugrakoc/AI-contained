@@ -277,17 +277,23 @@ class Host:
         if not result["passed"]:
             raise HostError("Quadlet dry-run failed")
 
-    def preflight(self, value, files):
+    def check_install_environment(self, mode, files=None):
         self.host_check()
         self.clean()
-        self.images(value, receipts=True)
+        # Check port, network, unit and hardware conflicts before any downloads.
+        # The generated configuration is validated again once real images exist.
         report, blockers = install_checks.checks(
-            command, self.podman, value["mode"], {}, self.config,
-            {rel: {"content": text} for rel, text in files.items()},
-            generate=lambda _: self.generator_report(files))
+            command, self.podman, mode, {}, self.config,
+            {rel: {"content": text} for rel, text in (files or {}).items()},
+            generate=(lambda _: self.generator_report(files)) if files is not None
+                     else (lambda _: {"passed":True,"scope":"deferred until image selection"}))
         if blockers:
             raise HostError("; ".join(blockers))
         return report
+
+    def preflight(self, value, files):
+        self.images(value, receipts=True)
+        return self.check_install_environment(value["mode"],files)
 
     def generator_report(self, files):
         self.generator(files)

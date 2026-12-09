@@ -225,7 +225,10 @@ def show(value, as_json=False, stream=None, *, verbose=False):
             line("  If images change: back up data, stop stack, switch images, restore prior running state.")
             line("  Image rollback does not reverse application data migrations.")
         elif op=="add":
-            line("  Retain existing data; briefly stop stack and add Execution.")
+            line("  Retain existing data; stop stack and add Execution.")
+        elif op=="install":
+            line("  Create project volumes and administrator credentials, then start selected services.")
+            line("  Host conflicts checked; final generated-unit verification before installation.")
         line("  No persistent data deletion.")
     elif op=="acquire-apt":
         line("  Resolved APT additions: "+", ".join(r["name"]+"="+r["version"] for r in value["lock"]))

@@ -121,9 +121,19 @@ class IntegratedTests(unittest.TestCase):
 
     def test_core_install_plans_only_core_components(self):
         self.host.manifest.unlink()
+        self.host.check_install_environment.return_value={"passed":True}
         result=o.run(self.host,"install",mode="cpu",without_execution=True,apply=False,
                      ask=self.ask,show=Mock(),lock=self.lock)
         self.assertEqual(result["components"],["inference","webui"])
         self.assertNotIn("execution",result["reviewed_sources"])
         self.ask.assert_not_called()
         self.host.create_volume.assert_not_called()
+
+    def test_install_preflight_refuses_before_provisioning(self):
+        self.host.manifest.unlink()
+        self.host.check_install_environment.side_effect=HostError("port occupied")
+        with self.assertRaisesRegex(HostError,"port occupied"):
+            o.run(self.host,"install",mode="cpu",apply=True,
+                  ask=self.ask,show=Mock(),lock=self.lock)
+        self.provide.assert_not_called()
+        self.ask.assert_not_called()

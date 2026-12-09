@@ -16,5 +16,9 @@ jobs:
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2 (Node 24)
         with:
           persist-credentials: false
+      - name: Validate public CLI and shell syntax
+        run: |
+          ./ai-contained --help
+          for file in scripts/*.sh lifecycle/templates/*.sh core/*sh execution/*.sh; do bash -n "$file"; done
       - name: Run Python regression suite
         run: python3 -B -m unittest discover -s tests -v

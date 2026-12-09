@@ -124,7 +124,7 @@ def validate_record_metadata(record):
     fields = {"schema", "kind", "plan", "output_image_id", "platform",
               "runtime_validated", "independent_attestation", "deployment_authorized"}
     if (not isinstance(record, dict) or set(record) != fields
-            or record["schema"] != 1 or record["kind"] != "local-controlled-build-record"
+            or type(record["schema"]) is not int or record["schema"] != 1 or record["kind"] != "local-controlled-build-record"
             or record["platform"] != "linux/amd64"
             or any(record[k] is not False for k in ("runtime_validated", "independent_attestation", "deployment_authorized"))):
         raise Error("Invalid local build receipt")
@@ -331,5 +331,5 @@ def eligible(root, component, podman, exists, matches, *, preferred=None):
                                for kind, req in customize.selections(plan["request"]).items()}
         return core_build.canonical(body)
     if len({identity(r) for r in candidates}) != 1:
-        raise Error("Multiple reviewed artifacts with different inputs; select an exact version or image")
+        raise Error("Multiple reviewed artifacts with different inputs; request exact package versions or inspect local receipts before retrying")
     return candidates[0]

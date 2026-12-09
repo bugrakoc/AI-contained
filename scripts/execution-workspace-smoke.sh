@@ -18,6 +18,9 @@ volume="ai-contained-test-workspace-test-$token"
 server="ai-contained-test-workspace-test-$token"
 label="io.ai-contained.test=$token"
 volume_created=false
+owned_volume() {
+    [[ "$(podman volume inspect --format '{{index .Labels "io.ai-contained.test"}}' "$volume")" == "$token" ]]
+}
 cleanup() {
     local rc=$?
     trap - EXIT
@@ -28,7 +31,7 @@ cleanup() {
         fi
     fi
     if [[ $volume_created == true ]]; then
-        if ! podman volume rm "$volume" >/dev/null; then
+        if ! owned_volume || ! podman volume rm "$volume" >/dev/null; then
             echo "Could not remove test volume $volume" >&2
             rc=1
         fi
@@ -36,14 +39,14 @@ cleanup() {
     rm -rf -- "$shared"
     exit "$rc"
 }
+chmod 0770 "$shared"
+if podman volume exists "$volume" || podman container exists "$server"; then
+    echo "Unexpected test resource name collision; retained $shared" >&2
+    exit 1
+fi
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-chmod 0770 "$shared"
-if podman volume exists "$volume" || podman container exists "$server"; then
-    echo 'Unexpected test resource name collision' >&2
-    exit 1
-fi
 podman volume create --label "$label" "$volume" >/dev/null
 volume_created=true
 export OPEN_TERMINAL_API_KEY
@@ -168,6 +171,7 @@ third=$(podman inspect --format '{{.Id}}' "$server")
 probe read
 echo 'PASS workspace survives abrupt termination and recovery'
 stop
+owned_volume
 podman volume rm "$volume" >/dev/null
 volume_created=false
 unset OPEN_TERMINAL_API_KEY

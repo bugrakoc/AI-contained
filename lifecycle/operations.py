@@ -73,6 +73,7 @@ def run(host, operation, *, component=None, mode=None, without_execution=False,
         expected_locks = None
         observed = None
         preferred = {}
+        environment = None
         if operation == "install":
             if before is not None:
                 if (mode is not None and mode != before["mode"]) or (
@@ -89,7 +90,7 @@ def run(host, operation, *, component=None, mode=None, without_execution=False,
                 return {"outcome":"already-installed","components":host.snapshot(before)}
             host.clean()
             mode = mode or host.detect_mode()
-            host.hardware(mode)
+            environment = host.check_install_environment(mode)
             components = provision.select(without_execution=without_execution)
         else:
             if before is None or before.get("state","installed") != "installed":
@@ -126,7 +127,7 @@ def run(host, operation, *, component=None, mode=None, without_execution=False,
         plan = {"operation":operation,"component":component,"components":list(components),
                 "profile":("core" if without_execution else "local") if before is None else before["profile"],
                 "mode":mode if before is None else before["mode"],
-                "provisioning":preview,"reviewed_sources":sources,
+                "provisioning":preview,"reviewed_sources":sources,"preflight":environment,
                 "source_snapshot_note":"Synthetic base IDs in reviewed_sources are comparison-only, not deployable images",
                 "customization":request,"previous_customization":prior["request"] if prior else None,
                 "preserved_exact_locks":expected_locks,"deletes_data":False,
@@ -144,7 +145,8 @@ def run(host, operation, *, component=None, mode=None, without_execution=False,
             if source_scope(components, request) != sources:
                 raise HostError("Reviewed software inputs changed; request the operation again")
             if before is None:
-                host.clean()
+                if host.check_install_environment(mode) != environment:
+                    raise HostError("Fresh-install host checks changed; review again")
             elif host.read() != before or data.observed(host,before) != observed:
                 raise HostError("Installation changed during operation; review again")
         def report(details):

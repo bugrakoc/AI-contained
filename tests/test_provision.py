@@ -100,6 +100,30 @@ class ProvisionTests(unittest.TestCase):
                                  Mock(side_effect=HostError("build failed")))
             self.assertTrue((stage/"inference-context"/"Containerfile").is_file())
 
+    def test_standard_build_detects_changed_output_and_context(self):
+        def base(ref):
+            for pin,image in ((p.core.PYTHON,"a"*64),(p.core.OLLAMA,"b"*64)):
+                if ref in (pin,image):
+                    return {"id":image,"os":"linux","arch":"amd64","repo_digests":[pin]}
+            raise AssertionError(ref)
+        prepared=p.prepare("inference",base)
+        plan=prepared[0]
+        for tamper in (False,True):
+            with self.subTest(tamper=tamper), tempfile.TemporaryDirectory() as tmp, \
+                 patch.object(p.core,"verify_bundle"):
+                root=Path(tmp)
+                (root/"inference").mkdir()
+                def inspect(ref):
+                    if ref==plan["candidate"] or ref=="c"*64:
+                        return {"id":("c" if tamper else "d")*64,"os":"linux","arch":"amd64","repo_digests":[]}
+                    return base(ref)
+                def execute(*args):
+                    Path(args[args.index("--iidfile")+1]).write_text("c"*64)
+                    if tamper:
+                        (Path(args[-1])/"Containerfile").write_text("altered")
+                with self.assertRaisesRegex((p.Error,HostError),"identity differs|context changed"):
+                    p.build_standard(root,plan,prepared,inspect,lambda _:False,execute)
+
     def test_reuse_requires_exact_receipt(self):
         host = Mock()
         host.data = Path('/nonexistent-ai-contained-test')
