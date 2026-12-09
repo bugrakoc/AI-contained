@@ -365,11 +365,14 @@ class Host:
         Read mount metadata only, not environment variables or secret data.
         Cooperative host check; not a sandbox against other host processes.
         """
+        foreign = self.names("container") - selected_names(value)
+        if not foreign:
+            return
         paths = [self.volume(value, key).resolve() for key in value["volumes"]]
         if value.get("retained_workspace") is not None:
             paths.append(self.volume(value, "workspace").resolve())
         paths.append(self.runtime/"ai-contained-ipc")
-        for name in sorted(self.names("container") - selected_names(value)):
+        for name in sorted(foreign):
             mounts = decode(self.podman("container", "inspect", "--format",
                                         "{{json .Mounts}}", name))
             if mounts is None:
@@ -390,13 +393,13 @@ class Host:
                        for root in paths):
                     raise HostError("Foreign mount overlaps project data or IPC")
 
-    def maintenance_ipc(self, value):
+    def maintenance_ipc(self, value, *, stopped=False):
         """Do not let systemd recursively clean an unexpected IPC object."""
         path = self.runtime/"ai-contained-ipc"
         if not os.path.lexists(path):
             return
-        if value["profile"] != "local":
-            raise HostError("Unexpected Core-only IPC directory")
+        if stopped or value["profile"] != "local":
+            raise HostError("Unexpected IPC directory in inactive Execution profile")
         info = path.lstat()
         if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
                 or stat.S_IMODE(info.st_mode) != 0o770):
