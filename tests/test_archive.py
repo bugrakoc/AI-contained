@@ -5,7 +5,7 @@ from pathlib import Path
 import tarfile
 import tempfile
 import unittest
-from lifecycle import migration_archive as m
+from lifecycle import archive as m
 
 
 def make_tar(items):

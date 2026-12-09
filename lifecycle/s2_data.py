@@ -9,7 +9,7 @@ import secrets
 import sys
 import tarfile
 
-from lifecycle import config as c, core_build, migration_archive as archive
+from lifecycle import config as c, core_build, archive as archive
 from lifecycle.host import (HostError, TARGET, directory, owned_bytes, decode,
                             encode, replace_owned, write_new, scope, sync_directory)
 
@@ -20,7 +20,7 @@ WORKER = """
 import json,os,sys
 from pathlib import Path
 sys.path.insert(0,sys.argv[1])
-from lifecycle import migration_archive as a
+from lifecycle import archive as a
 if os.getuid()!=0:
     raise SystemExit(2)
 action=sys.argv[2]

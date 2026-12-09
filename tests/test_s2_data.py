@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from lifecycle import config as c, core_build, s2_data as d
-from lifecycle import migration_archive as archive
+from lifecycle import archive as archive
 from lifecycle.host import HostError, MANIFEST, decode, encode, write_new, replace_owned, scope
 from lifecycle.s1 import parser
 

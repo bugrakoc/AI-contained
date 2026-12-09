@@ -9,7 +9,7 @@ import json
 from pathlib import Path
 import re
 
-from lifecycle import artifacts, core_build, migration_registry as reg, preview
+from lifecycle import artifacts, core_build, preview
 
 Error = core_build.BuildError
 REPOSITORY = "bugrakoc/AI-contained"
@@ -37,7 +37,7 @@ def validate(value):
             raise Error("Invalid release component")
         ref = row["reference"]
         prefix = REGISTRY + component + "@sha256:"
-        if not isinstance(ref, str) or not ref.startswith(prefix) or not reg.valid_digest(ref[len(prefix):]):
+        if not isinstance(ref, str) or not ref.startswith(prefix) or not artifacts.valid_digest(ref[len(prefix):]):
             raise Error("Release reference must use the exact component registry and digest")
         actual, image = artifacts.validate_record_metadata(row["build_record"])
         if row["build_record"]["plan"].get("experimental") is not None:
@@ -65,7 +65,7 @@ def no_duplicates(pairs):
 
 
 def decode(raw, expected_sha256):
-    if not reg.valid_digest(expected_sha256) or not raw or len(raw) > LIMIT:
+    if not artifacts.valid_digest(expected_sha256) or not raw or len(raw) > LIMIT:
         raise Error("Expected trusted SHA-256 and bounded release manifest")
     if preview.digest(raw) != expected_sha256:
         raise Error("Release manifest checksum differs")

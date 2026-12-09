@@ -7,7 +7,7 @@ import stat
 import subprocess
 import tempfile
 
-from lifecycle import config as c, core_build, install_checks, adoption_checks
+from lifecycle import config as c, core_build, install_checks, runtime_checks
 
 LABEL = "io.ai-contained.installation"
 NETWORK = "ai-contained-net"
@@ -322,7 +322,7 @@ class Host:
                 raise HostError("Unexpected native unit path")
             fragments.append(fragment)
             if any(not row["reviewed_policy_matches"] for row in
-                   adoption_checks.dropin_summary(self.prop(unit, "DropInPaths"))):
+                   runtime_checks.dropin_summary(self.prop(unit, "DropInPaths"))):
                 raise HostError("Unreviewed effective drop-in")
             for prop in ("RequiredBy", "BoundBy", "ConsistsOf", "PropagatesStopTo",
                          "WantedBy", "Triggers", "TriggeredBy"):
@@ -490,7 +490,7 @@ class Host:
             if component == "execution":
                 interfaces = decode(self.podman("exec", name, "python", "-I", "-B", "-c",
                     "import socket,json; print(json.dumps(sorted(n for _,n in socket.if_nameindex())))"))
-                if not adoption_checks.execution_network(prop(".HostConfig.NetworkMode"), networks, interfaces)["passed"]:
+                if not runtime_checks.execution_network(prop(".HostConfig.NetworkMode"), networks, interfaces)["passed"]:
                     raise HostError("Execution network isolation differs")
             else:
                 ip = "10.203.71.2" if component == "inference" else "10.203.71.3"

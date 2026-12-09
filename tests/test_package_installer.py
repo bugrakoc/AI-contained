@@ -15,9 +15,6 @@ import unittest
 from unittest.mock import Mock, patch
 import zipfile
 
-from lifecycle import adoption_preview, package_cli, package_operations as ops
-from lifecycle import maintenance
-from test_package_operations import evidence, observed, locked, request
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("package_installer_fixture",
@@ -212,57 +209,3 @@ class OfflineInstallerTests(unittest.TestCase):
         result = self.install()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Unresolved or unsupported Python dependency", result.stderr)
-
-
-class CLITests(unittest.TestCase):
-    def setUp(self):
-        # Never discover a real user's installation or package cache in a mocked CLI test.
-        xdg = tempfile.TemporaryDirectory()
-        self.addCleanup(xdg.cleanup)
-        root = Path(xdg.name)
-        env = patch.dict("os.environ", {
-            "XDG_DATA_HOME": str(root / "data"),
-            "XDG_CONFIG_HOME": str(root / "config"),
-            "XDG_CACHE_HOME": str(root / "cache"),
-        })
-        env.start()
-        self.addCleanup(env.stop)
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
-        self.path = self.root / "review.json"
-
-    def test_request_command_no_host_queries(self):
-        self.path.write_text(json.dumps(request()))
-        result = subprocess.run([sys.executable, str(ROOT / "ai-contained"),
-                                 "packages", "request", str(self.path)],
-                                text=True, capture_output=True, timeout=30)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertFalse(json.loads(result.stdout)["acquisition_authorized"])
-
-    def test_running_image_drift_blocks_plan(self):
-        self.path.write_text(json.dumps(locked()))
-        with patch.object(maintenance, "package_context", return_value=(observed(), evidence(),
-                      evidence()["components"]["execution"]["image_id"])), \
-             patch.object(package_cli.migration_status, "report", return_value=observed()):
-            with self.assertRaises(ops.Error):
-                package_cli.run("plan", self.path, self.root, host_check=Mock(),
-                                query=Mock(), podman=Mock(return_value="a" * 64),
-                                exists=Mock(), interactive=False, ask=Mock(), show=Mock())
-
-    def test_running_reviewed_image_allows_readonly_plan(self):
-        self.path.write_text(json.dumps(locked()))
-        image = adoption_preview.REVIEWED["execution"][0]
-        show = Mock()
-        with patch.object(maintenance, "package_context", return_value=(observed(), evidence(),
-                      evidence()["components"]["execution"]["image_id"])), \
-             patch.object(package_cli.migration_status, "report", return_value=observed()):
-            result = package_cli.run("plan", self.path, self.root, host_check=Mock(),
-                                    query=Mock(), podman=Mock(return_value=image),
-                                    exists=Mock(), interactive=False, ask=Mock(), show=show)
-        self.assertEqual(result, 0)
-        self.assertFalse(show.call_args.args[0]["activation_authorized"])
-
-
-if __name__ == "__main__":
-    unittest.main()
