@@ -138,6 +138,16 @@ def publish_mapping(host, before, after):
     expected["retained_workspace"] = after["retained_workspace"]
     if after != expected:
         raise HostError("Unexpected non-storage configuration change")
+    publish_same_profile(host, before, after)
+
+
+def publish_same_profile(host, before, after):
+    """Publish reviewed same-profile changes; caller checks operation scope."""
+    c.validate(before)
+    c.validate(after)
+    if any(before[k] != after[k] for k in ("identity", "profile", "mode")) or any(
+            value.get("state", "installed") != "installed" for value in (before, after)):
+        raise HostError("Unexpected installation identity, profile or state change")
     quiescent(host, before)
     raw = owned_bytes(host.manifest, private=True)
     if decode(raw) != before:
