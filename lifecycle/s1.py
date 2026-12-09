@@ -209,8 +209,10 @@ def show(value, as_json, stream=None):
             print("  Same-installation recovery only; no secret export or image layers.", file=stream)
         else:
             print("  Backup SHA-256: " + value["backup_sha256"], file=stream)
+            prior = value["configuration"]["volumes"]
             for key, target in sorted(value["targets"].items()):
-                print("  " + key + " -> " + target, file=stream)
+                old = prior.get(key, value["configuration"].get("retained_workspace"))
+                print("  " + key + ": " + old + " -> " + target, file=stream)
             print("  Original volumes retained; current images and credentials unchanged.", file=stream)
         print("  No downloads or persistent-data deletion.", file=stream)
     elif "configuration" in value:
