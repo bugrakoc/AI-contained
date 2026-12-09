@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import secrets
 import sys
+import tarfile
 
 from lifecycle import config as c, core_build, migration_archive as archive
 from lifecycle.host import (HostError, TARGET, directory, owned_bytes, decode,
@@ -91,6 +92,8 @@ def observed(host, value):
 def quiescent(host, value):
     if permit_present(host):
         raise HostError("Startup must be inhibited")
+    if host.read() != value:
+        raise HostError("Installation manifest changed during maintenance")
     host.effective(value)
     host.resources(value)
     if any(host.prop(unit, "ActiveState") not in ("inactive", "failed")
@@ -199,7 +202,10 @@ def create_archives(host, plan):
         out = host.podman("unshare", "/usr/bin/du", "--summarize", "--one-file-system",
                           "--apparent-size", "--count-links", "--block-size=1", "--",
                           str(path), timeout=600)
-        estimate += int(out.split()[0])
+        fields = out.split(maxsplit=1)
+        if len(fields) != 2 or not fields[0].isdigit() or fields[1] != str(path):
+            raise HostError("Unexpected volume size measurement")
+        estimate += int(fields[0])
     capacity(target, estimate)
     receipts = {}
     for key, path in paths.items():
@@ -231,8 +237,8 @@ def apply_backup(host, reviewed, ask, *, lock=core_build.lock_runtime):
             create_archives(host, reviewed)
             state = resume(host, value, reviewed["observed"])
         except BaseException:
-            print("Backup failed or restart failed; inspect stopped state and retained backup directory. "
-                  "No volume mappings changed.", file=sys.stderr)
+            print("Backup failed or restart failed; inspect deployment state and retained directory "
+                  + reviewed["backup"] + ". No volume mappings changed.", file=sys.stderr)
             raise
     return {"outcome": "passed", "backup": reviewed["backup"], "state": state,
             "models_included": reviewed["models_included"], "persistent_data_deleted": False}
@@ -260,8 +266,11 @@ def read_backup(host, name, value):
     if not isinstance(saved["archives"], dict) or set(saved["archives"]) != keys:
         raise HostError("Backup archive set differs")
     for key in sorted(keys):
-        with archive.verified_stream(target/(key+".tar")) as stream:
-            archive.verify(stream, saved["archives"][key])
+        try:
+            with archive.verified_stream(target/(key+".tar")) as stream:
+                archive.verify(stream, saved["archives"][key])
+        except tarfile.TarError:
+            raise HostError("Malformed backup archive: " + key) from None
     return saved, hashlib.sha256(raw).hexdigest()
 
 
@@ -270,6 +279,7 @@ def restore_plan(host, name, token):
     value = host.read()
     state = observed(host, value)
     saved, digest = read_backup(host, name, value)
+    host.images(value)
     if not isinstance(token, str) or not TOKEN.fullmatch(token):
         raise HostError("Invalid restore target identity")
     after = c.upgrade(value)
