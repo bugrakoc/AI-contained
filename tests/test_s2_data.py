@@ -118,7 +118,14 @@ class RecoveryTests(unittest.TestCase):
         self.host.podman.return_value = "0 1000 1"
         with (path/"ui.tar").open("ab") as stream:
             stream.write(b"changed")
-        with self.assertRaises(core_build.BuildError):
+        with self.assertRaisesRegex(HostError, "Backup archive ui: Archive receipt digest or size mismatch"):
+            d.restore_plan(self.host, NAME, TOKEN)
+        self.host.create_volume.assert_not_called()
+
+    def test_missing_archive_diagnostic(self):
+        path = self.fixture_backup()
+        (path/"cache.tar").unlink()
+        with self.assertRaisesRegex(HostError, "Missing backup archive: cache"):
             d.restore_plan(self.host, NAME, TOKEN)
         self.host.create_volume.assert_not_called()
 
