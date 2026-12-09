@@ -200,7 +200,17 @@ def provision(host, components, *, apply, ask, show, exists=image_exists,
               lock=core_build.lock_runtime, staging=temporary_root):
     host.host_check()
     inspect = lambda ref: core_build.image_info(host.podman, ref)
-    reviewed = inspect_base_plan(components, inspect, exists)
+    def selection():
+        records = {c: record for c in components
+                   if (record := artifacts.eligible(host.data, c, host.podman, exists,
+                                                   artifacts.standard_matches)) is not None}
+        pending = tuple(c for c in components if c not in records)
+        plan = inspect_base_plan(pending, inspect, exists)
+        plan["components"] = list(components)
+        plan["reused_images"] = {c: r["output_image_id"] for c,r in records.items()}
+        plan["acquisition_requires_approval"] = bool(pending)
+        return plan, records
+    reviewed, reused = selection()
     show(reviewed)
     if not apply:
         return reviewed
@@ -209,13 +219,16 @@ def provision(host, components, *, apply, ask, show, exists=image_exists,
         raise HostError("Base acquisition not authorized")
     with lock():
         host.host_check()
-        if inspect_base_plan(components, inspect, exists) != reviewed:
+        current, verified = selection()
+        if current != reviewed or verified != reused:
             raise HostError("Base selection changed; review again")
+        if len(reused) == len(components):
+            return {"operation": "provision", "images": reviewed["reused_images"],
+                    "built": [], "deployment_changes": False}
         for row in missing:
             host.podman("pull", "--platform", "linux/amd64", row["reference"], timeout=1800)
             artifacts.verify_base(row["component"], row["reference"], inspect)
-        prepared = {c: prepare(c, inspect) for c in components}
-        reused = {}
+        prepared = {c: prepare(c, inspect) for c in components if c not in reused}
         for c, item in prepared.items():
             if c != "execution":
                 record = existing(host, item[0], inspect, exists)
@@ -231,7 +244,7 @@ def provision(host, components, *, apply, ask, show, exists=image_exists,
                 "deployment_changes": False}
         if not ask("ACQUIRE"):
             raise HostError("Dependency acquisition not authorized")
-        if any(prepare(c, inspect) != prepared[c] for c in components):
+        if any(prepare(c, inspect) != prepared[c] for c in prepared):
             raise HostError("Acquisition inputs changed; review again")
         before = containers(host)
         stage = Path(tempfile.mkdtemp(prefix="stage-", dir=staging()))

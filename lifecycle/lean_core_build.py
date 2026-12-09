@@ -135,10 +135,7 @@ def prepare(component, inspect):
             "security": security_plan(security),
             "inputs": {LOCK: preview.digest(lock),
                        **{path: preview.digest(security[name]) for name, path in SECURITY_INPUTS.items()},
-                       **{"core/" + name: preview.digest(data) for name, data in files.items()},
-                       "lifecycle/lean_core_build.py": preview.digest(Path(__file__).read_bytes()),
-                       "lifecycle/core_build.py": preview.digest((ROOT / "lifecycle/core_build.py").read_bytes()),
-                       "ai-contained": preview.digest((ROOT / "ai-contained").read_bytes())},
+                       **{"core/" + name: preview.digest(data) for name, data in files.items()}},
             "context": {name: preview.digest(data) for name, data in context.items()},
             "network": "none", "pull": "never", "deploy": False}
     if plan["base"]["id"] == plan["ollama_source"]["id"]:

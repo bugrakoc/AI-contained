@@ -64,12 +64,6 @@ def prepare(inspect):
         "base": base(inspect),
         "inputs": {"execution/" + k: preview.digest(v) for k, v in files.items()},
         "context": {k: preview.digest(v) for k, v in context.items()},
-        "implementation": {
-            "lifecycle/execution_build.py": preview.digest(Path(__file__).read_bytes()),
-            "lifecycle/core_build.py": preview.digest((ROOT / "lifecycle/core_build.py").read_bytes()),
-            "lifecycle/preview.py": preview.digest((ROOT / "lifecycle/preview.py").read_bytes()),
-            "ai-contained": preview.digest((ROOT / "ai-contained").read_bytes()),
-        },
         "debian_packages": len(apt), "python_wheels": len(wheels),
         "debian_source_policy": "Reviewed base APT sources; signed metadata, exact versions; no substitutions",
         "python_source": "https://pypi.org/simple",

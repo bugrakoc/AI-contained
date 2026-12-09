@@ -54,7 +54,6 @@ def prepare(inspect):
     plan.update(security=security_plan(files),
                 python_security=python_security.plan(files["python-requirements.txt"]))
     plan["inputs"].update({path: preview.digest(files[key]) for key, path in INPUTS.items()})
-    plan["inputs"]["lifecycle/webui_core_build.py"] = preview.digest(Path(__file__).read_bytes())
     plan["context"] = {k: preview.digest(v) for k, v in context.items()}
     plan["candidate"] = "localhost/ai-contained-webui:m3-" + core_build.canonical(plan)[:24]
     plan["plan_sha256"] = core_build.canonical(plan)

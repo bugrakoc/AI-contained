@@ -238,3 +238,110 @@ def list_records(root, podman):
                        "build_plan": record["plan"]["plan_sha256"],
                        "candidate": record["plan"]["candidate"]})
     return result
+
+
+def material_plan(plan):
+    """Compare build inputs, not historical CLI implementation hashes."""
+    result = {k: v for k, v in plan.items() if k not in
+              ("candidate", "plan_sha256", "implementation")}
+    if "inputs" in result:
+        result["inputs"] = {k: v for k, v in result["inputs"].items()
+                            if k not in ("ai-contained", "lifecycle/core_build.py",
+                                         "lifecycle/lean_core_build.py",
+                                         "lifecycle/webui_core_build.py")}
+    return result
+
+
+def standard_matches(plan, component):
+    """Match reviewed inputs using recorded base facts, without base pulls.
+
+    This is local controlled-build evidence, not fresh base inspection or
+    independent attestation. Verify the output and receipt separately.
+    """
+    if plan.get("component") != component or "experimental" in plan:
+        return False
+    standard = plan.get("acquisition") if component == "execution" else plan
+    if not isinstance(standard, dict):
+        return False
+    if plan.get("operation") != ("offline-execution-build" if component == "execution"
+                                 else "offline-core-build"):
+        return False
+    bases = [standard.get("base")]
+    if component == "inference":
+        bases.append(standard.get("ollama_source"))
+    if any(not isinstance(b, dict) or set(b) != {"reference", "id", "platform"}
+           or not valid_digest(b["id"]) or b["platform"] != "linux/amd64" for b in bases):
+        return False
+    if tuple(b["reference"] for b in bases) != base_references(component):
+        return False
+
+    def recorded(ref):
+        for b in bases:
+            if ref in (b["reference"], b["id"]):
+                return {"id": b["id"], "os": "linux", "arch": "amd64",
+                        "repo_digests": [b["reference"]]}
+        raise Error("Receipt lacks reviewed base")
+
+    try:
+        if component == "execution":
+            current, files, _ = execution_build.prepare(recorded)
+            if material_plan(standard) != material_plan(current):
+                return False
+            if core_build.canonical({k:v for k,v in standard.items()
+                                     if k != "plan_sha256"}) != standard.get("plan_sha256"):
+                return False
+            bundle = plan.get("bundle")
+            if not isinstance(bundle, dict) or set(bundle) != {"archives", "archive_bytes"}:
+                return False
+            archives = bundle["archives"]
+            apt, wheels = execution_build.locks(files)
+            return (isinstance(archives, dict)
+                    and type(bundle["archive_bytes"]) is int
+                    and 0 < bundle["archive_bytes"] <= execution_build.MAX_BYTES
+                    and all(execution_build.ARCHIVE.fullmatch(k) and valid_digest(v)
+                            for k,v in archives.items())
+                    and sum(k.startswith("debs/") for k in archives) == len(apt)
+                    and sorted(v for k,v in archives.items() if k.startswith("wheels/")) == sorted(wheels))
+        current, _ = lean_core_build.prepare(component, recorded)
+        return material_plan(plan) == material_plan(current)
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return False
+
+
+def eligible(root, component, podman, exists, matches, *, preferred=None):
+    """Scan existing private receipts; no registry, tag adoption, or acquisition."""
+    directory = root / "artifacts"
+    if not os.path.lexists(directory):
+        return None
+    safe_dir(directory, private=True)
+    candidates = []
+    for path in sorted(directory.iterdir()):
+        if path.suffix != ".json" or not valid_digest(path.stem):
+            continue
+        try:
+            record = read_receipt(path)
+            plan = record["plan"]
+            if record["output_image_id"] != path.stem or not matches(plan, component):
+                continue
+            if not exists(path.stem):
+                continue
+            record = read(root, path.stem, component, podman)
+            if matches(record["plan"], component):
+                candidates.append(record)
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            continue
+    if preferred:
+        for record in candidates:
+            if record["output_image_id"] == preferred:
+                return record
+    if not candidates:
+        return None
+    def identity(record):
+        plan = record["plan"]
+        body = material_plan(plan)
+        if "acquisition" in body:
+            body["acquisition"] = material_plan(body["acquisition"])
+        return core_build.canonical(body)
+    if len({identity(r) for r in candidates}) != 1:
+        raise Error("Multiple reviewed artifacts with different inputs; select an exact version or image")
+    return candidates[0]

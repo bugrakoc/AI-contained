@@ -79,9 +79,7 @@ def prepare(component, inspect):
     body = {"schema": 1, "operation": "offline-core-build", "component": component,
             "base": local_base(component, inspect),
             "inputs": {"core/upstream.lock": preview.digest(lock),
-                       **{"core/" + name: preview.digest(data) for name, data in files.items()},
-                       "lifecycle/core_build.py": preview.digest(Path(__file__).read_bytes()),
-                       "ai-contained": preview.digest((ROOT / "ai-contained").read_bytes())},
+                       **{"core/" + name: preview.digest(data) for name, data in files.items()}},
             "context": {name: preview.digest(data) for name, data in context.items()},
             "network": "none", "pull": "never", "deploy": False}
     # No tag from an operator or agent is accepted. A plan has one unique

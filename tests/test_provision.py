@@ -19,6 +19,7 @@ class ProvisionTests(unittest.TestCase):
 
     def test_preview_only_selected_pins(self):
         host = Mock()
+        host.data = Path('/nonexistent-ai-contained-test')
         exists = Mock(return_value=False)
         show = Mock()
         result = p.provision(host, p.select(without_execution=True), apply=False,
@@ -32,6 +33,7 @@ class ProvisionTests(unittest.TestCase):
 
     def test_declined_pull_no_mutation(self):
         host = Mock()
+        host.data = Path('/nonexistent-ai-contained-test')
         with self.assertRaisesRegex(HostError, "not authorized"):
             p.provision(host, ("execution",), apply=True, ask=lambda _: False,
                         show=Mock(), exists=lambda _: False,
@@ -40,11 +42,26 @@ class ProvisionTests(unittest.TestCase):
 
     def test_changed_base_plan_refused(self):
         host = Mock()
+        host.data = Path('/nonexistent-ai-contained-test')
         with patch.object(p, "inspect_base_plan", side_effect=[
             {"bases": [{"local": None}]}, {"bases": []}]):
             with self.assertRaisesRegex(HostError, "changed"):
                 p.provision(host, ("execution",), apply=True, ask=lambda _: True,
                             show=Mock(), lock=nullcontext)
+        host.podman.assert_not_called()
+
+
+    def test_verified_reuse_does_not_inspect_or_acquire_base(self):
+        host = Mock()
+        record = {"output_image_id":"a"*64}
+        with patch.object(artifacts,"eligible",return_value=record), \
+             patch.object(p,"prepare",side_effect=AssertionError):
+            result = p.provision(host, ("execution",), apply=True,
+                                 ask=Mock(side_effect=AssertionError), show=Mock(),
+                                 exists=Mock(side_effect=AssertionError), lock=nullcontext,
+                                 staging=Mock(side_effect=AssertionError))
+        self.assertEqual(result["images"],{"execution":"a"*64})
+        self.assertEqual(result["built"],[])
         host.podman.assert_not_called()
 
     def test_execution_acquisition_has_only_bundle_mount(self):
@@ -71,6 +88,7 @@ class ProvisionTests(unittest.TestCase):
 
     def test_reuse_requires_exact_receipt(self):
         host = Mock()
+        host.data = Path('/nonexistent-ai-contained-test')
         plan = {"component":"webui","candidate":"local"}
         with patch.object(p.artifacts,"read",return_value={"plan":{"different":True}}):
             with self.assertRaisesRegex(HostError,"does not match"):
@@ -78,6 +96,7 @@ class ProvisionTests(unittest.TestCase):
 
     def test_failed_acquisition_retains_only_new_stage(self):
         host = Mock()
+        host.data = Path('/nonexistent-ai-contained-test')
         plan = {"component":"inference","candidate":"local"}
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -128,6 +147,7 @@ class ProvisionTests(unittest.TestCase):
 
     def test_parent_mount_blocks_disposal(self):
         host = Mock()
+        host.data = Path('/nonexistent-ai-contained-test')
         host.podman.return_value = '[{"Type":"bind","Source":"/home"}]'
         self.assertFalse(p.stage_unmounted(host,Path("/home/user/stage"),{"id"}))
 

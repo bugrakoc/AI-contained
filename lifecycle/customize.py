@@ -316,6 +316,26 @@ def customize(host, image, specs, *, apt_specs=(), apply, ask, show, exists=prov
                  if apt_specs else request(specs))
     kinds=selections(requested)
     base = standard_base(host.data, image, host.podman)
+    def matches(plan, component):
+        if (component != "execution" or plan.get("operation") != OPERATION
+                or plan.get("base") != base):
+            return False
+        try:
+            validate_plan(plan)
+            old = selections(plan["request"])
+            locks = {"python":plan["lock"]} if "ecosystem" in plan["request"] else plan["lock"]
+            if set(old) != set(kinds):
+                return False
+            for kind, req in kinds.items():
+                if {r["name"] for r in req["packages"]} != {r["name"] for r in old[kind]["packages"]}:
+                    return False
+                package_review.review_lock(locks[kind], req)
+            return True
+        except (ValueError, TypeError, KeyError):
+            return False
+    def find():
+        return artifacts.eligible(host.data, "execution", host.podman, exists, matches)
+    reused = find()
     inputs = source_inputs(requested)
     context_data = context_files(requested)
     config = image_config(host.podman, image)
@@ -323,11 +343,13 @@ def customize(host, image, specs, *, apt_specs=(), apply, ask, show, exists=prov
                 "inputs":inputs, "downloads":False, "acquisition_requires_approval":True,
                 "dependency_policy":"APT signed exact additions; Python explicit wheels only" if apt_specs else
                                     "Explicit wheels only; missing dependencies refused",
-                "deployment_changes":False}
+                "deployment_changes":False,
+                "reused_image":reused["output_image_id"] if reused else None}
+    reviewed["acquisition_requires_approval"] = reused is None
     show(reviewed)
     if not apply:
         return reviewed
-    if not ask("ACQUIRE"):
+    if reused is None and not ask("ACQUIRE"):
         raise HostError("Customization acquisition not authorized")
     def unchanged():
         if (standard_base(host.data,image,host.podman)!=base or source_inputs(requested)!=inputs or context_files(requested)!=context_data
@@ -336,6 +358,12 @@ def customize(host, image, specs, *, apt_specs=(), apply, ask, show, exists=prov
     with lock():
         host.host_check()
         unchanged()
+        if find() != reused:
+            raise Error("Customization artifact selection changed")
+        if reused:
+            return {"operation":"customize-execution","image_id":reused["output_image_id"],
+                    "built":False,"deployment_changes":False,"new_container_residue":[],
+                    "temporary_inputs_retained":None}
         before = provision.containers(host)
         stage = Path(tempfile.mkdtemp(prefix="stage-",dir=staging()))
         original = stage.stat()
