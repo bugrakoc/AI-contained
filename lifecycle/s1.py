@@ -395,7 +395,11 @@ def main(argv=None, *, host=None):
                 return 0
             host.effective(value)
             host.resources(value)
-            result={"profile":value["profile"],"components":host.snapshot(value)}
+            from lifecycle.s2_data import permit_present
+            result={"state":"installed","profile":value["profile"],
+                    "images":value["images"],"previous":value.get("previous",dict.fromkeys(value["images"])),
+                    "volumes":value["volumes"],"retained_workspace":value.get("retained_workspace"),
+                    "startup_inhibited":not permit_present(host),"components":host.snapshot(value)}
             if args.operation=="doctor":
                 host.images(value)
                 host.hardware(value["mode"])
