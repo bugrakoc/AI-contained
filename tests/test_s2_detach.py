@@ -167,6 +167,15 @@ class DetachTests(unittest.TestCase):
         self.assertEqual(path.read_bytes(),b"foreign")
         self.assertEqual(self.host.read()["state"],"installed")
 
+    def test_bad_mode_refused_in_preview(self):
+        self.fixture()
+        path = self.host.config/c.HELPER
+        path.chmod(0o600)
+        with self.assertRaisesRegex(HostError,"bytes or mode"):
+            d.detach_plan(self.host,"uninstall")
+        self.host.inhibit.assert_not_called()
+        self.host.system.assert_not_called()
+
     def test_reinstall_refuses_missing_artifact(self):
         self.fixture(detached=True)
         self.review.side_effect = HostError("missing reviewed artifact")
