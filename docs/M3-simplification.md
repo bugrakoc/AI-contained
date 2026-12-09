@@ -1,6 +1,6 @@
 # M3 simplification — approved scope and S1 implementation plan
 
-Status: S0 scope approved; S1 accepted 2026-12-09 at 7ad238aa. S2 implementation authorized and tested native scope passed 2026-12-09; [qualification and remaining limits](M3-S2-qualification.md). S2 maintainer acceptance and S3 authorization pending. Review baseline: [e1372f77](https://github.com/bugrakoc/AI-contained/commit/e1372f77c2f21ce15d603e97b74f847051357c66). Maintainer confirms in-flight M3.6 Execution qualification complete; A06–A09 and release gates remain open.
+Status: S0 scope approved; S1 accepted 2026-12-09 at 7ad238aa. S2 accepted 2026-12-09 within qualified scope; [qualification and remaining limits](M3-S2-qualification.md). S3 authorization pending. Review baseline: [e1372f77](https://github.com/bugrakoc/AI-contained/commit/e1372f77c2f21ce15d603e97b74f847051357c66). Maintainer confirms in-flight M3.6 Execution qualification complete; A06–A09 and release gates remain open.
 
 ## Approved scope
 
@@ -71,4 +71,4 @@ Both profiles passed fresh installation, routine lifecycle, independent repair, 
 
 ## S2 native qualification checkpoint — 2026-12-09
 
-S1 was subsequently accepted and S2 authorized. S2 tested lifecycle scope passed in both disposable CPU accounts; targeted diagnostic corrections and 666-test CI passed. See [S2 qualification](M3-S2-qualification.md) for exact revisions, test evidence and unresolved gates. Maintainer acceptance is pending; S3 has not been authorized. Main and the existing NVIDIA deployment remain untouched.
+S1 was subsequently accepted and S2 authorized. S2 tested lifecycle scope passed in both disposable CPU accounts; targeted diagnostic corrections and 666-test CI passed. See [S2 qualification](M3-S2-qualification.md) for exact revisions, test evidence and unresolved gates. The maintainer accepted S2 within its qualified scope on 2026-12-09 and explicitly instructed that S3 must not start yet. Main and the existing NVIDIA deployment remain untouched.
