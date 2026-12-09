@@ -71,6 +71,16 @@ class ImageTests(unittest.TestCase):
         with self.assertRaises(c.ConfigError):
             images.selection(self.value,"update","webui",IMAGES["inference"])
 
+    def test_no_previous_image_diagnostic(self):
+        with self.assertRaisesRegex(HostError, "No previous image recorded for webui"):
+            images.selection(self.value, "rollback-image", "webui")
+
+    def test_proposed_image_inspection_diagnostic(self):
+        self.host.images.side_effect = [None, HostError("Local command failed: podman")]
+        with self.assertRaisesRegex(HostError, "Proposed local image could not be verified for webui"):
+            self.plan()
+        self.host.inhibit.assert_not_called()
+
     def test_preview_and_cli(self):
         plan = self.plan()
         self.assertFalse(plan["downloads"])
@@ -202,6 +212,25 @@ class ArtifactPolicyTests(unittest.TestCase):
             with patch.object(images.artifacts,"read",return_value={"plan":plan}):
                 with self.assertRaises(HostError):
                     images.review_artifact(host,"inference",NEXT)
+
+
+class ImageReceiptDiagnosticTests(unittest.TestCase):
+    def test_missing_receipt_diagnostic(self):
+        with patch.object(images.artifacts, "read", side_effect=FileNotFoundError("private path")):
+            with self.assertRaisesRegex(HostError, "No local build receipt for inference"):
+                images.review_artifact(Mock(), "inference", NEXT)
+
+    def test_wrong_component_diagnostic(self):
+        with patch.object(images.artifacts, "read", side_effect=core_build.BuildError(
+                "Artifact receipt component or image differs")):
+            with self.assertRaisesRegex(HostError, "Artifact receipt component or image differs: inference"):
+                images.review_artifact(Mock(), "inference", NEXT)
+
+    def test_untrusted_error_text_not_exposed(self):
+        with patch.object(images.artifacts, "read", side_effect=core_build.BuildError("private detail")):
+            with self.assertRaises(HostError) as ctx:
+                images.review_artifact(Mock(), "inference", NEXT)
+            self.assertEqual(str(ctx.exception), "Local build receipt validation failed: inference")
 
 
 if __name__ == "__main__":
