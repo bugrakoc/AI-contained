@@ -1,6 +1,6 @@
 # M3 simplification — approved scope and S1 implementation plan
 
-Status: S0 scope approved; S1 accepted 2026-12-09 at 7ad238aa. S2 accepted 2026-12-09 within qualified scope; [qualification and remaining limits](M3-S2-qualification.md). S3 authorization pending. Review baseline: [e1372f77](https://github.com/bugrakoc/AI-contained/commit/e1372f77c2f21ce15d603e97b74f847051357c66). Maintainer confirms in-flight M3.6 Execution qualification complete; A06–A09 and release gates remain open.
+Status: S0 scope approved; S1 accepted 2026-12-09 at 7ad238aa. S2 accepted 2026-12-09 within qualified scope; [qualification and remaining limits](M3-S2-qualification.md). S3 authorized 2026-12-09; S3.1 targeted qualification passed, S3.2 pending. Review baseline: [e1372f77](https://github.com/bugrakoc/AI-contained/commit/e1372f77c2f21ce15d603e97b74f847051357c66). Maintainer confirms in-flight M3.6 Execution qualification complete; A06–A09 and release gates remain open.
 
 ## Approved scope
 
@@ -77,3 +77,5 @@ S1 was subsequently accepted and S2 authorized. S2 tested lifecycle scope passed
 ## S3 authorization — 2026-12-09
 
 Maintainer approved the revised subtractive S3 plan, superseding the earlier five-checkpoint proposal. See [M3-S3](M3-S3.md). No managed acquisition cache, package lifecycle or image-removal interface. S3.1 standard provisioning, S3.2 image customization, S3.3 qualification. Main, physical NVIDIA deployment, S4 and S5 remain out of scope.
+
+S3.1 targeted standard provisioning qualification passed at 576e2c8f on disposable Fedora CPU accounts; see [native evidence and limits](M3-S3.md#s31-qualification--2026-12-09). S3 remains in development; customization and integrated qualification remain outstanding.
