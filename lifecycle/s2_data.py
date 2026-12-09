@@ -403,6 +403,6 @@ def backup_choices(host):
             rows.append({"backup":path.name,"created":meta.stat().st_mtime,
                          "keys":sorted(keys),"bytes":size,"models_included":saved["models_included"],
                          "integrity":"not yet verified"})
-        except (OSError, ValueError, TypeError, KeyError):
+        except (HostError, OSError, ValueError, TypeError, KeyError):
             continue
     return sorted(rows,key=lambda row:(row["created"],row["backup"]),reverse=True)
