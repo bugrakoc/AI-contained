@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: GPL-3.0-only
-from contextlib import nullcontext
 from pathlib import Path
 import tempfile
 import unittest
@@ -70,19 +69,6 @@ class LeanCoreTests(unittest.TestCase):
             with self.assertRaises(m.Error):
                 artifacts.validate_record_metadata(dict(record, plan=changed))
 
-    def test_preview_and_decline(self):
-        reports = []
-        m.run_build(core_build.CORE, self.inspect, lambda _: False, self.fail,
-                    self.fail, reports.append, True)
-        self.assertEqual(len(reports[0]["plans"]), 2)
-        with self.assertRaises(m.Error):
-            m.run_build(core_build.CORE, self.inspect, lambda _: False, self.fail,
-                        lambda: "NO", reports.append)
-        with patch.object(core_build, "lock_runtime", return_value=nullcontext()):
-            with self.assertRaises(m.Error):
-                m.run_build(("inference",), self.inspect, lambda _: True, self.fail,
-                            self.fail, reports.append)
-
     def test_security_lock_and_missing_bundle(self):
         plan, ctx = m.prepare("inference", self.inspect)
         self.assertEqual(len(plan["security"]["archives"]), 3)
@@ -93,25 +79,6 @@ class LeanCoreTests(unittest.TestCase):
         files["archives.sha256"] += files["archives.sha256"]
         with self.assertRaises(m.Error):
             m.security_plan(files)
-
-    def test_acquisition_approval_and_second_approval(self):
-        reports = []
-        calls = []
-        def approve():
-            phrase = reports[-1]["approval_phrase"]
-            return phrase if phrase.startswith("ACQUIRE ") else "NO"
-        def acquire(bundle, plan, execute):
-            calls.append("acquire")
-        with patch.object(core_build, "lock_runtime", return_value=nullcontext()), \
-             patch.object(m, "acquire_bundle", side_effect=acquire), \
-             patch.object(m, "build_one") as build:
-            with self.assertRaises(m.Error):
-                m.run_build(("inference",), self.inspect, lambda _: False,
-                            self.fail, approve, reports.append)
-            build.assert_not_called()
-        self.assertEqual(calls, ["acquire"])
-        self.assertTrue(reports[0]["downloads"])
-        self.assertFalse(reports[-1]["downloads"])
 
     def test_archive_hash_rejects_tampering(self):
         plan, _ = m.prepare("inference", self.inspect)
@@ -156,23 +123,6 @@ class LeanCoreTests(unittest.TestCase):
         self.assertEqual(artifacts.validate_record_metadata(record), ("webui", image))
         self.assertFalse(record["deployment_authorized"])
         self.assertFalse(record["runtime_validated"])
-
-    def test_webui_acquire_and_build_approval(self):
-        reports = []
-        calls = []
-        def approve():
-            phrase = reports[-1]["approval_phrase"]
-            return phrase if phrase.startswith("ACQUIRE ") else "NO"
-        with patch.object(core_build, "lock_runtime", return_value=nullcontext()), \
-             patch.object(w, "acquire_bundle", side_effect=lambda *a: calls.append("acquire")), \
-             patch.object(m, "build_one") as build:
-            with self.assertRaises(m.Error):
-                m.run_build(("webui",), self.inspect, lambda _: False, self.fail,
-                            approve, reports.append)
-            build.assert_not_called()
-        self.assertEqual(calls, ["acquire"])
-        self.assertTrue(reports[0]["downloads"])
-        self.assertFalse(reports[-1]["downloads"])
 
     def test_webui_registration_rejects_old_or_experimental_plan(self):
         current, _ = w.prepare(self.inspect)

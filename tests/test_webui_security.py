@@ -1,25 +1,18 @@
 # SPDX-License-Identifier: GPL-3.0-only
-import importlib.util
-from pathlib import Path
 import unittest
-from lifecycle import artifacts, core_build, preview
-
-spec = importlib.util.spec_from_file_location("webui_security",
-    Path(__file__).resolve().parents[1]/"scripts/release-ci-webui-security.py")
-m = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(m)
+from lifecycle import core_build, webui_core_build as m
 
 
-class WebUISecurityExperimentTests(unittest.TestCase):
+class WebUISecurityTests(unittest.TestCase):
     def inspect(self, ref):
         self.assertIn(ref, (core_build.PINS["webui"], "a"*64))
         return {"id":"a"*64, "os":"linux", "arch":"amd64",
                 "repo_digests":[core_build.PINS["webui"]]}
 
-    def test_plan_is_experimental_and_preserves_upstream(self):
-        plan, context, files = m.prepare(self.inspect)
-        self.assertEqual((plan, context, files), m.prepare(self.inspect))
-        self.assertTrue(plan["experimental"])
+    def test_standard_plan_preserves_upstream(self):
+        plan, context = m.prepare(self.inspect)
+        self.assertEqual((plan, context), m.prepare(self.inspect))
+        self.assertNotIn("experimental", plan)
         self.assertEqual(plan["base"]["reference"], core_build.PINS["webui"])
         self.assertEqual(set(plan["security"]["packages"]), set(m.NAMES))
         self.assertEqual(len(plan["security"]["archives"]), 4)
@@ -34,14 +27,14 @@ class WebUISecurityExperimentTests(unittest.TestCase):
         self.assertNotEqual(plan["plan_sha256"], core_build.prepare("webui",self.inspect)[0]["plan_sha256"])
 
     def test_lock_rejects_duplicate_and_missing_package(self):
-        _, _, files = m.prepare(self.inspect)
+        files = m.security_inputs()
         lock = files["archives.sha256"]
         for bad in (lock+lock, b"\n".join(lock.splitlines()[:-1])+b"\n"):
             with self.assertRaises(m.ERROR):
                 m.security_plan(dict(files, **{"archives.sha256":bad}))
 
     def test_python_lock_and_inventory(self):
-        _, _, files = m.prepare(self.inspect)
+        files = m.security_inputs()
         raw = files["python-requirements.txt"]
         review = m.python_security.plan(raw)
         for bad in (raw+raw, raw.replace(b"1.9.1",b"1.9.2"), b"\n".join(raw.splitlines()[:-1])+b"\n"):
@@ -58,7 +51,8 @@ class WebUISecurityExperimentTests(unittest.TestCase):
                 m.python_security.check_delta(before, bad, review)
 
     def test_pyav_compatibility_pin_preserved(self):
-        plan, _, files = m.prepare(self.inspect)
+        plan, _ = m.prepare(self.inspect)
+        files = m.security_inputs()
         review = plan["python_security"]
         self.assertNotIn("av", review["new"])
         self.assertNotIn("av", review["old"])
@@ -75,7 +69,7 @@ class WebUISecurityExperimentTests(unittest.TestCase):
             m.python_security.check_delta(before, dict(after, av="19.0.2"), review)
 
     def test_spacy_model_source_and_hash(self):
-        _, _, files = m.prepare(self.inspect)
+        files = m.security_inputs()
         raw = files["python-requirements.txt"]
         review = m.python_security.plan(raw)
         self.assertIsNone(review["old"]["en-core-web-sm"])
