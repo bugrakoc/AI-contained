@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Scoped local host operations for S1; no historical deployment state."""
+"""Scoped local host operations; no historical deployment state."""
 import json
 import os
 from pathlib import Path
@@ -72,6 +72,38 @@ def write_new(path, data, mode=0o600):
         sync_directory(path.parent)
     finally:
         os.unlink(temporary)
+
+
+def replace_owned(path, before, after, *, mode=0o600):
+    """Replace one reviewed private file; caller holds lock and startup fence."""
+    path = Path(path)
+    if owned_bytes(path, private=True) != before:
+        raise HostError("Managed file changed before replacement")
+    if stat.S_IMODE(path.stat().st_mode) != mode:
+        raise HostError("Unexpected managed file mode")
+    fd, temporary = tempfile.mkstemp(prefix=".ai-contained-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            os.fchmod(stream.fileno(), mode)
+            stream.write(after)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if owned_bytes(path, private=True) != before or stat.S_IMODE(path.stat().st_mode) != mode:
+            raise HostError("Managed file changed during replacement")
+        os.replace(temporary, path)
+        sync_directory(path.parent)
+    finally:
+        if os.path.lexists(temporary):
+            os.unlink(temporary)
+
+
+def remove_owned(path, before, *, mode=0o600):
+    """Remove exactly one reviewed private file, never a directory or volume."""
+    path = Path(path)
+    if owned_bytes(path, private=True) != before or stat.S_IMODE(path.stat().st_mode) != mode:
+        raise HostError("Managed file changed before removal")
+    path.unlink()
+    sync_directory(path.parent)
 
 
 def sync_directory(path):
@@ -252,6 +284,8 @@ class Host:
         return c.validate(decode(owned_bytes(self.manifest, private=True)))
 
     def verify_sources(self, value):
+        if value.get("state", "installed") != "installed":
+            raise HostError("Installation detached; runtime operations refused")
         files = c.render(value, self.config)
         expected = {rel for rel in files if rel.startswith(("containers/systemd/", "systemd/user/"))}
         if self.project_sources() != expected:
@@ -302,7 +336,10 @@ class Host:
         return files
 
     def volume(self, value, key):
-        name = value["volumes"][key]
+        dormant = key == "workspace" and key not in value["volumes"]
+        name = value.get("retained_workspace") if dormant else value["volumes"][key]
+        if not name:
+            raise HostError("Volume mapping absent: " + key)
         def prop(field):
             return self.podman("volume", "inspect", "--format", "{{"+field+"}}", name)
         if (prop(".Driver") != "local" or json.loads(prop("json .Options")) not in ({}, None)
@@ -316,13 +353,15 @@ class Host:
         for source in (name, str(path)):
             users = set(self.podman("ps", "--all", "--filter", "volume="+source,
                                     "--format", "{{.Names}}").splitlines())
-            if users - {c.PREFIX+component}:
+            if users - (set() if dormant else {c.PREFIX+component}):
                 raise HostError("Unexpected volume consumer: " + key)
         return path
 
     def resources(self, value):
         for key in value["volumes"]:
             self.volume(value, key)
+        if value.get("retained_workspace") is not None:
+            self.volume(value, "workspace")
         names = self.names("secret")
         if not set(c.secret_names(value)) <= names:
             raise HostError("Required credential reference missing")
