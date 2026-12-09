@@ -215,6 +215,16 @@ def show(value, as_json, stream=None):
                 print("  " + key + ": " + old + " -> " + target, file=stream)
             print("  Original volumes retained; current images and credentials unchanged.", file=stream)
         print("  No downloads or persistent-data deletion.", file=stream)
+    elif value.get("operation") in ("update", "rollback-image") and "desired" in value:
+        component = value["component"]
+        print(value["operation"].upper() + " " + component, file=stream)
+        print("  Current:  " + value["configuration"]["images"][component], file=stream)
+        print("  Selected: " + value["desired"]["images"][component], file=stream)
+        print("  Selected build plan: " + value["selected_build_plan"], file=stream)
+        print("  Verified backup before switch: " + value["backup"]["backup"], file=stream)
+        print("  Full stack will stop; restart if previously running.", file=stream)
+        print("  Image rollback does not undo application data migrations.", file=stream)
+        print("  Current data, volumes and images retained; no downloads.", file=stream)
     elif "configuration" in value:
         cfg=value["configuration"]
         print(value["operation"].upper(), cfg["profile"], cfg["mode"], file=stream)
@@ -264,6 +274,12 @@ def parser():
     restore = sub.add_parser("restore")
     restore.add_argument("backup")
     restore.add_argument("--apply", action="store_true")
+    for operation in ("update", "rollback-image"):
+        cmd = sub.add_parser(operation)
+        cmd.add_argument("component", choices=tuple(c.MOUNTS))
+        if operation == "update":
+            cmd.add_argument("--image", required=True)
+        cmd.add_argument("--apply", action="store_true")
     sub.add_parser("status")
     sub.add_parser("doctor")
     return p
@@ -286,6 +302,14 @@ def main(argv=None, *, host=None):
             show(plan, args.json, sys.stderr if args.apply and args.json else None)
             if args.apply:
                 show(apply(host, plan, confirm), args.json)
+            return 0
+        if args.operation in ("update", "rollback-image"):
+            from lifecycle import s2_data as data, s2_images as images
+            plan = images.image_plan(host, args.operation, args.component,
+                                     getattr(args, "image", None), "s2-backup-"+data.new_token())
+            show(plan, args.json, sys.stderr if args.apply and args.json else None)
+            if args.apply:
+                show(images.apply_image(host, plan, confirm), args.json)
             return 0
         if args.operation=="install":
             profile="core" if args.without_execution else "local"
