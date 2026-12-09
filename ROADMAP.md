@@ -36,7 +36,7 @@ The [approved simplification specification](docs/M3-simplification.md) supersede
 | M3-S0 | Review and scope decisions | Approved 2026-12-08 |
 | M3-S1 | Unified install, status, start/stop, repair, optional Execution | Accepted 2026-12-09; [evidence and outstanding checks](docs/M3-S1-qualification.md); [final CI passed](https://github.com/bugrakoc/AI-contained/actions/runs/48175043682) |
 | M3-S2 | Backup, restore, update, rollback, data-preserving uninstall, add/remove Execution | Accepted 2026-12-09 within qualified scope; [qualification](docs/M3-S2-qualification.md); [implementation and limits](docs/M3-S2.md) |
-| M3-S3 | Software provisioning and temporary cache simplification | Authorized; [subtractive plan](docs/M3-S3.md), S3.1 targeted qualification passed; S3.2 in development |
+| M3-S3 | Software provisioning and temporary cache simplification | Authorized; [subtractive plan](docs/M3-S3.md), S3.1 and S3.2 targeted qualification passed; S3.3 integrated qualification in progress |
 | M3-S4 | Delete retired machinery; consolidate CLI, tests, docs | Planned |
 | M3-S5 | Disposable qualification and separately approved existing-deployment normalization | Planned |
 
