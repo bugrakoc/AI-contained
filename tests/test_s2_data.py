@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 
 from lifecycle import config as c, core_build, s2_data as d
 from lifecycle import migration_archive as archive
-from lifecycle.host import HostError, MANIFEST, encode, write_new, replace_owned, scope
+from lifecycle.host import HostError, MANIFEST, decode, encode, write_new, replace_owned, scope
 from lifecycle.s1 import parser
 
 TOKEN = "a"*16
@@ -137,6 +137,31 @@ class RecoveryTests(unittest.TestCase):
         with self.assertRaises(HostError):
             d.backup_path(self.host, "../other")
 
+    def test_successful_restore_extracts_fresh_data(self):
+        self.fixture_backup()
+        plan = d.restore_plan(self.host, NAME, TOKEN)
+        self.host.podman.side_effect = lambda *a, **kw: (
+            str(self.root) if a[0] == "info" else "0 1000 1")
+        def create(value, key):
+            path = self.root/plan["targets"][key]
+            path.mkdir()
+            return path
+        def extract(host, action, path, tar, receipt):
+            self.assertEqual(action, "restore")
+            archive.restore_empty(path, tar, receipt)
+            return {"inventory_sha256": receipt["inventory_sha256"]}
+        self.host.create_volume.side_effect = create
+        with patch.object(d, "freeze"), patch.object(d, "quiescent"), patch.object(d, "capacity"), \
+                patch.object(d, "worker", side_effect=extract), \
+                patch.object(d, "publish_mapping") as publish:
+            result = d.apply_restore(self.host, plan, lambda _: True, lock=nullcontext)
+        self.assertEqual(result["state"], "stopped")
+        self.assertEqual(result["original_volumes"], self.value["volumes"])
+        self.assertEqual(result["restored_volumes"], plan["targets"])
+        for name in plan["targets"].values():
+            self.assertEqual((self.root/name/"proof").read_text(), "backup proof")
+        publish.assert_called_once_with(self.host, self.value, plan["desired"])
+
     def test_failed_archive_cannot_publish_mapping(self):
         self.fixture_backup()
         plan = d.restore_plan(self.host, NAME, TOKEN)
@@ -154,6 +179,7 @@ class RecoveryTests(unittest.TestCase):
         for rel, text in c.render(self.value, self.host.config).items():
             write_new(self.host.config/rel, text.encode(), 0o700 if rel.endswith(".sh") else 0o600)
         write_new(self.host.manifest, encode(self.value))
+        self.host.read.side_effect = lambda: decode(self.host.manifest.read_bytes())
         after = c.upgrade(self.value)
         after["volumes"]["ui"] = "ai-contained-fresh-ui"
         after["volumes"]["ollama-state"] = "ai-contained-fresh-ollama-state"
