@@ -204,13 +204,14 @@ def dispose(host, stage, original, before, pending, plans, prepared, build, coun
 
 
 def provision(host, components, *, apply, ask, show, exists=image_exists,
-              lock=core_build.lock_runtime, staging=temporary_root):
+              lock=core_build.lock_runtime, staging=temporary_root, preferred=None):
     host.host_check()
     inspect = lambda ref: core_build.image_info(host.podman, ref)
     def selection():
         records = {c: record for c in components
                    if (record := artifacts.eligible(host.data, c, host.podman, exists,
-                                                   artifacts.standard_matches)) is not None}
+                                                   artifacts.standard_matches,
+                                                   preferred=(preferred or {}).get(c))) is not None}
         pending = tuple(c for c in components if c not in records)
         plan = inspect_base_plan(pending, inspect, exists)
         plan["components"] = list(components)

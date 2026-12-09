@@ -63,18 +63,31 @@ def review_artifact(host, component, image):
 def image_plan(host, operation, component, image, backup):
     host.host_check()
     before = host.read()
-    after = selection(before, operation, component, image)
+    multiple = isinstance(component, tuple)
+    if multiple:
+        if (operation != "update" or not component or len(set(component)) != len(component)
+                or not isinstance(image, dict) or set(image) != set(component)):
+            raise HostError("Invalid coordinated update selection")
+        after = before
+        for key in component:
+            after = selection(after, operation, key, image[key])
+    else:
+        after = selection(before, operation, component, image)
     # Require both current and proposed immutable images locally. Do not
     # implicitly repair a missing active image or replace a rollback artifact.
     host.images(before)
     try:
         host.images(after)
     except (HostError, core_build.BuildError):
-        raise HostError("Proposed local image could not be verified for " + component
+        raise HostError("Proposed local image could not be verified for " + (", ".join(component) if multiple else component)
                         + "; check immutable image ID and platform") from None
     host.hardware(before["mode"])
-    current = review_artifact(host, component, before["images"][component])
-    chosen = review_artifact(host, component, after["images"][component])
+    def evidence(value):
+        if multiple:
+            return {k: review_artifact(host, k, value["images"][k]) for k in component}
+        return review_artifact(host, component, value["images"][component])
+    current = evidence(before)
+    chosen = evidence(after)
     recovery = data.backup_plan(host, backup, False)
     if recovery["configuration"] != before:
         raise HostError("Configuration changed during image review")
@@ -106,10 +119,12 @@ def apply_image(host, reviewed, ask, *, lock=core_build.lock_runtime):
             data.quiescent(host, before)
             host.images(before)
             host.images(after)
-            if (review_artifact(host, component, before["images"][component])
-                    != reviewed["current_build_plan"] or
-                    review_artifact(host, component, after["images"][component])
-                    != reviewed["selected_build_plan"]):
+            def evidence(value):
+                if isinstance(component, tuple):
+                    return {k: review_artifact(host, k, value["images"][k]) for k in component}
+                return review_artifact(host, component, value["images"][component])
+            if (evidence(before) != reviewed["current_build_plan"] or
+                    evidence(after) != reviewed["selected_build_plan"]):
                 raise HostError("Image evidence changed during backup")
             data.publish_same_profile(host, before, after)
             published = True
@@ -131,7 +146,9 @@ def apply_image(host, reviewed, ask, *, lock=core_build.lock_runtime):
             print("Image maintenance failed; inspect deployment state and backup "+backup+
                   ". No persistent data or images deleted.", file=sys.stderr)
             raise
+    multiple = isinstance(component, tuple)
     return {"outcome": "passed", "operation": operation, "component": component,
-            "image": after["images"][component], "previous": after["previous"][component],
+            "image": ({k:after["images"][k] for k in component} if multiple else after["images"][component]),
+            "previous": ({k:after["previous"][k] for k in component} if multiple else after["previous"][component]),
             "backup": backup, "state": state, "runtime_validated": state == "running",
             "persistent_data_deleted": False, "downloads": False}

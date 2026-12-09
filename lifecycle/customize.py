@@ -309,7 +309,8 @@ def smoke(image, rows, execute):
 
 
 def customize(host, image, specs, *, apt_specs=(), apply, ask, show, exists=provision.image_exists,
-              lock=core_build.lock_runtime, staging=provision.temporary_root):
+              lock=core_build.lock_runtime, staging=provision.temporary_root,
+              preferred=None, expected_locks=None):
     host.host_check()
     requested = ({"apt":apt_request(apt_specs),**({"python":request(specs)} if specs else {})}
                  if apt_specs else request(specs))
@@ -329,11 +330,12 @@ def customize(host, image, specs, *, apt_specs=(), apply, ask, show, exists=prov
                 if {r["name"] for r in req["packages"]} != {r["name"] for r in old[kind]["packages"]}:
                     return False
                 package_review.review_lock(locks[kind], req)
-            return True
+            return expected_locks is None or locks == expected_locks
         except (ValueError, TypeError, KeyError):
             return False
     def find():
-        return artifacts.eligible(host.data, "execution", host.podman, exists, matches)
+        return artifacts.eligible(host.data, "execution", host.podman, exists, matches,
+                                  preferred=preferred)
     reused = find()
     inputs = source_inputs(requested)
     context_data = context_files(requested)
@@ -393,6 +395,8 @@ def customize(host, image, specs, *, apt_specs=(), apply, ask, show, exists=prov
                                         execute,ask,show,check_inputs)
             if "python" in kinds:
                 locks["python"]=acquire(bundle,base,kinds["python"],execute)
+            if expected_locks is not None and locks != expected_locks:
+                raise Error("Resolved packages differ from retained exact customization; explicitly customize instead")
             rows=locks["python"] if "ecosystem" in requested else locks
             plan = plan_for(base,requested,rows,inputs)
             validate_plan(plan)

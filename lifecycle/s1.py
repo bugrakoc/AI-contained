@@ -300,15 +300,15 @@ def parser():
     restore.add_argument("--apply", action="store_true")
     for operation in ("update", "rollback-image"):
         cmd = sub.add_parser(operation)
-        cmd.add_argument("component", choices=tuple(c.MOUNTS))
+        cmd.add_argument("component", nargs="?" if operation=="update" else None, choices=tuple(c.MOUNTS))
         if operation == "update":
-            cmd.add_argument("--image", required=True)
+            cmd.add_argument("--image")
         cmd.add_argument("--apply", action="store_true")
     for operation in ("add", "remove"):
         cmd = sub.add_parser(operation)
         cmd.add_argument("component", choices=("execution",))
         if operation == "add":
-            cmd.add_argument("--image", required=True)
+            cmd.add_argument("--image")
         cmd.add_argument("--apply", action="store_true")
     for operation in ("uninstall", "reinstall"):
         cmd = sub.add_parser(operation)
@@ -320,6 +320,11 @@ def parser():
     provision.add_argument("--python", action="append", default=[])
     provision.add_argument("--apt", action="append", default=[])
     provision.add_argument("--apply", action="store_true")
+    custom = sub.add_parser("customize")
+    custom.add_argument("component", choices=("execution",))
+    custom.add_argument("--apt", action="append", default=[])
+    custom.add_argument("--python", action="append", default=[])
+    custom.add_argument("--apply", action="store_true")
     sub.add_parser("artifacts")
     sub.add_parser("status")
     sub.add_parser("doctor")
@@ -331,6 +336,18 @@ def main(argv=None, *, host=None):
     host=Host() if host is None else host
     try:
         host.host_check()
+        integrated = (args.operation == "customize" or
+                      (args.operation in ("update","add") and args.image is None) or
+                      (args.operation == "install" and not any(getattr(args,k+"_image") for k in c.MOUNTS)))
+        if integrated:
+            from lifecycle import operations
+            result = operations.run(host,args.operation,component=getattr(args,"component",None),
+                mode=getattr(args,"mode","cpu"),without_execution=getattr(args,"without_execution",False),
+                apt=getattr(args,"apt",()),python=getattr(args,"python",()),apply=args.apply,
+                ask=confirm,show=lambda v: show(v,args.json,sys.stderr if args.apply else None))
+            if args.apply or result.get("outcome"):
+                show(result,args.json)
+            return 0
         if args.operation == "provision":
             from lifecycle import provision
             components = provision.select(args.component, args.without_execution)
