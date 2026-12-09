@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Current Core build entry point; preserve historical core_build evidence."""
 from pathlib import Path
-import tempfile
 import re
 
 from lifecycle import core_build as legacy, preview, execution_build, webui_core_build
@@ -143,53 +142,3 @@ def prepare(component, inspect):
     plan["candidate"] = "localhost/ai-contained-inference:m3-" + legacy.canonical(plan)[:24]
     plan["plan_sha256"] = legacy.canonical(plan)
     return plan, context
-
-
-def verify_plan(plan, component, inspect):
-    current, context = prepare(component, inspect)
-    if current != plan:
-        raise Error("Build inputs changed; review a new plan")
-    return context
-
-
-def build_one(plan, context, inspect, exists, execute, *, bundle=None):
-    if plan["component"] == "webui":
-        return webui_core_build.build_one(plan, context, inspect, exists, execute, bundle=bundle)
-    if plan["component"] != "inference":
-        raise Error("Unsupported Core component")
-    if verify_plan(plan, "inference", inspect) != context:
-        raise Error("Staged context differs from approved plan")
-    if exists(plan["candidate"]):
-        raise Error("Candidate tag already exists; refusing overwrite")
-    if bundle is None:
-        raise Error("Verified Inference security bundle required")
-    verify_bundle(bundle, plan)
-    with tempfile.TemporaryDirectory(prefix="ai-contained-lean-build-") as directory:
-        root = Path(directory)
-        stage = root / "context"
-        stage.mkdir(mode=0o700)
-        if set(context) != {"Containerfile", *legacy.INPUTS["inference"]}:
-            raise Error("Unexpected staged files")
-        for name, data in context.items():
-            (stage / name).write_bytes(data)
-        iid = root / "image-id"
-        execute("build", "--pull=never", "--network=none", "--http-proxy=false",
-                "--no-cache", "--layers=false", "--rm=true", "--force-rm=true",
-                "--platform", "linux/amd64", "--iidfile", str(iid),
-                "--build-arg", "BASE_IMAGE=" + plan["base"]["id"],
-                "--build-arg", "OLLAMA_IMAGE=" + plan["ollama_source"]["id"],
-                "--volume", str(bundle) + ":/bundle:ro,Z",
-                "--label", "io.ai-contained.component=inference",
-                "--label", "io.ai-contained.build-plan=" + plan["plan_sha256"],
-                "--tag", plan["candidate"], "--file", str(stage / "Containerfile"), str(stage))
-        image = preview.normalize_id(iid.read_text().strip())
-        found = inspect(plan["candidate"])
-        if ((preview.normalize_id(found["id"]), found["os"], found["arch"]) !=
-                (image, "linux", "amd64") or inspect(image) != found):
-            raise Error("Build output identity mismatch")
-        verify_plan(plan, "inference", inspect)
-        verify_bundle(bundle, plan)
-    return {"schema": 1, "kind": "local-controlled-build-record", "plan": plan,
-            "output_image_id": image, "platform": "linux/amd64",
-            "runtime_validated": False, "independent_attestation": False,
-            "deployment_authorized": False}

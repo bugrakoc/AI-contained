@@ -18,11 +18,27 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(len(c.secret_names(value)), 4)
         self.assertEqual(len(c.service_names(value)), 4)
         self.assertIn("AddDevice=nvidia.com/gpu=all", files[c.container_path("inference")])
+        for component in IMAGES:
+            text=files[c.container_path(component)]
+            for line in ("Image="+IMAGES[component],"Pull=never","ReadOnly=true",
+                         "DropCapability=all","NoNewPrivileges=true"):
+                self.assertIn(line+"\n",text)
+        inference=files[c.container_path("inference")]
+        webui=files[c.container_path("webui")]
+        self.assertIn(":/models:ro",inference)
+        self.assertIn("PublishPort=127.0.0.1:18080:8080",webui)
+        self.assertIn(":/ipc:ro,z",webui)
+        self.assertNotIn("AddDevice=",webui)
+        for line in ("Internal=true","DisableDNS=true","IPv6=false"):
+            self.assertIn(line+"\n",files[c.NETWORK])
         execution = files[c.container_path("execution")]
         for line in ("Network=none", "ReadOnly=true", "DropCapability=all",
                      "NoNewPrivileges=true", "Pull=never", "SuccessExitStatus=143",
                      "Volume=ai-contained-workspace:/home/user/workspace:Z,U,nocopy"):
             self.assertIn(line+"\n", execution)
+        self.assertIn(":/ipc:rw,z",execution)
+        self.assertNotIn("AddDevice=",execution)
+        self.assertIn('name=ai-contained-execution',files[c.HELPER])
         self.assertIn("OPEN_TERMINAL_API_KEY", files[c.container_path("webui")])
         self.assertNotIn("AI_CONTAINED_EXECUTION=disabled", str(files))
 

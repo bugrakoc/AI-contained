@@ -15,15 +15,6 @@ PORT = 18080
 GENERATOR = "/usr/lib/systemd/system-generators/podman-system-generator"
 SERVICE_NAMES = tuple("ai-contained-" + c + ".service" for c in preview.COMPONENTS) + (
     "ai-contained-network.service", "ai-contained-ipc.service", "ai-contained.target")
-# These identify the historical operator-tested artifacts only. Do not treat
-# a local tag, image label or self-generated inventory as independent provenance.
-LEGACY_IDS = {
-    "inference": "9ce2de892423355d8c7882a42a4965688d8de5ea7ce82740a77a86049b6c076e",
-    "webui": "f33f745a10b345b30a3b95cd8ea7c79e01fccae4c6395c18a79640c93cdbbb3f",
-    "execution": "77505c6ad83a25c1d47a2397d81279890c7a49fb5d3f29c4abed0b11932684de",
-}
-
-
 class CheckError(ValueError):
     pass
 
@@ -68,13 +59,6 @@ def podman_conflicts(raw):
         if prefix.version == 4 and prefix.overlaps(SUBNET):
             overlaps += 1
     return overlaps
-
-
-def image_evidence(images):
-    matched = {c: images[c]["id"] == LEGACY_IDS[c] for c in preview.COMPONENTS}
-    return {"legacy_r2_identity_matches": matched, "all_match": all(matched.values()),
-            "provenance_verified": False,
-            "note": "Historical M2 evidence is not portable build provenance."}
 
 
 def hardware(query, mode):

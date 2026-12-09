@@ -82,9 +82,23 @@ class ProvisionTests(unittest.TestCase):
         execute = Mock()
         with patch.object(p.execution,"prepare",return_value=({}, {}, {})):
             with self.assertRaisesRegex(HostError,"changed"):
-                p.build_execution(Path("/unused"),Path("/unused"),{},
-                                  ({"x":1},{},{}),Mock(),Mock(),execute)
+                p.build_standard(Path("/unused"),{"component":"execution"},
+                                 ({"x":1},{},{}),Mock(),Mock(),execute)
         execute.assert_not_called()
+
+    def test_failed_core_build_retains_context(self):
+        def inspect(ref):
+            if ref in (p.core.PYTHON,"a"*64):
+                return {"id":"a"*64,"os":"linux","arch":"amd64","repo_digests":[p.core.PYTHON]}
+            return {"id":"b"*64,"os":"linux","arch":"amd64","repo_digests":[p.core.OLLAMA]}
+        prepared=p.prepare("inference",inspect)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(p.core,"verify_bundle"):
+            stage=Path(tmp)
+            (stage/"inference").mkdir()
+            with self.assertRaisesRegex(HostError,"failed"):
+                p.build_standard(stage,prepared[0],prepared,inspect,lambda _:False,
+                                 Mock(side_effect=HostError("build failed")))
+            self.assertTrue((stage/"inference-context"/"Containerfile").is_file())
 
     def test_reuse_requires_exact_receipt(self):
         host = Mock()

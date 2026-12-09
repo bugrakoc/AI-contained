@@ -5,10 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import re
 import stat
-import subprocess
-import tempfile
 
 from lifecycle import preview
 
@@ -89,19 +86,6 @@ def prepare(component, inspect):
     return body, context
 
 
-def verify_plan(plan, component, inspect):
-    current, context = prepare(component, inspect)
-    if current != plan:
-        raise BuildError("Build inputs changed; review a new plan")
-    return context
-
-
-def authorize(plans, answer):
-    expected = "BUILD " + canonical(plans)
-    if answer != expected:
-        raise BuildError("Build not authorized; no build performed")
-
-
 def image_info(query, ref):
     fields = query("image", "inspect", "--format",
                    "{{.Id}} {{.Os}} {{.Architecture}} {{json .RepoDigests}}", ref).split(None, 3)
@@ -109,44 +93,6 @@ def image_info(query, ref):
         raise BuildError("Unexpected image inspection output")
     return {"id": fields[0], "os": fields[1], "arch": fields[2],
             "repo_digests": json.loads(fields[3])}
-
-
-def build_one(plan, context, inspect, exists, execute):
-    if exists(plan["candidate"]):
-        raise BuildError("Candidate tag already exists; refusing overwrite")
-    if {name: preview.digest(data) for name, data in context.items()} != plan["context"]:
-        raise BuildError("Staged context differs from approved plan")
-    if local_base(plan["component"], inspect) != plan["base"]:
-        raise BuildError("Local base changed before build")
-    with tempfile.TemporaryDirectory(prefix="ai-contained-core-build-") as directory:
-        root = Path(directory)
-        stage = root / "context"
-        stage.mkdir(mode=0o700)
-        for name, data in context.items():
-            if name not in ("Containerfile", *INPUTS[plan["component"]]):
-                raise BuildError("Unexpected staged filename")
-            (stage / name).write_bytes(data)
-        iid = root / "image-id"
-        # The build context contains only approved files, not the repository,
-        # home directory, credentials, models or persistent workspace.
-        execute("build", "--pull=never", "--network=none", "--http-proxy=false",
-                "--no-cache", "--layers=false", "--rm=true", "--force-rm=true",
-                "--platform", "linux/amd64", "--iidfile", str(iid),
-                "--build-arg", "BASE_IMAGE=" + plan["base"]["id"],
-                "--label", "io.ai-contained.component=" + plan["component"],
-                "--label", "io.ai-contained.build-plan=" + plan["plan_sha256"],
-                "--tag", plan["candidate"], "--file", str(stage / "Containerfile"), str(stage))
-        result_id = preview.normalize_id(iid.read_text().strip())
-        found = inspect(plan["candidate"])
-        if (preview.normalize_id(found["id"]), found["os"], found["arch"]) != (
-                result_id, "linux", "amd64") or inspect(result_id) != found:
-            raise BuildError("Build output identity mismatch")
-        if local_base(plan["component"], inspect) != plan["base"]:
-            raise BuildError("Base identity changed during build")
-    return {"schema": 1, "kind": "local-controlled-build-record", "plan": plan,
-            "output_image_id": result_id, "platform": "linux/amd64",
-            "runtime_validated": False, "independent_attestation": False,
-            "deployment_authorized": False}
 
 
 def lock_runtime():
@@ -167,37 +113,3 @@ def lock_runtime():
     except BaseException:
         os.close(fd)
         raise
-
-
-def execute_podman(*args):
-    # No shell, no untrusted command parameters, no secret values in output.
-    # Stream only a generic error here; reviewed build diagnostics may be
-    # collected separately if needed. No automatic image or global pruning.
-    result = subprocess.run(("podman", "--remote=false", *args),
-                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL, check=False, timeout=1200)
-    if result.returncode:
-        raise BuildError("Offline Podman build failed; inspect owned candidate artifacts before retry")
-
-
-def run_build(components, inspect, exists, execute, read_answer, show, plan_only=False):
-    plans = [prepare(c, inspect)[0] for c in components]
-    if len({p["base"]["id"] for p in plans}) != len(plans):
-        raise BuildError("Core bases must be distinct")
-    for plan in plans:
-        if exists(plan["candidate"]):
-            raise BuildError("Candidate tag already exists: " + plan["candidate"])
-    report = {"plans": plans, "approval_phrase": "BUILD " + canonical(plans),
-              "no_downloads": True, "no_deployment_changes": True}
-    show(report)
-    if plan_only:
-        return
-    authorize(plans, read_answer())
-    # Lock and regenerate plans after human confirmation. No saved approval
-    # token, no blanket --yes and no noninteractive execution in this stage.
-    with lock_runtime():
-        contexts = [verify_plan(p, c, inspect) for p, c in zip(plans, components)]
-        if any(exists(p["candidate"]) for p in plans):
-            raise BuildError("Candidate tag collision after approval")
-        for plan, context in zip(plans, contexts):
-            show(build_one(plan, context, inspect, exists, execute))

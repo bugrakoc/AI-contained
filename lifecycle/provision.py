@@ -70,37 +70,61 @@ def acquire_execution(bundle, plan, files, execute):
     return execution.verify_bundle(bundle, files)
 
 
-def build_execution(stage, bundle, plan, prepared, inspect, exists, execute):
-    acquisition, files, context = prepared
-    if (execution.prepare(inspect) != prepared
-            or execution.installation_plan(acquisition, execution.verify_bundle(bundle, files)) != plan):
-        raise HostError("Execution build inputs changed")
+def verify_standard(stage, component, plan, prepared, inspect):
+    if prepare(component, inspect) != prepared:
+        raise HostError("Reviewed build inputs changed")
+    if component == "execution":
+        if execution.installation_plan(prepared[0], execution.verify_bundle(
+                stage/component, prepared[1])) != plan:
+            raise HostError("Execution bundle changed")
+    else:
+        if prepared[0] != plan:
+            raise HostError("Core build plan changed")
+        (core.verify_bundle if component == "inference" else webui.verify_bundle)(
+            stage/component, plan)
+
+
+def check_context(root, context):
+    execution.directory(root)
+    if ({p.name for p in root.iterdir()} != set(context)
+            or any(execution.regular(root/name, 1024**2) != data
+                   for name,data in context.items())):
+        raise Error("Build context changed")
+
+
+def build_standard(stage, plan, prepared, inspect, exists, execute):
+    component = plan["component"]
+    verify_standard(stage, component, plan, prepared, inspect)
     if exists(plan["candidate"]):
         raise HostError("Candidate already exists; no overwrite")
-    root = stage / "context"
+    acquisition, _, context = prepared
+    root = stage/(component+"-context")
     root.mkdir(mode=0o700)
-    for name, data in context.items():
-        (root / name).write_bytes(data)
-    iid = stage / "image-id"
-    execute("build", "--pull=never", "--network=none", "--http-proxy=false",
-            "--no-cache", "--layers=false", "--rm=true", "--force-rm=true",
-            "--platform", "linux/amd64", "--iidfile", str(iid),
-            "--build-arg", "BASE_IMAGE="+acquisition["base"]["id"],
-            "--volume", str(bundle)+":/bundle:ro,Z",
-            "--label", "io.ai-contained.component=execution",
-            "--label", "io.ai-contained.build-plan="+plan["plan_sha256"],
-            "--tag", plan["candidate"], "--file", str(root/"Containerfile"), str(root))
-    image = preview.normalize_id(execution.regular(iid, 256).decode().strip())
+    for name,data in context.items():
+        (root/name).write_bytes(data)
+    check_context(root, context)
+    iid = stage/(component+"-image-id")
+    args = ["--build-arg","BASE_IMAGE="+acquisition["base"]["id"]]
+    if component == "inference":
+        args += ["--build-arg","OLLAMA_IMAGE="+plan["ollama_source"]["id"]]
+    execute("build","--pull=never","--network=none","--http-proxy=false",
+            "--no-cache","--layers=false","--rm=true","--force-rm=true",
+            "--platform","linux/amd64","--iidfile",str(iid),*args,
+            "--volume",str(stage/component)+":/bundle:ro,Z",
+            "--label","io.ai-contained.component="+component,
+            "--label","io.ai-contained.build-plan="+plan["plan_sha256"],
+            "--tag",plan["candidate"],"--file",str(root/"Containerfile"),str(root))
+    image = preview.normalize_id(execution.regular(iid,256).decode().strip())
     found = inspect(plan["candidate"])
-    if ((preview.normalize_id(found["id"]), found["os"], found["arch"]) !=
-            (image, "linux", "amd64") or inspect(image) != found
-            or execution.prepare(inspect) != prepared
-            or execution.verify_bundle(bundle, files) != plan["bundle"]):
-        raise HostError("Execution image or build inputs changed")
-    return {"schema": 1, "kind": "local-controlled-build-record", "plan": plan,
-            "output_image_id": image, "platform": "linux/amd64",
-            "runtime_validated": False, "independent_attestation": False,
-            "deployment_authorized": False}
+    if ((preview.normalize_id(found["id"]),found["os"],found["arch"]) !=
+            (image,"linux","amd64") or inspect(image) != found):
+        raise HostError("Build output image identity differs")
+    verify_standard(stage,component,plan,prepared,inspect)
+    check_context(root,context)
+    return {"schema":1,"kind":"local-controlled-build-record","plan":plan,
+            "output_image_id":image,"platform":"linux/amd64",
+            "runtime_validated":False,"independent_attestation":False,
+            "deployment_authorized":False}
 
 
 def existing(host, plan, inspect, exists):
@@ -181,8 +205,8 @@ def dispose_stage(host, stage, original, before, expected, counter, verify):
 
 def dispose(host, stage, original, before, pending, plans, prepared, build, counter):
     expected = set(pending)
-    if "execution" in build:
-        expected |= {"context", "image-id"}
+    for c in build:
+        expected |= {c+"-context",c+"-image-id"}
     def verify():
         for c in pending:
             plan = plans[c]
@@ -191,15 +215,9 @@ def dispose(host, stage, original, before, pending, plans, prepared, build, coun
                     raise Error("Execution bundle changed")
             else:
                 (core.verify_bundle if c == "inference" else webui.verify_bundle)(stage/c, plan)
-        if "execution" in build:
-            context = prepared["execution"][2]
-            execution.directory(stage/"context")
-            if {x.name for x in (stage/"context").iterdir()} != set(context):
-                raise Error("Unexpected build context entries")
-            if any(execution.regular(stage/"context"/name, 1024**2) != data
-                   for name, data in context.items()):
-                raise Error("Build context changed")
-            execution.regular(stage/"image-id", 256)
+        for c in build:
+            check_context(stage/(c+"-context"),prepared[c][2])
+            execution.regular(stage/(c+"-image-id"),256)
     return dispose_stage(host, stage, original, before, expected, counter, verify)
 
 
@@ -303,12 +321,7 @@ def provision(host, components, *, apply, ask, show, exists=image_exists,
                     (core.verify_bundle if c == "inference" else webui.verify_bundle)(stage/c, plan)
             records = dict(reused)
             for c in build:
-                if c == "execution":
-                    record = build_execution(stage, stage/c, plans[c], prepared[c],
-                                             inspect, exists, execute)
-                else:
-                    record = core.build_one(plans[c], prepared[c][2], inspect, exists,
-                                            execute, bundle=stage/c)
+                record = build_standard(stage,plans[c],prepared[c],inspect,exists,execute)
                 artifacts.publish(record, host.podman, root=host.data)
                 records[c] = record
                 show({"operation": "built", "component": c,

@@ -20,14 +20,6 @@ class InstallChecksTests(unittest.TestCase):
         with self.assertRaises(m.CheckError):
             m.podman_conflicts('[{"subnet":"invalid"}]')
 
-    def test_evidence_is_not_provenance(self):
-        images = {c: {"id": i} for c, i in m.LEGACY_IDS.items()}
-        evidence = m.image_evidence(images)
-        self.assertTrue(evidence["all_match"])
-        self.assertFalse(evidence["provenance_verified"])
-        images["inference"]["id"] = "a"*64
-        self.assertFalse(m.image_evidence(images)["all_match"])
-
     def test_cpu_no_nvidia_queries(self):
         def fail(*args):
             self.fail("CPU must not query NVIDIA")

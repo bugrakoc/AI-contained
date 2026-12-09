@@ -3,7 +3,6 @@
 import importlib.util
 from pathlib import Path
 import re
-import tempfile
 
 from lifecycle import core_build, execution_build, preview
 
@@ -113,48 +112,3 @@ def acquire_bundle(bundle, plan, execute):
             plan["base"]["id"], "-c",
             "/bin/sh /bundle/acquire.sh && python -I /bundle/python-security.py acquire && chown -hR 0:0 /bundle")
     verify_bundle(bundle, plan)
-
-
-def verify_plan(plan, inspect):
-    current, context = prepare(inspect)
-    if current != plan:
-        raise ERROR("WebUI build inputs changed; review a new plan")
-    return context
-
-
-def build_one(plan, context, inspect, exists, execute, *, bundle=None):
-    if verify_plan(plan, inspect) != context:
-        raise ERROR("WebUI staged context differs from approved plan")
-    if exists(plan["candidate"]):
-        raise ERROR("Candidate tag already exists; refusing overwrite")
-    if bundle is None:
-        raise ERROR("Verified WebUI security bundle required")
-    verify_bundle(bundle, plan)
-    with tempfile.TemporaryDirectory(prefix="ai-contained-webui-build-") as directory:
-        root = Path(directory)
-        stage = root / "context"
-        stage.mkdir(mode=0o700)
-        if set(context) != {"Containerfile", *core_build.INPUTS["webui"]}:
-            raise ERROR("Unexpected staged WebUI files")
-        for name, data in context.items():
-            (stage / name).write_bytes(data)
-        iid = root / "image-id"
-        execute("build", "--pull=never", "--network=none", "--http-proxy=false",
-                "--no-cache", "--layers=false", "--rm=true", "--force-rm=true",
-                "--platform", "linux/amd64", "--iidfile", str(iid),
-                "--build-arg", "BASE_IMAGE="+plan["base"]["id"],
-                "--volume", str(bundle)+":/bundle:ro,Z",
-                "--label", "io.ai-contained.component=webui",
-                "--label", "io.ai-contained.build-plan="+plan["plan_sha256"],
-                "--tag", plan["candidate"], "--file", str(stage/"Containerfile"), str(stage))
-        image = preview.normalize_id(iid.read_text().strip())
-        found = inspect(plan["candidate"])
-        if ((preview.normalize_id(found["id"]), found["os"], found["arch"]) !=
-                (image, "linux", "amd64") or inspect(image) != found):
-            raise ERROR("WebUI build output identity mismatch")
-        verify_plan(plan, inspect)
-        verify_bundle(bundle, plan)
-    return {"schema": 1, "kind": "local-controlled-build-record", "plan": plan,
-            "output_image_id": image, "platform": "linux/amd64",
-            "runtime_validated": False, "independent_attestation": False,
-            "deployment_authorized": False}

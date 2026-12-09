@@ -172,7 +172,9 @@ def validate_record(record, podman):
     component, image = validate_record_metadata(record)
     digest = record["plan"]["plan_sha256"]
     info = core_build.image_info(podman, image)
-    labels = __import__("json").loads(podman("image", "inspect", "--format", "{{json .Labels}}", image))
+    labels = json.loads(podman("image", "inspect", "--format", "{{json .Labels}}", image))
+    if not isinstance(labels,dict):
+        raise Error("Missing local artifact build labels")
     if ((preview.normalize_id(info["id"]), info["os"], info["arch"]) != (image, "linux", "amd64")
             or labels.get("io.ai-contained.component") != component
             or labels.get("io.ai-contained.build-plan") != digest):
@@ -218,26 +220,6 @@ def read(root, image, component, podman):
         from lifecycle import customize
         customize.verify_image(root, record["plan"], image, podman)
     return record
-
-
-def list_records(root, podman):
-    directory = root / "artifacts"
-    if not os.path.lexists(directory):
-        return []
-    safe_dir(directory, private=True)
-    result = []
-    for path in sorted(directory.iterdir()):
-        if path.suffix != ".json" or not valid_digest(path.stem):
-            raise Error("Unexpected artifact record path")
-        record = read_receipt(path)
-        if record.get("output_image_id") != path.stem:
-            raise Error("Artifact receipt name differs")
-        component = record["plan"]["component"]
-        # Retired/missing images stay documented, not silently rediscovered.
-        result.append({"component": component, "image_id": path.stem,
-                       "build_plan": record["plan"]["plan_sha256"],
-                       "candidate": record["plan"]["candidate"]})
-    return result
 
 
 def material_plan(plan):
