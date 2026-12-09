@@ -453,7 +453,11 @@ class Host:
                 for component in value["images"]}
 
     def create_volume(self, value, key):
-        name = value["volumes"][key]
+        c.validate(value)
+        name = (value.get("retained_workspace") if key == "workspace"
+                and key not in value["volumes"] else value["volumes"][key])
+        if not name:
+            raise HostError("Volume mapping absent: " + key)
         if name in self.names("volume"):
             raise HostError("Volume appeared after approval")
         if self.podman("volume", "create", "--label", LABEL+"="+value["identity"], name) != name:
