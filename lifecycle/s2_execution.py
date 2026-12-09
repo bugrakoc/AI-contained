@@ -2,7 +2,9 @@
 """Explicit optional Execution transitions; never delete persistent data."""
 import os
 from pathlib import Path
+import re
 import secrets
+import stat
 import sys
 
 from lifecycle import config as c, core_build, s2_data as data, s2_images
@@ -12,7 +14,7 @@ from lifecycle.host import (HostError, decode, encode, owned_bytes, remove_owned
 KEY = "ai-contained-execution-key"
 COMPONENT = "ai-contained-execution"
 IPC_PATH = "ai-contained-ipc"
-SECRET_ID = __import__("re").compile(r"[a-zA-Z0-9]{12,64}")
+SECRET_ID = re.compile(r"[a-zA-Z0-9]{12,64}")
 
 
 def selection(value, operation, image=None):
@@ -88,6 +90,21 @@ def foreign_consumers(host, value):
                     raise HostError("Unexpected IPC consumer")
 
 
+def check_ipc(host, value, observed):
+    path = host.runtime/IPC_PATH
+    if value["profile"] == "core" or observed["state"] == "stopped":
+        if os.path.lexists(path):
+            raise HostError("Unexpected IPC path in inactive Execution profile")
+        return
+    # RuntimeDirectory removal must not recursively remove unknown objects.
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o770:
+        raise HostError("Unexpected active IPC directory")
+    entries = list(path.iterdir())
+    if len(entries) != 1 or entries[0].name != "terminal.sock" or not stat.S_ISSOCK(entries[0].lstat().st_mode):
+        raise HostError("Unexpected active IPC contents")
+
+
 def transition_plan(host, operation, image=None):
     host.host_check()
     before = host.read()
@@ -100,10 +117,8 @@ def transition_plan(host, operation, image=None):
     execution = s2_images.review_artifact(host, "execution", (
         after if operation == "add" else before)["images"]["execution"])
     foreign_consumers(host, before)
-    ipc = host.runtime/IPC_PATH
+    check_ipc(host, before, observed)
     if operation == "add":
-        if os.path.lexists(ipc):
-            raise HostError("Unexpected IPC path before adding Execution")
         workspace = after["volumes"]["workspace"]
         if before.get("retained_workspace") is None:
             if workspace in host.names("volume"):
@@ -117,8 +132,6 @@ def transition_plan(host, operation, image=None):
         workspace = before["volumes"]["workspace"]
         reuse = True
         ident = credential_id(host)
-        if observed["state"] == "stopped" and os.path.lexists(ipc):
-            raise HostError("Unexpected IPC residue in stopped installation")
     host.generator(c.render(after, host.config))
     return {"operation": operation, "component": "execution", "requested_image": image,
             "configuration": before, "desired": after, "observed": observed,
@@ -188,6 +201,7 @@ def apply_transition(host, reviewed, ask, *, lock=core_build.lock_runtime):
         before, after = reviewed["configuration"], reviewed["desired"]
         published = False
         try:
+            check_ipc(host, before, reviewed["observed"])
             data.freeze(host, before)
             if os.path.lexists(host.runtime/IPC_PATH):
                 raise HostError("IPC directory remains after verified stop; inspect manually")
@@ -209,7 +223,7 @@ def apply_transition(host, reviewed, ask, *, lock=core_build.lock_runtime):
             else:
                 # Clear failed removed units only while still verified and
                 # stopped; otherwise systemd may retain not-found failed units.
-                for unit in (COMPONENT+".service", COMPONENT.replace("-execution","-ipc")+".service"):
+                for unit in (COMPONENT+".service", "ai-contained-ipc.service"):
                     if host.prop(unit, "ActiveState") == "failed":
                         host.system("reset-failed", unit)
                 if credential_id(host) != reviewed["execution_secret_id"]:
