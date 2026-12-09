@@ -225,6 +225,18 @@ def show(value, as_json, stream=None):
         print("  Full stack will stop; restart if previously running.", file=stream)
         print("  Image rollback does not undo application data migrations.", file=stream)
         print("  Current data, volumes and images retained; no downloads.", file=stream)
+    elif value.get("operation") in ("add", "remove") and "desired" in value:
+        print(value["operation"].upper() + " EXECUTION", file=stream)
+        print("  Profile: " + value["configuration"]["profile"] + " -> " + value["desired"]["profile"], file=stream)
+        print("  Workspace: " + value["workspace"], file=stream)
+        if value["operation"] == "add":
+            print("  " + ("Reuse retained workspace." if value["reuse_workspace"] else "Create new workspace."), file=stream)
+            print("  Image: " + value["desired"]["images"]["execution"], file=stream)
+            print("  Create fresh dedicated Execution credential.", file=stream)
+        else:
+            print("  Remove Execution runtime sources and dedicated credential; retain workspace and images.", file=stream)
+        print("  Full stack will stop; restart if previously running.", file=stream)
+        print("  No downloads or persistent-data deletion.", file=stream)
     elif "configuration" in value:
         cfg=value["configuration"]
         print(value["operation"].upper(), cfg["profile"], cfg["mode"], file=stream)
@@ -280,6 +292,12 @@ def parser():
         if operation == "update":
             cmd.add_argument("--image", required=True)
         cmd.add_argument("--apply", action="store_true")
+    for operation in ("add", "remove"):
+        cmd = sub.add_parser(operation)
+        cmd.add_argument("component", choices=("execution",))
+        if operation == "add":
+            cmd.add_argument("--image", required=True)
+        cmd.add_argument("--apply", action="store_true")
     sub.add_parser("status")
     sub.add_parser("doctor")
     return p
@@ -310,6 +328,13 @@ def main(argv=None, *, host=None):
             show(plan, args.json, sys.stderr if args.apply and args.json else None)
             if args.apply:
                 show(images.apply_image(host, plan, confirm), args.json)
+            return 0
+        if args.operation in ("add", "remove"):
+            from lifecycle import s2_execution as execution
+            plan = execution.transition_plan(host, args.operation, getattr(args, "image", None))
+            show(plan, args.json, sys.stderr if args.apply and args.json else None)
+            if args.apply:
+                show(execution.apply_transition(host, plan, confirm), args.json)
             return 0
         if args.operation=="install":
             profile="core" if args.without_execution else "local"
