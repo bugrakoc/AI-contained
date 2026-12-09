@@ -295,6 +295,12 @@ def read_backup(host, name, value):
                 archive.verify(stream, saved["archives"][key])
         except tarfile.TarError:
             raise HostError("Malformed backup archive: " + key) from None
+        except FileNotFoundError:
+            raise HostError("Missing backup archive: " + key) from None
+        except core_build.BuildError as exc:
+            # Archive adapter validation errors contain fixed diagnostic text,
+            # not archive member names or contents.
+            raise HostError("Backup archive " + key + ": " + str(exc)) from None
     return saved, hashlib.sha256(raw).hexdigest()
 
 
