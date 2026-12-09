@@ -237,6 +237,18 @@ def show(value, as_json, stream=None):
             print("  Remove Execution runtime sources and dedicated credential; retain workspace and images.", file=stream)
         print("  Full stack will stop; restart if previously running.", file=stream)
         print("  No downloads or persistent-data deletion.", file=stream)
+    elif value.get("operation") in ("uninstall", "reinstall") and "desired" in value:
+        print(value["operation"].upper() + " " + value["configuration"]["profile"], file=stream)
+        print("  Installation state: " + value["configuration"].get("state", "installed") +
+              " -> " + value["desired"]["state"], file=stream)
+        print("  " + ("Stop project services and remove exact managed sources." if
+              value["operation"] == "uninstall" else "Recreate exact managed sources from retained manifest."), file=stream)
+        for key, name in sorted(value["configuration"]["volumes"].items()):
+            print("  Retain " + key + ": " + name, file=stream)
+        if value["configuration"].get("retained_workspace"):
+            print("  Retain dormant workspace: " + value["configuration"]["retained_workspace"], file=stream)
+        print("  Retain images, credentials, backups, manifest and existing Core network.", file=stream)
+        print("  Leave stopped and inhibited; no downloads or persistent-data deletion.", file=stream)
     elif "configuration" in value:
         cfg=value["configuration"]
         print(value["operation"].upper(), cfg["profile"], cfg["mode"], file=stream)
@@ -298,6 +310,9 @@ def parser():
         if operation == "add":
             cmd.add_argument("--image", required=True)
         cmd.add_argument("--apply", action="store_true")
+    for operation in ("uninstall", "reinstall"):
+        cmd = sub.add_parser(operation)
+        cmd.add_argument("--apply", action="store_true")
     sub.add_parser("status")
     sub.add_parser("doctor")
     return p
@@ -336,11 +351,20 @@ def main(argv=None, *, host=None):
             if args.apply:
                 show(execution.apply_transition(host, plan, confirm), args.json)
             return 0
+        if args.operation in ("uninstall", "reinstall"):
+            from lifecycle import s2_detach as detach
+            plan = detach.detach_plan(host, args.operation)
+            show(plan, args.json, sys.stderr if args.apply and args.json else None)
+            if args.apply:
+                show(detach.apply_detach(host, plan, confirm), args.json)
+            return 0
         if args.operation=="install":
             profile="core" if args.without_execution else "local"
             images={k:getattr(args,k+"_image") for k in c.MOUNTS if getattr(args,k+"_image") is not None}
             if os.path.lexists(host.manifest):
                 value=host.read()
+                if value.get("state") == "detached":
+                    raise HostError("Retained installation exists; use reinstall")
                 if (value["profile"],value["mode"],value["images"])!=(profile,args.mode,images):
                     raise HostError("Existing installation differs; no implicit update or adoption")
                 host.effective(value)
@@ -360,6 +384,15 @@ def main(argv=None, *, host=None):
             return 0
         if args.operation in ("status","doctor"):
             value=host.read()
+            if value.get("state") == "detached":
+                from lifecycle import s2_detach as detach
+                result = detach.inspect_detached(host, value)
+                if args.operation == "doctor":
+                    host.images(value)
+                    host.hardware(value["mode"])
+                    result.update(rootless=True, selinux="Enforcing", runtime_validated=False)
+                show(result, args.json)
+                return 0
             host.effective(value)
             host.resources(value)
             result={"profile":value["profile"],"components":host.snapshot(value)}
