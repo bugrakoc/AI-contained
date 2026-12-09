@@ -1,6 +1,6 @@
 # M3 simplification — approved scope and S1 implementation plan
 
-Status: S0 scope approved; S1 accepted 2026-12-09 at 7ad238aa. S2 accepted 2026-12-09 within qualified scope; [qualification and remaining limits](M3-S2-qualification.md). S3 authorized 2026-12-09; S3.1–S3.3 bounded qualification passed; awaiting maintainer acceptance. Review baseline: [e1372f77](https://github.com/bugrakoc/AI-contained/commit/e1372f77c2f21ce15d603e97b74f847051357c66). Maintainer confirms in-flight M3.6 Execution qualification complete; A06–A09 and release gates remain open.
+Status: S0 scope approved; S1 accepted 2026-12-09 at 7ad238aa. S2 accepted 2026-12-09 within qualified scope; [qualification and remaining limits](M3-S2-qualification.md). S3 accepted 2026-12-09 within documented qualification scope; S4 not started. Review baseline: [e1372f77](https://github.com/bugrakoc/AI-contained/commit/e1372f77c2f21ce15d603e97b74f847051357c66). Maintainer confirms in-flight M3.6 Execution qualification complete; A06–A09 and release gates remain open.
 
 ## Approved scope
 
@@ -93,3 +93,5 @@ Maintainer approved the revised recommendation on 2026-12-09: finish S3.3 qualif
 - Acceptance requires practical native demonstrations of the simple public interface (default and Core-only install, routine lifecycle, optional component management, customization, update/rollback, backup/restore and data-preserving uninstall/reinstall), regression coverage for material safety boundaries and concise documentation. Changed boundaries must be requalified; do not assume S1–S3 qualification proves modified workflows. No overall M3 acceptance on cosmetic CLI cleanup alone.
 
 S3.3 integrated native qualification and regression verification passed within the documented scope on 2026-12-09. See [final S3 evidence and limits](M3-S3.md#s33-final-qualification--2026-12-09). Await explicit S3 acceptance and separate S4 implementation authorization. Remaining usability and internal complexity issues are S4 acceptance concerns; not waived by S3 qualification.
+
+**Maintainer disposition (2026-12-09):** S3 accepted at qualified documentation revision `db19ee5f374f98b800f35153f970eaad515d701b`, with implementation `20f01347237d7e2e472995537d5814e74fbdd134`. All recorded limitations and revised S4 acceptance criteria remain in force. Explicit instruction: do not start S4 yet; prepare a handover for a new thread. S4 implementation requires subsequent authorization. No main merge, S5 work or physical NVIDIA deployment mutation authorized.
