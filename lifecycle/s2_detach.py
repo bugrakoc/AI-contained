@@ -2,6 +2,7 @@
 """Reversible local detachment; one manifest, no persistent resource deletion."""
 import os
 import re
+import stat
 import sys
 
 from lifecycle import config as c, core_build, s2_data as data, s2_execution as execution
@@ -69,6 +70,7 @@ def detach_plan(host, operation):
     files = c.render(before, host.config)
     if operation == "uninstall":
         observed = data.observed(host, before)
+        verify_removal_files(host, files)
         execution.check_ipc(host, before, observed)
         network_state = host.prop(NETWORK_UNIT, "ActiveState")
         if network_state not in ("active", "inactive", "failed"):
@@ -93,6 +95,15 @@ def detach_plan(host, operation):
             "downloads": False, "deletes_data": False, "starts_deployment": False}
 
 
+def verify_removal_files(host, files):
+    # Check all files before removing any; also recheck each at unlink.
+    for rel, text in files.items():
+        path = host.config/rel
+        mode = 0o700 if rel.endswith(".sh") else 0o600
+        if owned_bytes(path, private=True) != text.encode() or stat.S_IMODE(path.stat().st_mode) != mode:
+            raise HostError("Managed source bytes or mode differ: " + rel)
+
+
 def uninstall(host, reviewed):
     before, after = reviewed["configuration"], reviewed["desired"]
     execution.check_ipc(host, before, reviewed["observed"])
@@ -109,6 +120,7 @@ def uninstall(host, reviewed):
     files = host.verify_sources(before)
     if files != reviewed["files"]:
         raise HostError("Managed sources changed")
+    verify_removal_files(host, files)
     # Clear only failed units in the reviewed inventory, before removal.
     for unit in unit_paths(files):
         if host.prop(unit, "ActiveState") == "failed":
