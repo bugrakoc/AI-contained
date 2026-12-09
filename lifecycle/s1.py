@@ -318,6 +318,7 @@ def parser():
     provision.add_argument("--without-execution", action="store_true")
     provision.add_argument("--base-image")
     provision.add_argument("--python", action="append", default=[])
+    provision.add_argument("--apt", action="append", default=[])
     provision.add_argument("--apply", action="store_true")
     sub.add_parser("artifacts")
     sub.add_parser("status")
@@ -334,12 +335,12 @@ def main(argv=None, *, host=None):
             from lifecycle import provision
             components = provision.select(args.component, args.without_execution)
             report = lambda value: show(value, args.json, sys.stderr if args.apply else None)
-            if args.python or args.base_image:
-                if components != ("execution",) or not args.python or not args.base_image:
-                    raise HostError("Customization requires execution, --base-image and --python")
+            if args.python or args.apt or args.base_image:
+                if components != ("execution",) or not (args.python or args.apt) or not args.base_image:
+                    raise HostError("Customization requires execution, --base-image and --python or --apt")
                 from lifecycle import customize
                 result = customize.customize(host, args.base_image, args.python,
-                    apply=args.apply, ask=confirm, show=report)
+                    apt_specs=args.apt, apply=args.apply, ask=confirm, show=report)
             else:
                 result = provision.provision(host, components, apply=args.apply, ask=confirm, show=report)
             if args.apply:
