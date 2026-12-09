@@ -25,7 +25,7 @@ Build restricted Open Terminal image with preapproved Python, PDF/OCR, document 
 
 M2 R2 validated local agent tool calls, original filesystem attachments, byte-exact artifact downloads, document/data workflows and bilingual OCR, independent R1 service restarts, R2 revision rollback/reactivation and persistent chats/workspace. See [M2 evidence](docs/M2.md). Scope is the existing NVIDIA development deployment, not complete release-gate assurance.
 
-## M3 — Lifecycle and software approval (S1 accepted; S2 implementation authorized)
+## M3 — Lifecycle and software approval (S1 accepted; S2 qualification recorded, acceptance pending)
 
 M3.1–M3.5 scoped historical acceptance remains valid. The maintainer confirms M3.6 Execution qualification complete; final integrated evidence is recorded at [e1372f77](https://github.com/bugrakoc/AI-contained/commit/e1372f77c2f21ce15d603e97b74f847051357c66). This is not full M3 or release acceptance. Historical evidence: [M3](docs/M3.md), [maintenance](docs/M3-lifecycle-maintenance.md), [packages](docs/M3-package-management.md), [cache](docs/M3-cache-lifecycle.md), [portable validation](docs/M3-portable-validation.md), [distribution](docs/M3-release-distribution.md).
 
@@ -35,7 +35,7 @@ The [approved simplification specification](docs/M3-simplification.md) supersede
 | --- | --- | --- |
 | M3-S0 | Review and scope decisions | Approved 2026-12-08 |
 | M3-S1 | Unified install, status, start/stop, repair, optional Execution | Accepted 2026-12-09; [evidence and outstanding checks](docs/M3-S1-qualification.md); [final CI passed](https://github.com/bugrakoc/AI-contained/actions/runs/48175043682) |
-| M3-S2 | Backup, restore, update, rollback, data-preserving uninstall, add/remove Execution | S2.1–S2.5 implemented; S2.6 integrated qualification pending; [implementation and limits](docs/M3-S2.md) |
+| M3-S2 | Backup, restore, update, rollback, data-preserving uninstall, add/remove Execution | Implemented; tested native scope passed, maintainer acceptance pending; [qualification](docs/M3-S2-qualification.md); [implementation and limits](docs/M3-S2.md) |
 | M3-S3 | Software provisioning and temporary cache simplification | Planned |
 | M3-S4 | Delete retired machinery; consolidate CLI, tests, docs | Planned |
 | M3-S5 | Disposable qualification and separately approved existing-deployment normalization | Planned |
