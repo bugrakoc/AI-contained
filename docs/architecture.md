@@ -8,7 +8,7 @@ Use the smallest independently enforceable boundary that meets the threat model.
 
 ## Approved decision
 
-**Approved target revision (2026-12-08), not implemented:** [M3 simplification](M3-simplification.md) defines one installation model, retires historical migration as a product feature, and makes Execution optional (included by default). Core-only includes WebUI and inference; omit Execution resources and disable its integration when absent. Preserve enforced runtime policies in both profiles.
+**Approved target revision (2026-12-08), implemented in S4 with native qualification pending:** [M3 simplification](M3-simplification.md) defines one installation model, retires historical migration as a product feature, and makes Execution optional (included by default). Core-only includes WebUI and inference; omit Execution resources and disable its integration when absent. Preserve enforced runtime policies in both profiles.
 
 Six planned standalone containers grouped into five logical components; Core is split into WebUI and inference. No Podman pods. A single deployment interface manages the stack. No custom permanently running host-side service. The earlier monolithic and three-container proposals are superseded.
 

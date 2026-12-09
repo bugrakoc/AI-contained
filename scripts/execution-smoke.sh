@@ -6,18 +6,10 @@ set -euo pipefail
 podman() { command podman --remote=false "$@"; }
 [[ $EUID != 0 && "$(podman info --format '{{.Host.Security.Rootless}}')" == true ]] || { echo 'Rootless Podman required.' >&2; exit 1; }
 [[ "$(getenforce)" == Enforcing ]] || { echo 'SELinux must be enforcing.' >&2; exit 1; }
-image='ghcr.io/open-webui/open-terminal@sha256:ca62c2b612c1c9a9ff269fc53502352c779a3e05d4e185350232be04fa76ec29'
-case "${1:-}" in
-    "") ;;
-    --candidate) image=localhost/ai-contained-execution:m2-candidate ;;
-    --m3-reviewed)
-        source "$(dirname -- "${BASH_SOURCE[0]}")/m3-smoke-image.sh"
-        image=$(m3_execution_image)
-        echo "Testing immutable M3 Execution image: $image"
-        ;;
-    *) echo "Usage: $0 [--candidate|--m3-reviewed]" >&2; exit 2 ;;
-esac
-[[ $# -le 1 ]] || exit 2
+[[ $# == 0 ]] || { echo 'Usage: run this script without arguments against the current installed Execution image.' >&2; exit 2; }
+source "$(dirname -- "${BASH_SOURCE[0]}")/smoke-image.sh"
+image=$(execution_image)
+echo "Testing verified immutable Execution image: $image"
 podman image exists "$image"
 podman run --rm -i --pull=never --network=none --read-only \
     --cap-drop=all --security-opt=no-new-privileges --init \
@@ -41,7 +33,7 @@ assert os.access("/home/user", os.W_OK), "Disposable home tmpfs is not writable"
 # Only this isolated test uses a root-owned sticky writable tmpfs.
 # The persistent deployment will have a correctly owned private workspace.
 key = secrets.token_urlsafe(32)
-path = "/tmp/ai-contained-m2-test.sock"
+path = "/tmp/ai-contained-test.sock"
 env = dict(os.environ, OPEN_TERMINAL_API_KEY=key,
            OPEN_TERMINAL_ENABLE_TERMINAL="true",
            OPEN_TERMINAL_ENABLE_BROWSER="false",

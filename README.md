@@ -1,29 +1,25 @@
 # AI-contained
 
-A reproducible local and hybrid AI agent deployment for Linux.
+A simple, secure local AI agent deployment for Fedora Linux using rootless Podman and systemd Quadlet. Open WebUI communicates with guarded Ollama inference and, by default, network-isolated Open Terminal Execution. Execution is optional. No resident host management daemon, cloud service, telemetry or paid API is required.
 
-**Simple and secure.** Protect the host and user data from untrusted model-generated actions using practical isolation, safe defaults and existing tools. Prefer the simplest design that demonstrably meets the [security policy](docs/security.md); avoid enterprise infrastructure and custom mechanisms without a concrete need.
+**Development status: M3-S4 implementation, native qualification pending. Not production-ready.** Use this branch only in a disposable development environment. Do not run historical mutating checkouts against an existing managed deployment. Existing physical NVIDIA deployment normalization is outside S4.
 
-One installation and lifecycle interface, a planned six standalone rootless Podman containers organized into five logical components. Fedora with SELinux enforcing is the initial target.
+## Getting started
 
-**Development status: M3 simplification scope approved; implementation not authorized; not production-ready.** The maintainer confirms the M3.6 Execution qualification is complete at its tested scope. See [approved scope and S1 plan](docs/M3-simplification.md). Final registry distribution is deferred to M7.
+Prerequisites: Fedora x86-64, SELinux enforcing, a rootless local Podman user session, Quadlet/systemd, Python 3, adequate RAM and disk space. NVIDIA requires the separately reviewed CDI and SELinux prerequisites; the CLI never changes host security policy. Run as the intended unprivileged deployment owner.
 
-| Component | Responsibility |
-| --- | --- |
-| Core | Separate Open WebUI and Ollama/inference-filter containers, local inference and controlled delegation |
-| Execution | Open Terminal, approved computation tools and private workspace |
-| Development (optional, M4) | OpenCode, isolated development repositories, approved toolchains, local coding using existing inference on the same device or an explicitly enabled LAN inference server |
-| Cloud agents | Official Codex and Claude Code subscription integrations, restricted agent adapter |
-| Connectivity | Search, fetch, quarantined downloads and metadata-only update detection |
+```bash
+./ai-contained doctor
+./ai-contained install --dry-run
+./ai-contained install
+```
 
-Local-only operation is the default. Execution is optional in the approved target (included by default); omitting it retains WebUI and inference. This option is not implemented yet. Development is an independent, default-off installation option: users who do not need OpenCode can omit its image, toolchains, services, volumes and dedicated inference access, and add it later through the guided lifecycle interface. M4 also plans a standalone Development-only installation on another LAN device, using a configured authenticated, encrypted inference endpoint without downloading a local model or installing the rest of the stack. LAN inference access is independently opt-in on the server. Cloud and general web access are separately opt-in. No paid inference API key or cloud subscription is required for local use. Subscription-based access is planned through the official CLIs and their supported authentication flows, subject to provider terms and limits.
+For Core only, use `./ai-contained install --without-execution`. Explicit CPU mode is available with `--mode cpu`. The installer selects reviewed local images first; missing artifacts require operator-approved acquisition and offline construction. It prompts for an administrator email and password. After successful installation, open http://127.0.0.1:18080 in a local browser.
 
-Persistent data is independent of container replacement. Repair/reinstall retains data by default. Updates may be detected automatically, but downloading and applying software updates requires an explicit operator command. Additional software requires explicit human authorization.
+See the [operator guide](docs/operator.md) for commands, approval, updates, recovery and limitations. See [architecture](docs/architecture.md), [security](docs/security.md), [roadmap](ROADMAP.md), [current M3 specification](docs/M3-simplification.md), [historical evidence](docs/historical-evidence.md) and [native qualification procedure](docs/M3-S4-qualification.md).
 
-No custom resident host daemon; use a trusted on-demand management CLI and standard rootless Podman Quadlet/systemd units. No telemetry.
+## Planned optional components
 
-See [architecture](docs/architecture.md), [security policy](docs/security.md), [roadmap](ROADMAP.md), [cloud integration design](docs/cloud.md) and [acceptance tests](docs/acceptance.md).
+Development (M4): isolated OpenCode environment, local or explicitly configured LAN inference. Cloud agents (M5): official subscription-based integrations. Connectivity (M6): bounded search/fetch and quarantined downloads. Release preparation and distribution (M7). None is implemented by S4.
 
-Currently validated: inference, WebUI and network-isolated Execution. Existing commands remain unchanged until the approved simplification is implemented and qualified. Historical migration is no longer a supported target feature; do not run older mutating checkouts or attempt a cutover without explicit approval. See [M2 evidence](docs/M2.md), [M3 historical evidence](docs/M3.md), and [current plan](docs/M3-simplification.md).
-
-Project code is GPLv3. Upstream software retains its respective license; review distribution and branding requirements before publishing bundled artifacts.
+GPLv3 project code; upstream software retains its licenses. Review distribution and branding requirements before publishing bundled artifacts.

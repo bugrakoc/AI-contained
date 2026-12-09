@@ -6,17 +6,10 @@ set -euo pipefail
 podman() { command podman --remote=false "$@"; }
 [[ $EUID != 0 && "$(podman info --format '{{.Host.Security.Rootless}}')" == true ]] || { echo 'Rootless Podman required.' >&2; exit 1; }
 [[ "$(getenforce)" == Enforcing ]] || { echo 'SELinux must be enforcing.' >&2; exit 1; }
-image=localhost/ai-contained-execution:m2-candidate
-case "${1:-}" in
-    "") [[ $# == 0 ]] || exit 2 ;;
-    --m3-reviewed)
-        [[ $# == 1 ]] || exit 2
-        source "$(dirname -- "${BASH_SOURCE[0]}")/m3-smoke-image.sh"
-        image=$(m3_execution_image)
-        echo "Testing immutable M3 Execution image: $image"
-        ;;
-    *) echo "Usage: $0 [--m3-reviewed]" >&2; exit 2 ;;
-esac
+[[ $# == 0 ]] || { echo 'Usage: run this script without arguments against the current installed Execution image.' >&2; exit 2; }
+source "$(dirname -- "${BASH_SOURCE[0]}")/smoke-image.sh"
+image=$(execution_image)
+echo "Testing verified immutable Execution image: $image"
 podman image exists "$image"
 podman run --rm -i --pull=never --network=none --read-only \
     --cap-drop=all --security-opt=no-new-privileges --init \
@@ -48,7 +41,7 @@ def run(*args, timeout=90):
     return subprocess.check_output(args, stderr=subprocess.STDOUT, text=True, timeout=timeout)
 assert "No broken requirements found" in run(sys.executable, "-m", "pip", "check")
 print("PASS pinned Python versions and dependency consistency")
-with tempfile.TemporaryDirectory(prefix="m2-functional-", dir="/home/user") as tmp:
+with tempfile.TemporaryDirectory(prefix="execution-functional-", dir="/home/user") as tmp:
     root = Path(tmp)
     os.chdir(root)
     os.environ["MPLCONFIGDIR"] = str(root / "mpl")

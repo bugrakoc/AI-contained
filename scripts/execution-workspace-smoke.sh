@@ -6,23 +6,16 @@ set -euo pipefail
 podman() { command podman --remote=false "$@"; }
 [[ $EUID != 0 && "$(podman info --format '{{.Host.Security.Rootless}}')" == true ]] || { echo 'Rootless Podman required.' >&2; exit 1; }
 [[ "$(getenforce)" == Enforcing ]] || { echo 'SELinux must be enforcing.' >&2; exit 1; }
-image=localhost/ai-contained-execution:m2-candidate
-case "${1:-}" in
-    "") [[ $# == 0 ]] || exit 2 ;;
-    --m3-reviewed)
-        [[ $# == 1 ]] || exit 2
-        source "$(dirname -- "${BASH_SOURCE[0]}")/m3-smoke-image.sh"
-        image=$(m3_execution_image)
-        echo "Testing immutable M3 Execution image: $image"
-        ;;
-    *) echo "Usage: $0 [--m3-reviewed]" >&2; exit 2 ;;
-esac
+[[ $# == 0 ]] || { echo 'Usage: run this script without arguments against the current installed Execution image.' >&2; exit 2; }
+source "$(dirname -- "${BASH_SOURCE[0]}")/smoke-image.sh"
+image=$(execution_image)
+echo "Testing verified immutable Execution image: $image"
 podman image exists "$image"
 umask 077
-shared=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/ai-contained-m2-workspace.XXXXXXXX")
+shared=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/ai-contained-test-workspace.XXXXXXXX")
 token="${shared##*.}"
-volume="ai-contained-m2-workspace-test-$token"
-server="ai-contained-m2-workspace-test-$token"
+volume="ai-contained-test-workspace-test-$token"
+server="ai-contained-test-workspace-test-$token"
 label="io.ai-contained.test=$token"
 volume_created=false
 cleanup() {
