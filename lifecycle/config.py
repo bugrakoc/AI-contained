@@ -3,6 +3,7 @@
 
 Pure functions only: no host mutation, acquisition, legacy state or authority.
 """
+from copy import deepcopy
 from pathlib import Path
 import re
 
@@ -34,10 +35,15 @@ def volume_keys(profile):
 
 
 def validate(value):
-    if not isinstance(value, dict) or set(value) != {"schema", "identity", "profile", "mode", "images", "volumes"}:
-        raise ConfigError("Unexpected configuration fields")
-    if type(value["schema"]) is not int or value["schema"] != 1:
+    if not isinstance(value, dict) or type(value.get("schema")) is not int:
         raise ConfigError("Unsupported configuration schema")
+    fields = {"schema", "identity", "profile", "mode", "images", "volumes"}
+    if value["schema"] == 2:
+        fields |= {"previous", "retained_workspace", "state"}
+    elif value["schema"] != 1:
+        raise ConfigError("Unsupported configuration schema")
+    if set(value) != fields:
+        raise ConfigError("Unexpected configuration fields")
     if not isinstance(value["identity"], str) or not re.fullmatch(r"[0-9a-f]{32}", value["identity"]):
         raise ConfigError("Invalid installation identity")
     profile, mode = value["profile"], value["mode"]
@@ -52,7 +58,30 @@ def validate(value):
             or any(not isinstance(n, str) or not NAME.fullmatch(n) for n in volumes.values())
             or len(set(volumes.values())) != len(volumes)):
         raise ConfigError("Invalid or aliased project volume mapping")
+    if value["schema"] == 2:
+        previous = value["previous"]
+        if (not isinstance(previous, dict) or set(previous) != set(images)
+                or any(i is not None and (not isinstance(i, str) or not IMAGE.fullmatch(i)
+                                          or i in images.values()) for i in previous.values())
+                or len({i for i in previous.values() if i is not None})
+                != sum(i is not None for i in previous.values())):
+            raise ConfigError("Invalid previous image selection")
+        retained = value["retained_workspace"]
+        if retained is not None and (profile != "core" or not isinstance(retained, str)
+                                     or not NAME.fullmatch(retained) or retained in volumes.values()):
+            raise ConfigError("Invalid dormant workspace mapping")
+        if value["state"] not in ("installed", "detached"):
+            raise ConfigError("Invalid installation state")
     return value
+
+
+def upgrade(value):
+    """Return independent S2 metadata without modifying the S1 manifest."""
+    result = deepcopy(validate(value))
+    if result["schema"] == 1:
+        result.update(schema=2, previous=dict.fromkeys(result["images"]),
+                      retained_workspace=None, state="installed")
+    return validate(result)
 
 
 def fresh(profile, mode, images, identity):
