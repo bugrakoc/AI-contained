@@ -61,7 +61,7 @@ def source_scope(components, request=None):
     return result
 
 
-def run(host, operation, *, component=None, mode="cpu", without_execution=False,
+def run(host, operation, *, component=None, mode=None, without_execution=False,
         apt=(), python=(), apply=True, ask, show, secret_input=s1.secret_input,
         lock=core_build.lock_runtime):
     """One operation lock and one known-scope approval, no nested lock."""
@@ -75,6 +75,9 @@ def run(host, operation, *, component=None, mode="cpu", without_execution=False,
         preferred = {}
         if operation == "install":
             if before is not None:
+                if (mode is not None and mode != before["mode"]) or (
+                        without_execution and before["profile"] != "core"):
+                    raise HostError("Requested profile or hardware differs from retained installation")
                 if before.get("state") == "detached":
                     plan = detach.detach_plan(host, "reinstall")
                     show(plan)
@@ -85,6 +88,7 @@ def run(host, operation, *, component=None, mode="cpu", without_execution=False,
                 host.resources(before)
                 return {"outcome":"already-installed","components":host.snapshot(before)}
             host.clean()
+            mode = mode or host.detect_mode()
             host.hardware(mode)
             components = provision.select(without_execution=without_execution)
         else:
@@ -113,7 +117,7 @@ def run(host, operation, *, component=None, mode="cpu", without_execution=False,
                         apt, python = specs.get("apt",()), specs.get("python",())
                         request = package_request(apt,python)
                     elif operation == "customize":
-                        request = package_request(apt,python)
+                        request = package_request(apt,python) if (apt or python) else None
             else:
                 raise HostError("Unsupported integrated operation")
         sources = source_scope(components, request)
@@ -188,10 +192,12 @@ def run(host, operation, *, component=None, mode="cpu", without_execution=False,
             return s1.apply_install(host,value,reviewed,authorized,secret_input,lock=nullcontext)
         if operation == "add":
             reviewed = execution.transition_plan(host,"add",selected["execution"])
+            show(reviewed)
             return execution.apply_transition(host,reviewed,authorized,lock=nullcontext)
         changed = {k:v for k,v in selected.items() if v != before["images"][k]}
         if not changed:
             return {"outcome":"up-to-date","operation":operation,"deployment_changes":False}
         keys = tuple(changed)
         reviewed = images.image_plan(host,"update",keys,changed,"s2-backup-"+data.new_token())
+        show(reviewed)
         return images.apply_image(host,reviewed,authorized,lock=nullcontext)

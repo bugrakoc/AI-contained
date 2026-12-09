@@ -78,8 +78,8 @@ class DetachTests(unittest.TestCase):
         self.assertEqual(plan["retained"]["network_id"],"f"*64)
         self.host.system.assert_not_called()
         self.host.inhibit.assert_not_called()
-        self.assertFalse(s1.parser().parse_args(["uninstall"]).apply)
-        self.assertTrue(s1.parser().parse_args(["reinstall","--apply"]).apply)
+        self.assertFalse(getattr(s1.parser().parse_args(["uninstall"]),"dry_run",False))
+        self.assertTrue(s1.parser().parse_args(["install","--dry-run"]).dry_run)
 
     def test_rejected_and_stale_plan(self):
         self.fixture()

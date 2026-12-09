@@ -366,3 +366,43 @@ def apply_restore(host, reviewed, ask, *, lock=core_build.lock_runtime):
 
 def new_token():
     return secrets.token_hex(8)
+
+def backup_choices(host):
+    """List metadata for compatible backups; fully verify chosen archive on restore."""
+    value = host.read()
+    root = backup_root(host)
+    directory(root, private=True)
+    if not root.exists():
+        return []
+    current_namespace = namespace(host)
+    rows = []
+    for path in root.iterdir():
+        if not BACKUP.fullmatch(path.name):
+            continue
+        try:
+            directory(path, private=True)
+            meta = path/"backup.json"
+            saved = decode(owned_bytes(meta, private=True))
+            old = c.validate(saved["configuration"])
+            if (saved["schema"] != 1 or saved["namespace"] != current_namespace
+                    or any(old[k] != value[k] for k in ("identity","profile","mode","images"))
+                    or set(mappings(old)) != set(mappings(value))
+                    or saved["secrets_included"] is not False or saved["images_included"] is not False
+                    or type(saved["models_included"]) is not bool):
+                continue
+            keys = {k for k in mappings(old) if saved["models_included"] or k != "models"}
+            if set(saved["archives"]) != keys:
+                continue
+            size = 0
+            for key in keys:
+                with archive.verified_stream(path/(key+".tar")) as stream:
+                    actual = os.fstat(stream.fileno()).st_size
+                    if actual != saved["archives"][key]["archive_bytes"]:
+                        raise HostError("Archive size differs")
+                    size += actual
+            rows.append({"backup":path.name,"created":meta.stat().st_mtime,
+                         "keys":sorted(keys),"bytes":size,"models_included":saved["models_included"],
+                         "integrity":"not yet verified"})
+        except (OSError, ValueError, TypeError, KeyError):
+            continue
+    return sorted(rows,key=lambda row:(row["created"],row["backup"]),reverse=True)

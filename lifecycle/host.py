@@ -173,6 +173,7 @@ class Host:
         self.data = Path(data_root or Path(os.environ.get("XDG_DATA_HOME") or Path.home()/".local/share")/"ai-contained")
         self.runtime = Path(os.environ.get("XDG_RUNTIME_DIR") or "/invalid-runtime")
         self.manifest = self.config / MANIFEST
+        self.preview_only = False
 
     def podman(self, *args, **kwargs):
         return command("podman", "--remote=false", *args, **kwargs)
@@ -202,6 +203,16 @@ class Host:
             raise HostError("Rootless Podman required")
         if command("getenforce") != "Enforcing":
             raise HostError("SELinux must be enforcing")
+
+    def detect_mode(self):
+        # Hardware presence is not permission to relax SELinux or silently
+        # fall back after failed NVIDIA prerequisites.
+        for device in Path("/sys/bus/pci/devices").iterdir():
+            if ((device/"vendor").read_text().strip() == "0x10de"
+                    and (device/"class").read_text().strip().startswith("0x03")):
+                self.hardware("nvidia")
+                return "nvidia"
+        return "cpu"
 
     def hardware(self, mode):
         _, errors = install_checks.hardware(command, mode)
@@ -257,6 +268,8 @@ class Host:
                             raise HostError("Core-only requires the current reviewed WebUI build")
 
     def generator(self, files):
+        if self.preview_only:
+            return  # Real generator uses temporary files; defer to approved application.
         expected = {unit for unit, rel in unit_paths(files).items()
                     if rel.startswith("containers/systemd/")}
         result = install_checks.generator_check(
@@ -332,8 +345,9 @@ class Host:
                 if any(n.startswith("ai-contained") and n not in units
                        for n in self.prop(unit, prop).split()):
                     raise HostError("Dependency on omitted or historical component")
-        command("systemd-analyze", "--user", "verify", "--man=no", "--generators=no",
-                *fragments, timeout=60)
+        if not self.preview_only:
+            command("systemd-analyze", "--user", "verify", "--man=no", "--generators=no",
+                    *fragments, timeout=60)
         return files
 
     def volume(self, value, key):

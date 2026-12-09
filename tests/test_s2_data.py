@@ -51,9 +51,9 @@ class RecoveryTests(unittest.TestCase):
         return path
 
     def test_cli_parses_preview_and_apply(self):
-        self.assertFalse(parser().parse_args(["backup"]).apply)
-        args = parser().parse_args(["backup","--include-models","--apply"])
-        self.assertTrue(args.include_models and args.apply)
+        self.assertFalse(getattr(parser().parse_args(["backup"]),"dry_run",False))
+        args = parser().parse_args(["backup","--include-models","--dry-run"])
+        self.assertTrue(args.include_models and args.dry_run)
         self.assertEqual(parser().parse_args(["restore",NAME]).backup, NAME)
 
     def test_scope_and_preview_without_writes(self):

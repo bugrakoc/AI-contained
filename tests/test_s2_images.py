@@ -88,8 +88,8 @@ class ImageTests(unittest.TestCase):
         self.assertEqual(plan["backup"]["backup"], BACKUP)
         self.host.inhibit.assert_not_called()
         self.host.system.assert_not_called()
-        self.assertFalse(parser().parse_args(["update","webui","--image",NEXT]).apply)
-        self.assertTrue(parser().parse_args(["rollback-image","execution","--apply"]).apply)
+        self.assertFalse(getattr(parser().parse_args(["update","webui"]),"dry_run",False))
+        self.assertTrue(parser().parse_args(["rollback","execution","--dry-run"]).dry_run)
 
     def test_missing_or_unreviewed_image_refused_before_mutation(self):
         self.host.images.side_effect = HostError("missing")

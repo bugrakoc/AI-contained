@@ -1,9 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Unified S1/S2 lifecycle for disposable fresh Fedora installs.
-
-No historical adoption, purge, package acquisition or cleanup.
-Do not run against the existing deployment. The old CLI is retained on main.
-"""
+"""AI-contained local lifecycle and operator interface."""
 import argparse
 import getpass
 import json
@@ -195,80 +191,107 @@ def routine(host, reviewed, *, lock=core_build.lock_runtime):
         return {"outcome":"passed","components":result,"downloads":False,"deletes_data":False}
 
 
-def show(value, as_json, stream=None):
+def show(value, as_json=False, stream=None, *, verbose=False):
+    from datetime import datetime
     stream = sys.stdout if stream is None else stream
-    if as_json:
-        print(json.dumps(value,indent=2,sort_keys=True), file=stream)
+    if as_json or verbose:
+        print(json.dumps(value,indent=2,sort_keys=True),file=stream)
         return
-    if value.get("operation") in ("backup", "restore"):
-        print(value["operation"].upper() + " " + value["backup"], file=stream)
-        print("  Current state: " + value["observed"]["state"], file=stream)
-        print("  Full stack will be stopped; restart if previously running.", file=stream)
-        if value["operation"] == "backup":
-            print("  Archive volumes: " + ", ".join(value["keys"]), file=stream)
-            print("  Same-installation recovery only; no secret export or image layers.", file=stream)
-        else:
-            print("  Backup SHA-256: " + value["backup_sha256"], file=stream)
-            prior = value["configuration"]["volumes"]
-            for key, target in sorted(value["targets"].items()):
-                old = prior.get(key, value["configuration"].get("retained_workspace"))
-                print("  " + key + ": " + old + " -> " + target, file=stream)
-            print("  Original volumes retained; current images and credentials unchanged.", file=stream)
-        print("  No downloads or persistent-data deletion.", file=stream)
-    elif value.get("operation") in ("update", "rollback-image") and "desired" in value:
-        component = value["component"]
-        keys = (component,) if isinstance(component,str) else component
-        print(value["operation"].upper() + " " + ", ".join(keys), file=stream)
-        for key in keys:
-            print("  "+key+": "+value["configuration"]["images"][key]+" -> "+value["desired"]["images"][key],file=stream)
-        print("  Verified backup before switch: " + value["backup"]["backup"], file=stream)
-        print("  Full stack will stop; restart if previously running.", file=stream)
-        print("  Image rollback does not undo application data migrations.", file=stream)
-        print("  Current data, volumes and images retained; no downloads.", file=stream)
-    elif value.get("operation") in ("add", "remove") and "desired" in value:
-        print(value["operation"].upper() + " EXECUTION", file=stream)
-        print("  Profile: " + value["configuration"]["profile"] + " -> " + value["desired"]["profile"], file=stream)
-        print("  Workspace: " + value["workspace"], file=stream)
-        if value["operation"] == "add":
-            print("  " + ("Reuse retained workspace." if value["reuse_workspace"] else "Create new workspace."), file=stream)
-            print("  Image: " + value["desired"]["images"]["execution"], file=stream)
-            print("  Create fresh dedicated Execution credential.", file=stream)
-        else:
-            print("  Remove Execution runtime sources and dedicated credential; retain workspace and images.", file=stream)
-        print("  Full stack will stop; restart if previously running.", file=stream)
-        print("  No downloads or persistent-data deletion.", file=stream)
-    elif value.get("operation") in ("uninstall", "reinstall") and "desired" in value:
-        print(value["operation"].upper() + " " + value["configuration"]["profile"], file=stream)
-        print("  Installation state: " + value["configuration"].get("state", "installed") +
-              " -> " + value["desired"]["state"], file=stream)
-        print("  " + ("Stop project services and remove exact managed sources." if
-              value["operation"] == "uninstall" else "Recreate exact managed sources from retained manifest."), file=stream)
-        for key, name in sorted(value["configuration"]["volumes"].items()):
-            print("  Retain " + key + ": " + name, file=stream)
-        if value["configuration"].get("retained_workspace"):
-            print("  Retain dormant workspace: " + value["configuration"]["retained_workspace"], file=stream)
-        print("  Retain images, credentials, backups, manifest and existing Core network.", file=stream)
-        print("  Leave stopped and inhibited; no downloads or persistent-data deletion.", file=stream)
+    def line(text):
+        print(text,file=stream)
+    op = value.get("operation")
+    outcome = value.get("outcome")
+    if outcome:
+        line("Result: "+outcome.replace("-"," "))
+    elif op:
+        line(op.replace("-"," ").capitalize())
+    if "provisioning" in value:
+        p = value["provisioning"]
+        line("  Profile: "+value["profile"]+"; hardware: "+value["mode"])
+        for key in value["components"]:
+            line("  "+key+": "+("reuse local image" if key in p["reused_images"] else "acquire and build if needed"))
+        if value.get("previous_customization") or value.get("customization"):
+            from lifecycle import customize
+            for label, field in (("Existing additions","previous_customization"),("Desired additions","customization")):
+                req = value.get(field)
+                specs = [] if not req else [kind+":"+r["name"]+("="+r["version"] if r["version"] else "")
+                         for kind,group in customize.selections(req).items() for r in group["packages"]]
+                line("  "+label+": "+(", ".join(specs) or "none (standard Execution)"))
+        if value["backup_before_switch"]:
+            line("  If images change: back up data, stop stack, switch images, restore prior running state.")
+            line("  Image rollback does not reverse application data migrations.")
+        elif op=="add":
+            line("  Retain existing data; briefly stop stack and add Execution.")
+        line("  No persistent data deletion.")
+    elif op=="acquire-apt":
+        line("  Resolved APT additions: "+", ".join(r["name"]+"="+r["version"] for r in value["lock"]))
+    elif op in ("provision","acquire","build","built","customize-execution","temporary-inputs") and not outcome:
+        if value.get("component"):
+            line("  "+value["component"])
+        if value.get("plans"):
+            line("  Components: "+", ".join(p["component"] for p in value["plans"]))
+        if value.get("temporary_inputs"):
+            line("  Temporary inputs: "+value["temporary_inputs"])
+        if value.get("retained_existing_entries"):
+            line("  Existing staging entries retained: "+str(len(value["retained_existing_entries"])))
     elif "configuration" in value:
         cfg=value["configuration"]
-        print(value["operation"].upper(), cfg["profile"], cfg["mode"], file=stream)
-        for key,image in cfg["images"].items():
-            print("  "+key+": "+image, file=stream)
-        for key,name in cfg["volumes"].items():
-            print("  "+key+" volume: "+name, file=stream)
+        line("  Profile: "+cfg["profile"]+"; hardware: "+cfg["mode"])
+        if "keys" in value:
+            line("  Data: "+", ".join(value["keys"]))
+        if "targets" in value:
+            line("  Restore data into new volumes: "+", ".join(sorted(value["targets"])))
+        if "desired" in value and op in ("update","rollback-image"):
+            for key,image in value["desired"]["images"].items():
+                if cfg["images"][key]!=image:
+                    line("  "+key+": "+cfg["images"][key][:12]+" -> "+image[:12])
+            line("  Backup before switch; image rollback does not reverse data migrations.")
+        if op in ("backup","restore","remove","update","rollback-image","add"):
+            line("  Full stack stops and resumes if previously running.")
+        if op=="remove":
+            line("  Remove Execution runtime and dedicated credential; retain workspace and images.")
+        if op in ("uninstall","reinstall"):
+            line("  Retain all volumes, images, backups and retained configuration; leave stopped.")
+        if op=="install":
+            line("  Create project volumes and credentials, then start selected services.")
         if "units" in value:
-            print("  units: "+", ".join(value["units"]), file=stream)
-            print("  verify components: "+", ".join(value["verify_components"]), file=stream)
-        print("  No downloads or persistent-data deletion.", file=stream)
-    else:
-        print(json.dumps(value,indent=2,sort_keys=True), file=stream)
+            line("  Services: "+", ".join(value["units"]))
+        line("  No persistent data deletion.")
+    if "backup" in value:
+        backup=value["backup"]
+        line("  Backup: "+(backup["backup"] if isinstance(backup,dict) else backup))
+    if "backups" in value:
+        if not value["backups"]:
+            line("No compatible backups found.")
+        for i,row in enumerate(value["backups"],1):
+            date=datetime.fromtimestamp(row["created"]).astimezone().isoformat(timespec="minutes")
+            line(f"  {i}. {row['backup']} | {date} | {row['bytes']/1024**2:.1f} MiB | "+", ".join(row["keys"]))
+        line("  Archive integrity is verified before restore.")
+    if "state" in value:
+        line("State: "+value["state"])
+    if "profile" in value and "provisioning" not in value:
+        line("Profile: "+value["profile"])
+    if "startup_inhibited" in value:
+        line("Startup inhibited: "+("yes" if value["startup_inhibited"] else "no"))
+    for key,row in value.get("components",{}).items():
+        container=row.get("container") or {}
+        line("  "+key+": "+row["unit"]+" / "+container.get("health","not running"))
+    if value.get("rootless") is True:
+        line("Rootless Podman: yes; SELinux: "+value.get("selinux","unknown"))
+    if value.get("temporary_inputs_retained"):
+        line("Temporary inputs retained: "+value["temporary_inputs_retained"])
+    for warning in value.get("warnings",[]):
+        line("Warning: "+warning)
 
 
 def confirm(word):
     if not sys.stdin.isatty() or not sys.stderr.isatty():
         raise HostError("Interactive approval required")
-    print("Type "+word+" to authorize the reviewed operation: ",end="",file=sys.stderr,flush=True)
-    return input()==word
+    print(word.replace("-"," ").capitalize()+" — proceed? [y/N] ",end="",file=sys.stderr,flush=True)
+    try:
+        return input().strip().lower() in ("y","yes")
+    except EOFError:
+        return False
 
 
 def secret_input():
@@ -278,201 +301,162 @@ def secret_input():
 
 def parser():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--json",action="store_true")
+    def flags(target):
+        for name in ("json","dry-run","verbose"):
+            target.add_argument("--"+name,action="store_true",default=argparse.SUPPRESS)
+    flags(p)
     sub=p.add_subparsers(dest="operation",required=True)
-    install=sub.add_parser("install")
-    install.add_argument("--mode",required=True,choices=("cpu","nvidia"))
+    def command(name,help):
+        cmd=sub.add_parser(name,help=help)
+        flags(cmd)
+        return cmd
+    install=command("install","Install or reattach retained installation")
+    install.add_argument("--mode",choices=("cpu","nvidia"))
     install.add_argument("--without-execution",action="store_true")
-    for component in c.MOUNTS:
-        install.add_argument("--"+component+"-image")
-    install.add_argument("--apply",action="store_true")
-    for operation in ("start","stop","repair"):
-        cmd=sub.add_parser(operation)
-        cmd.add_argument("component",nargs="?",choices=tuple(c.MOUNTS))
-        cmd.add_argument("--dry-run",action="store_true")
-        if operation=="repair":
-            cmd.add_argument("--apply",action="store_true")
-    backup = sub.add_parser("backup")
-    backup.add_argument("--include-models", action="store_true")
-    backup.add_argument("--apply", action="store_true")
-    restore = sub.add_parser("restore")
-    restore.add_argument("backup")
-    restore.add_argument("--apply", action="store_true")
-    for operation in ("update", "rollback-image"):
-        cmd = sub.add_parser(operation)
-        cmd.add_argument("component", nargs="?" if operation=="update" else None, choices=tuple(c.MOUNTS))
-        if operation == "update":
-            cmd.add_argument("--image")
-        cmd.add_argument("--apply", action="store_true")
-    for operation in ("add", "remove"):
-        cmd = sub.add_parser(operation)
-        cmd.add_argument("component", choices=("execution",))
-        if operation == "add":
-            cmd.add_argument("--image")
-        cmd.add_argument("--apply", action="store_true")
-    for operation in ("uninstall", "reinstall"):
-        cmd = sub.add_parser(operation)
-        cmd.add_argument("--apply", action="store_true")
-    provision = sub.add_parser("provision")
-    provision.add_argument("component", nargs="?", choices=tuple(c.MOUNTS))
-    provision.add_argument("--without-execution", action="store_true")
-    provision.add_argument("--base-image")
-    provision.add_argument("--python", action="append", default=[])
-    provision.add_argument("--apt", action="append", default=[])
-    provision.add_argument("--apply", action="store_true")
-    custom = sub.add_parser("customize")
-    custom.add_argument("component", choices=("execution",))
-    custom.add_argument("--apt", action="append", default=[])
-    custom.add_argument("--python", action="append", default=[])
-    custom.add_argument("--apply", action="store_true")
-    sub.add_parser("artifacts")
-    sub.add_parser("status")
-    sub.add_parser("doctor")
+    for op in ("start","stop","repair","update"):
+        command(op,op.capitalize()+" all or one component").add_argument("component",nargs="?",choices=tuple(c.MOUNTS))
+    command("rollback","Select previous local image").add_argument("component",choices=tuple(c.MOUNTS))
+    for op in ("add","remove"):
+        command(op,op.capitalize()+" optional Execution").add_argument("component",choices=("execution",))
+    custom=command("customize","Replace desired Execution package additions; no packages selects standard")
+    custom.add_argument("component",choices=("execution",))
+    custom.add_argument("--apt",action="append",default=[])
+    custom.add_argument("--python",action="append",default=[])
+    command("backup","Back up installation data").add_argument("--include-models",action="store_true")
+    command("restore","Restore compatible backup into new volumes").add_argument("backup",nargs="?")
+    command("uninstall","Detach runtime; retain data")
+    command("status","Show current state")
+    command("doctor","Check local host and installation")
+    p.set_defaults()  # Flags use SUPPRESS so either position works.
     return p
+
+
+def status(host, doctor=False):
+    from lifecycle import s2_detach as detach, s2_data as data
+    if not os.path.lexists(host.manifest):
+        if doctor:
+            host.clean()
+        return {"state":"absent","rootless":True,"selinux":"Enforcing"}
+    value=host.read()
+    if value.get("state")=="detached":
+        result=detach.inspect_detached(host,value)
+        if doctor:
+            host.images(value)
+            host.hardware(value["mode"])
+    else:
+        result={"state":"installed","profile":value["profile"],"images":value["images"],
+                "previous":value.get("previous",dict.fromkeys(value["images"])),
+                "volumes":value["volumes"],"retained_workspace":value.get("retained_workspace"),
+                "startup_inhibited":not data.permit_present(host),"components":host.snapshot(value)}
+        # Status should remain useful when an image or unit is missing.
+        warnings=[]
+        for check in (host.effective,host.resources):
+            try:
+                check(value)
+            except (HostError,ValueError,OSError) as exc:
+                if doctor:
+                    raise
+                warnings.append(str(exc) if isinstance(exc,HostError) else type(exc).__name__)
+        if warnings:
+            result["warnings"]=warnings
+        if doctor:
+            host.images(value)
+            host.hardware(value["mode"])
+    if doctor:
+        result.update(rootless=True,selinux="Enforcing",runtime_validated=False)
+    return result
 
 
 def main(argv=None, *, host=None):
     args=parser().parse_args(argv)
     host=Host() if host is None else host
+    dry=getattr(args,"dry_run",False)
+    as_json=getattr(args,"json",False)
+    verbose=getattr(args,"verbose",False)
+    host.preview_only=dry
+    def emit(value,stream=None):
+        show(value,as_json,stream,verbose=verbose or dry)
+    def report(value):
+        if not dry:
+            emit(value,sys.stderr)
     try:
         host.host_check()
-        integrated = (args.operation == "customize" or
-                      (args.operation in ("update","add") and args.image is None) or
-                      (args.operation == "install" and not any(getattr(args,k+"_image") for k in c.MOUNTS)))
-        if integrated:
+        op=args.operation
+        if op in ("install","update","add","customize"):
             from lifecycle import operations
-            result = operations.run(host,args.operation,component=getattr(args,"component",None),
-                mode=getattr(args,"mode","cpu"),without_execution=getattr(args,"without_execution",False),
-                apt=getattr(args,"apt",()),python=getattr(args,"python",()),apply=args.apply,
-                ask=confirm,show=lambda v: show(v,args.json,sys.stderr if args.apply else None))
-            if args.apply or result.get("outcome"):
-                show(result,args.json)
-            return 0
-        if args.operation == "provision":
-            from lifecycle import provision
-            components = provision.select(args.component, args.without_execution)
-            report = lambda value: show(value, args.json, sys.stderr if args.apply else None)
-            if args.python or args.apt or args.base_image:
-                if components != ("execution",) or not (args.python or args.apt) or not args.base_image:
-                    raise HostError("Customization requires execution, --base-image and --python or --apt")
-                from lifecycle import customize
-                result = customize.customize(host, args.base_image, args.python,
-                    apt_specs=args.apt, apply=args.apply, ask=confirm, show=report)
-            else:
-                result = provision.provision(host, components, apply=args.apply, ask=confirm, show=report)
-            if args.apply:
-                show(result, args.json)
-            return 0
-        if args.operation == "artifacts":
-            from lifecycle import artifacts
-            rows = artifacts.list_records(host.data, host.podman)
-            for row in rows:
-                try:
-                    artifacts.read(host.data, row["image_id"], row["component"], host.podman)
-                    row["local_verified"] = True
-                except (OSError, ValueError, HostError, core_build.BuildError):
-                    row["local_verified"] = False
-            show({"artifacts": rows}, args.json)
-            return 0
-        if args.operation in ("backup", "restore"):
+            result=operations.run(host,op,component=getattr(args,"component",None),
+                mode=getattr(args,"mode",None),without_execution=getattr(args,"without_execution",False),
+                apt=getattr(args,"apt",()),python=getattr(args,"python",()),apply=not dry,
+                ask=confirm,show=report)
+        elif op in ("status","doctor"):
+            result=status(host,op=="doctor")
+        elif op in ("backup","restore"):
             from lifecycle import s2_data as data
-            token = data.new_token()
-            if args.operation == "backup":
-                plan = data.backup_plan(host, "s2-backup-"+token, args.include_models)
-                apply = data.apply_backup
+            token=data.new_token()
+            if op=="backup":
+                plan=data.backup_plan(host,"s2-backup-"+token,args.include_models)
+                apply=data.apply_backup
             else:
-                plan = data.restore_plan(host, args.backup, token)
-                apply = data.apply_restore
-            show(plan, args.json, sys.stderr if args.apply and args.json else None)
-            if args.apply:
-                show(apply(host, plan, confirm), args.json)
-            return 0
-        if args.operation in ("update", "rollback-image"):
+                name=args.backup
+                if name is None:
+                    rows=data.backup_choices(host)
+                    if dry:
+                        emit({"operation":"restore","backups":rows})
+                        return 0
+                    if not rows:
+                        raise HostError("No compatible backups")
+                    if not sys.stdin.isatty() or not sys.stderr.isatty():
+                        raise HostError("Interactive backup selection required; specify a backup ID")
+                    show({"operation":"restore","backups":rows},False,sys.stderr)
+                    print("Select backup number (Enter cancels): ",end="",file=sys.stderr,flush=True)
+                    try:
+                        choice=int(input())
+                    except (EOFError,ValueError):
+                        raise HostError("Restore selection canceled") from None
+                    if not 1<=choice<=len(rows):
+                        raise HostError("Invalid backup selection")
+                    name=rows[choice-1]["backup"]
+                plan=data.restore_plan(host,name,token)
+                apply=data.apply_restore
+            report(plan)
+            result=plan if dry else apply(host,plan,confirm)
+        elif op=="rollback":
             from lifecycle import s2_data as data, s2_images as images
-            plan = images.image_plan(host, args.operation, args.component,
-                                     getattr(args, "image", None), "s2-backup-"+data.new_token())
-            show(plan, args.json, sys.stderr if args.apply and args.json else None)
-            if args.apply:
-                show(images.apply_image(host, plan, confirm), args.json)
-            return 0
-        if args.operation in ("add", "remove"):
+            plan=images.image_plan(host,"rollback-image",args.component,None,"s2-backup-"+data.new_token())
+            report(plan)
+            result=plan if dry else images.apply_image(host,plan,confirm)
+        elif op=="remove":
             from lifecycle import s2_execution as execution
-            plan = execution.transition_plan(host, args.operation, getattr(args, "image", None))
-            show(plan, args.json, sys.stderr if args.apply and args.json else None)
-            if args.apply:
-                show(execution.apply_transition(host, plan, confirm), args.json)
-            return 0
-        if args.operation in ("uninstall", "reinstall"):
+            plan=execution.transition_plan(host,op)
+            report(plan)
+            result=plan if dry else execution.apply_transition(host,plan,confirm)
+        elif op=="uninstall":
             from lifecycle import s2_detach as detach
-            plan = detach.detach_plan(host, args.operation)
-            show(plan, args.json, sys.stderr if args.apply and args.json else None)
-            if args.apply:
-                show(detach.apply_detach(host, plan, confirm), args.json)
-            return 0
-        if args.operation=="install":
-            profile="core" if args.without_execution else "local"
-            images={k:getattr(args,k+"_image") for k in c.MOUNTS if getattr(args,k+"_image") is not None}
-            if os.path.lexists(host.manifest):
-                value=host.read()
-                if value.get("state") == "detached":
-                    raise HostError("Retained installation exists; use reinstall")
-                if (value["profile"],value["mode"],value["images"])!=(profile,args.mode,images):
-                    raise HostError("Existing installation differs; no implicit update or adoption")
-                host.effective(value)
-                host.resources(value)
-                show({"outcome":"already-installed","components":host.snapshot(value)},args.json)
-                return 0
-            value=c.fresh(profile,args.mode,images,secrets.token_hex(16))
-            plan=install_plan(host,value)
-            show(plan,args.json,sys.stderr if args.apply and args.json else None)
-            if args.apply:
-                show(apply_install(host,value,plan,confirm,secret_input),args.json)
-            return 0
-        if args.operation=="doctor" and not os.path.lexists(host.manifest):
-            host.clean()
-            show({"rootless":True,"selinux":"Enforcing","installation":"absent",
-                  "scope":"No image, port, network or hardware clearance until install preview"},args.json)
-            return 0
-        if args.operation in ("status","doctor"):
-            value=host.read()
-            if value.get("state") == "detached":
-                from lifecycle import s2_detach as detach
-                result = detach.inspect_detached(host, value)
-                if args.operation == "doctor":
-                    host.images(value)
-                    host.hardware(value["mode"])
-                    result.update(rootless=True, selinux="Enforcing", runtime_validated=False)
-                show(result, args.json)
-                return 0
-            host.effective(value)
-            host.resources(value)
-            from lifecycle.s2_data import permit_present
-            result={"state":"installed","profile":value["profile"],
-                    "images":value["images"],"previous":value.get("previous",dict.fromkeys(value["images"])),
-                    "volumes":value["volumes"],"retained_workspace":value.get("retained_workspace"),
-                    "startup_inhibited":not permit_present(host),"components":host.snapshot(value)}
-            if args.operation=="doctor":
-                host.images(value)
-                host.hardware(value["mode"])
-                result["rootless"]=True
-                result["selinux"]="Enforcing"
-            show(result,args.json)
-            return 0
-        plan=operation_plan(host,args.operation,args.component)
-        preview = args.dry_run or (args.operation=="repair" and not args.apply)
-        show(plan,args.json,sys.stderr if args.json and not preview else None)
-        if preview:
-            return 0
-        if args.operation=="repair" and not confirm("REPAIR"):
-            raise HostError("Repair not authorized")
-        show(routine(host,plan),args.json)
+            plan=detach.detach_plan(host,op)
+            report(plan)
+            result=plan if dry else detach.apply_detach(host,plan,confirm)
+        else:
+            plan=operation_plan(host,op,args.component)
+            report(plan)
+            if dry:
+                result=plan
+            else:
+                if op=="repair" and not confirm("REPAIR"):
+                    raise HostError("Repair not authorized")
+                result=routine(host,plan)
+        if dry:
+            result=dict(result,dry_run=True,generator_validation="deferred; no temporary files created")
+        emit(result)
         return 0
-    except (HostError, c.ConfigError, core_build.BuildError, OSError, ValueError) as exc:
-        print("S1 refused or failed: "+(str(exc) if isinstance(exc,(HostError,c.ConfigError)) else type(exc).__name__),
-              file=sys.stderr)
+    except (HostError,c.ConfigError,core_build.BuildError,OSError,ValueError,EOFError) as exc:
+        message=str(exc) if isinstance(exc,(HostError,c.ConfigError,core_build.BuildError)) else type(exc).__name__
+        if as_json:
+            print(json.dumps({"outcome":"failed","error":message}),file=sys.stdout)
+        else:
+            print("AI-contained refused or failed: "+message,file=sys.stderr)
         return 1
     except KeyboardInterrupt:
-        print("S1 interrupted; inspect status before retry.",file=sys.stderr)
+        print("AI-contained interrupted; inspect status before retry.",file=sys.stderr)
         return 130
 
 

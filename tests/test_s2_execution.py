@@ -76,8 +76,8 @@ class TransitionTests(unittest.TestCase):
         self.host.inhibit.assert_not_called()
         self.host.create_secret.assert_not_called()
         self.host.create_volume.assert_not_called()
-        self.assertFalse(parser().parse_args(["add","execution","--image",IMAGES["execution"]]).apply)
-        self.assertTrue(parser().parse_args(["remove","execution","--apply"]).apply)
+        self.assertFalse(getattr(parser().parse_args(["add","execution"]),"dry_run",False))
+        self.assertTrue(parser().parse_args(["remove","execution","--dry-run"]).dry_run)
 
     def test_collision_and_ipc_refused(self):
         self.host.names.side_effect = lambda k: {"ai-contained-workspace"} if k=="volume" else set()
