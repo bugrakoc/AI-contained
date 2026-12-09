@@ -199,6 +199,10 @@ def show(value, as_json=False, stream=None, *, verbose=False):
         return
     def line(text):
         print(text,file=stream)
+    if value.get("dry_run"):
+        line("Read-only preview; no application, downloads or deployment changes.")
+        if value.get("generator_validation"):
+            line("  Generator validation deferred until application.")
     op = value.get("operation")
     outcome = value.get("outcome")
     if outcome:
@@ -384,7 +388,7 @@ def main(argv=None, *, host=None):
     previous_preview=getattr(host,"preview_only",False)
     host.preview_only=dry
     def emit(value,stream=None):
-        show(value,as_json,stream,verbose=verbose or dry)
+        show(value,as_json,stream,verbose=verbose)
     def report(value):
         if not dry:
             emit(value,sys.stderr)

@@ -56,6 +56,20 @@ class RecoveryTests(unittest.TestCase):
         self.assertTrue(args.include_models and args.dry_run)
         self.assertEqual(parser().parse_args(["restore",NAME]).backup, NAME)
 
+    def test_backup_selection_filters_compatibility_and_sizes(self):
+        path=self.fixture_backup()
+        rows=d.backup_choices(self.host)
+        self.assertEqual([r["backup"] for r in rows],[NAME])
+        self.assertEqual(rows[0]["keys"],["cache","ollama-state","ui"])
+        self.assertGreater(rows[0]["bytes"],0)
+        self.assertEqual(rows[0]["integrity"],"not yet verified")
+        self.host.podman.return_value="0 2000 1"
+        self.assertEqual(d.backup_choices(self.host),[])
+        self.host.podman.return_value="0 1000 1"
+        with (path/"ui.tar").open("ab") as stream:
+            stream.write(b"changed")
+        self.assertEqual(d.backup_choices(self.host),[])
+
     def test_scope_and_preview_without_writes(self):
         plan = d.backup_plan(self.host, NAME)
         self.assertEqual(plan["keys"], ["cache","ollama-state","ui"])

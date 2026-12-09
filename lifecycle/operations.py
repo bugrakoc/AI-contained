@@ -127,6 +127,7 @@ def run(host, operation, *, component=None, mode=None, without_execution=False,
                 "profile":("core" if without_execution else "local") if before is None else before["profile"],
                 "mode":mode if before is None else before["mode"],
                 "provisioning":preview,"reviewed_sources":sources,
+                "source_snapshot_note":"Synthetic base IDs in reviewed_sources are comparison-only, not deployable images",
                 "customization":request,"previous_customization":prior["request"] if prior else None,
                 "preserved_exact_locks":expected_locks,"deletes_data":False,
                 "deployment_changes":True,"backup_before_switch":operation in ("update","customize")}

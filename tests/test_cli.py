@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from lifecycle import s1, operations, s2_data
-from lifecycle.host import HostError
+from lifecycle.host import Host, HostError
 
 
 class CLITests(unittest.TestCase):
@@ -66,3 +66,25 @@ class CLITests(unittest.TestCase):
             self.assertEqual(s1.main(["restore","--json","--dry-run"],host=Mock()),0)
         self.assertEqual(json.loads(out.getvalue())["backups"],[])
         choices.assert_called_once()
+
+    def test_generator_preview_never_writes_temporary_files(self):
+        host=Host()
+        host.preview_only=True
+        with patch("lifecycle.install_checks.generator_check",side_effect=AssertionError):
+            host.generator({})
+
+    def test_auto_mode_refuses_failed_nvidia_prerequisites(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            device=root/"gpu"
+            device.mkdir()
+            (device/"vendor").write_text("0x10de")
+            (device/"class").write_text("0x030000")
+            host=Host()
+            with patch("lifecycle.host.Path",return_value=root), \
+                 patch.object(host,"hardware",side_effect=HostError("NVIDIA policy")):
+                with self.assertRaisesRegex(HostError,"NVIDIA policy"):
+                    host.detect_mode()
+            (device/"vendor").write_text("0x1234")
+            with patch("lifecycle.host.Path",return_value=root):
+                self.assertEqual(host.detect_mode(),"cpu")
