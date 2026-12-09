@@ -32,6 +32,7 @@ def directory(path, *, create=False, private=False):
     if not path.exists() and create:
         directory(path.parent, create=True)
         path.mkdir(mode=0o700)
+        sync_directory(path.parent)
     if not path.exists():
         return
     info = path.lstat()
@@ -356,6 +357,53 @@ class Host:
             if users - (set() if dormant else {c.PREFIX+component}):
                 raise HostError("Unexpected volume consumer: " + key)
         return path
+
+    def maintenance_mounts(self, value):
+        """Reject foreign mounts overlapping selected data or project IPC.
+
+        Podman volume filters alone need not detect parent-directory binds.
+        Read mount metadata only, not environment variables or secret data.
+        Cooperative host check; not a sandbox against other host processes.
+        """
+        paths = [self.volume(value, key).resolve() for key in value["volumes"]]
+        if value.get("retained_workspace") is not None:
+            paths.append(self.volume(value, "workspace").resolve())
+        paths.append(self.runtime/"ai-contained-ipc")
+        for name in sorted(self.names("container") - selected_names(value)):
+            mounts = decode(self.podman("container", "inspect", "--format",
+                                        "{{json .Mounts}}", name))
+            if mounts is None:
+                mounts = []
+            if not isinstance(mounts, list):
+                raise HostError("Unexpected foreign mount inventory")
+            for mount in mounts:
+                if not isinstance(mount, dict):
+                    raise HostError("Unexpected foreign mount metadata")
+                kind = mount.get("Type")
+                if kind == "tmpfs":
+                    continue
+                source = mount.get("Source")
+                if not isinstance(source, str) or not Path(source).is_absolute():
+                    raise HostError("Unverified foreign mount source")
+                path = Path(source).resolve()
+                if any(path == root or path in root.parents or root in path.parents
+                       for root in paths):
+                    raise HostError("Foreign mount overlaps project data or IPC")
+
+    def maintenance_ipc(self, value):
+        """Do not let systemd recursively clean an unexpected IPC object."""
+        path = self.runtime/"ai-contained-ipc"
+        if not os.path.lexists(path):
+            return
+        if value["profile"] != "local":
+            raise HostError("Unexpected Core-only IPC directory")
+        info = path.lstat()
+        if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
+                or stat.S_IMODE(info.st_mode) != 0o770):
+            raise HostError("Unexpected IPC directory ownership or mode")
+        for entry in path.iterdir():
+            if entry.name != "terminal.sock" or not stat.S_ISSOCK(entry.lstat().st_mode):
+                raise HostError("Unexpected IPC contents; no automatic cleanup")
 
     def resources(self, value):
         for key in value["volumes"]:
