@@ -130,8 +130,8 @@ def run(host, operation, *, component=None, mode="cpu", without_execution=False,
         if not apply:
             return plan
         # No-op standard update requires no approval, acquisition or stop.
-        if (operation == "update" and request is None and
-                preview["reused_images"] == {k:before["images"][k] for k in components}):
+        if (operation == "update" and
+                preview["reused_images"] == {k:preferred[k] for k in components}):
             return {"outcome":"up-to-date","operation":operation,"downloads":False,"deployment_changes":False}
         if not ask(operation.upper()):
             raise HostError("Operation not authorized")
@@ -168,12 +168,18 @@ def run(host, operation, *, component=None, mode="cpu", without_execution=False,
             raise HostError("Provisioning selection changed after approval")
         result = provision.provision(host,components,apply=True,ask=authorized,show=show,
                                      preferred=preferred,lock=nullcontext)
+        if result.get("new_container_residue"):
+            raise HostError("Provisioning left unverified container residue; inspect before deployment")
         selected = result["images"]
+        if set(selected) != set(components):
+            raise HostError("Provisioned component selection differs from approved scope")
         unchanged()
         if request is not None:
             result = customize.customize(host,selected["execution"],python,apt_specs=apt,
                                         apply=True,ask=authorized,show=report,lock=nullcontext,
                                         preferred=before["images"]["execution"],expected_locks=expected_locks)
+            if result.get("new_container_residue"):
+                raise HostError("Customization left unverified container residue; inspect before deployment")
             selected["execution"] = result["image_id"]
         unchanged()
         if operation == "install":

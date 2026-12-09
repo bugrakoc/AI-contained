@@ -87,6 +87,18 @@ class IntegratedTests(unittest.TestCase):
         self.ask.assert_not_called()
         self.deploy.assert_not_called()
 
+    def test_unverified_provisioning_residue_blocks_deployment(self):
+        old=self.provide.side_effect
+        def residue(*args,**kwargs):
+            result=old(*args,**kwargs)
+            if kwargs["apply"]:
+                result["new_container_residue"]=["unknown"]
+            return result
+        self.provide.side_effect=residue
+        with self.assertRaisesRegex(HostError,"residue"):
+            self.run_op()
+        self.deploy.assert_not_called()
+
     def test_preserved_customization_uses_exact_versions_and_hashes(self):
         req=o.customize.request(["humanize"])
         rows=[{"name":"humanize","version":"4.17.0","sha256":"a"*64}]
@@ -97,3 +109,21 @@ class IntegratedTests(unittest.TestCase):
         self.assertEqual(custom.call_args.args[2],["humanize==4.17.0"])
         self.assertEqual(custom.call_args.kwargs["expected_locks"],{"python":rows})
         self.ask.assert_called_once_with("UPDATE")
+
+    def test_customized_update_is_noop_when_reviewed_parent_current(self):
+        req=o.customize.request(["humanize"])
+        rows=[{"name":"humanize","version":"4.17.0","sha256":"a"*64}]
+        self.custom.return_value={"request":req,"lock":rows,"base":{"image_id":"e"*64}}
+        self.preview={"reused_images":{"execution":"e"*64}}
+        self.assertEqual(self.run_op()["outcome"],"up-to-date")
+        self.ask.assert_not_called()
+        self.deploy.assert_not_called()
+
+    def test_core_install_plans_only_core_components(self):
+        self.host.manifest.unlink()
+        result=o.run(self.host,"install",without_execution=True,apply=False,
+                     ask=self.ask,show=Mock(),lock=self.lock)
+        self.assertEqual(result["components"],["inference","webui"])
+        self.assertNotIn("execution",result["reviewed_sources"])
+        self.ask.assert_not_called()
+        self.host.create_volume.assert_not_called()
