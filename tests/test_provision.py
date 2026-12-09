@@ -27,6 +27,8 @@ class ProvisionTests(unittest.TestCase):
         self.assertEqual([x["reference"] for x in result["bases"]],
                          list(artifacts.base_references("inference")+artifacts.base_references("webui")))
         host.podman.assert_not_called()
+        self.assertFalse(result["downloads"])
+        self.assertTrue(result["acquisition_requires_approval"])
 
     def test_declined_pull_no_mutation(self):
         host = Mock()
@@ -91,6 +93,57 @@ class ProvisionTests(unittest.TestCase):
                                 show=Mock(),lock=nullcontext,staging=lambda:root)
             self.assertTrue(old.is_dir())
             self.assertEqual(len(list(root.glob("stage-*"))),1)
+
+    def test_cleanup_only_current_verified_stage(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            old = root/"unknown"
+            old.mkdir()
+            (old/"proof").write_text("keep")
+            stage = root/"stage-current"
+            stage.mkdir(mode=0o700)
+            (stage/"inference").mkdir()
+            plan = {"component":"inference"}
+            with patch.object(p,"containers",return_value=set()), \
+                 patch.object(p,"stage_unmounted",return_value=True), \
+                 patch.object(p.core,"verify_bundle"):
+                residue, reason = p.dispose(Mock(),stage,stage.stat(),set(),
+                    ["inference"],{"inference":plan},{},[],0)
+            self.assertEqual((residue,reason),([],None))
+            self.assertFalse(stage.exists())
+            self.assertEqual((old/"proof").read_text(),"keep")
+
+    def test_cleanup_keeps_unknown_and_mounted_inputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp).resolve()/"stage-current"
+            stage.mkdir()
+            (stage/"unknown").write_text("keep")
+            with patch.object(p,"containers",return_value=set()):
+                for mounted in (True,False):
+                    with patch.object(p,"stage_unmounted",return_value=not mounted):
+                        residue, reason = p.dispose(Mock(),stage,stage.stat(),set(),
+                            [],{},{},[],0)
+                    self.assertIsNotNone(reason)
+                    self.assertEqual((stage/"unknown").read_text(),"keep")
+
+    def test_parent_mount_blocks_disposal(self):
+        host = Mock()
+        host.podman.return_value = '[{"Type":"bind","Source":"/home"}]'
+        self.assertFalse(p.stage_unmounted(host,Path("/home/user/stage"),{"id"}))
+
+    def test_receipt_io_preserves_strict_private_format(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            path = root/"receipt.json"
+            artifacts.write_exclusive(path,b'{"schema":1}')
+            self.assertEqual(artifacts.read_receipt(path),{"schema":1})
+            path.chmod(0o644)
+            with self.assertRaises(artifacts.Error):
+                artifacts.read_receipt(path)
+            path.chmod(0o600)
+            path.write_text('{"schema":1,"schema":2}')
+            with self.assertRaises(artifacts.Error):
+                artifacts.read_receipt(path)
 
 
 if __name__ == "__main__":

@@ -1,15 +1,91 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Private local artifact receipts; not independent supply-chain attestation."""
+import json
 import os
+import stat
 from pathlib import Path
 from lifecycle import core_build, lean_core_build, execution_build, preview, webui_core_build
 import re
-from lifecycle import migration_config as cfg, migration_registry as reg
-from lifecycle import package_operations as ops, migration_diagnostics as diagnostic
-from lifecycle import migration_commands as commands
 
 Error = core_build.BuildError
 PINS = dict(lean_core_build.PINS, execution=execution_build.PIN)
+
+
+# Keep receipt I/O independent of historical migration records.
+RECEIPT_LIMIT = 1024 * 1024
+
+
+def safe_dir(path, private=False):
+    path = Path(path)
+    if not path.is_absolute():
+        raise Error("Unsafe configuration directory: absolute path required")
+    if path.resolve() != path:
+        raise Error("Unsafe configuration directory: symbolic-link or noncanonical ancestors unsupported; review canonical path without modifying deployed configuration")
+    for parent in (path, *path.parents):
+        info = parent.lstat()
+        # The sticky root-owned temporary directory is allowed only as an
+        # ancestor, not a bundle root or writable configuration parent.
+        sticky = parent != path and info.st_uid == 0 and info.st_mode & stat.S_ISVTX
+        if (not stat.S_ISDIR(info.st_mode) or info.st_uid not in (0, os.getuid())
+                or (info.st_mode & 0o022 and not sticky)):
+            raise Error("Unsafe configuration ancestor")
+    info = path.lstat()
+    if info.st_uid != os.getuid() or (private and info.st_mode & 0o077):
+        raise Error("Configuration directory ownership or permissions mismatch")
+    return path
+
+def read_file(path, private=False):
+    safe_dir(path.parent, private)
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as f:
+        info = os.fstat(f.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                or info.st_nlink != 1 or info.st_size > RECEIPT_LIMIT
+                or info.st_mode & (0o7022 | (0o077 if private else 0))):
+            raise Error("Unsafe configuration file")
+        data = f.read(RECEIPT_LIMIT + 1)
+        after = os.fstat(f.fileno())
+        if len(data) > RECEIPT_LIMIT or (info.st_size, info.st_mtime_ns, info.st_ctime_ns) != (
+                after.st_size, after.st_mtime_ns, after.st_ctime_ns):
+            raise Error("Configuration changed during read")
+    return data, stat.S_IMODE(info.st_mode)
+
+def sync_dir(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+def write_exclusive(path, data):
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        os.fchmod(f.fileno(), 0o600)
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    sync_dir(path.parent)
+
+
+def valid_digest(value):
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
+
+
+def read_receipt(path):
+    raw, mode = read_file(path, private=True)
+    if mode != 0o600:
+        raise Error("Unsafe artifact receipt mode")
+    def unique(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise Error("Duplicate artifact receipt field")
+            result[key] = value
+        return result
+    try:
+        return json.loads(raw, object_pairs_hook=unique)
+    except (ValueError, UnicodeError):
+        raise Error("Malformed artifact receipt") from None
 
 
 def base_references(component):
@@ -38,10 +114,10 @@ def private_directory(path):
     if not path.is_absolute() or path.resolve() != path:
         raise Error("Unsafe artifact directory")
     if not path.exists():
-        private_directory(path.parent) if not path.parent.exists() else cfg.safe_dir(path.parent)
+        private_directory(path.parent) if not path.parent.exists() else safe_dir(path.parent)
         path.mkdir(mode=0o700)
-        cfg.sync_dir(path.parent)
-    return cfg.safe_dir(path, private=True)
+        sync_dir(path.parent)
+    return safe_dir(path, private=True)
 
 
 def validate_record_metadata(record):
@@ -58,7 +134,7 @@ def validate_record_metadata(record):
     component = plan.get("component")
     image = record["output_image_id"]
     digest = plan.get("plan_sha256")
-    if (component not in PINS or not reg.valid_digest(image) or not reg.valid_digest(digest)
+    if (component not in PINS or not valid_digest(image) or not valid_digest(digest)
             or core_build.canonical({k:v for k,v in plan.items() if k != "plan_sha256"}) != digest
             or plan.get("operation") != ("offline-execution-build" if component == "execution" else "offline-core-build")
             or plan.get("pull") != "never" or plan.get("network") != "none" or plan.get("deploy") is not False):
@@ -79,7 +155,7 @@ def validate_record_metadata(record):
                 or not isinstance(source["reference"], str)
                 or not re.fullmatch(r"docker\.io/ollama/ollama@sha256:[0-9a-f]{64}", source["reference"])
                 or not re.fullmatch(r"docker\.io/library/python@sha256:[0-9a-f]{64}", base["reference"])
-                or not all(reg.valid_digest(x["id"]) and x["platform"] == "linux/amd64" for x in (base, source))
+                or not all(valid_digest(x["id"]) and x["platform"] == "linux/amd64" for x in (base, source))
                 or base["id"] == source["id"]):
             raise Error("Invalid two-pin Inference build receipt")
     if component == "inference" and isinstance(source, dict) and source["reference"] == lean_core_build.OLLAMA:
@@ -117,17 +193,17 @@ def publish(record, podman, *, root=None):
     directory = private_directory(root / "artifacts")
     path = directory / (image + ".json")
     if os.path.lexists(path):
-        if reg.read(path) != record:
+        if read_receipt(path) != record:
             raise Error("Conflicting local artifact receipt")
     else:
-        reg.write(path, record)
+        write_exclusive(path, json.dumps(record, sort_keys=True).encode())
 
 
 def read(root, image, component, podman):
-    if not reg.valid_digest(image):
+    if not valid_digest(image):
         raise Error("Select a full immutable local artifact ID")
-    directory = cfg.safe_dir(root / "artifacts", private=True)
-    record = reg.read(directory / (image + ".json"))
+    directory = safe_dir(root / "artifacts", private=True)
+    record = read_receipt(directory / (image + ".json"))
     if validate_record(record, podman) != (component, image):
         raise Error("Artifact receipt component or image differs")
     return record
@@ -137,12 +213,12 @@ def list_records(root, podman):
     directory = root / "artifacts"
     if not os.path.lexists(directory):
         return []
-    cfg.safe_dir(directory, private=True)
+    safe_dir(directory, private=True)
     result = []
     for path in sorted(directory.iterdir()):
-        if path.suffix != ".json" or not reg.valid_digest(path.stem):
+        if path.suffix != ".json" or not valid_digest(path.stem):
             raise Error("Unexpected artifact record path")
-        record = reg.read(path)
+        record = read_receipt(path)
         if record.get("output_image_id") != path.stem:
             raise Error("Artifact receipt name differs")
         component = record["plan"]["component"]
@@ -154,7 +230,12 @@ def list_records(root, podman):
 
 
 def pull_bases(podman, exists, host_check, ask, show, *, apply=False, interactive=False,
-               lock=diagnostic.lock_runtime, run=commands.invoke):
+               lock=None, run=None):
+    # Legacy CLI only; S3 never invokes this workflow.
+    from lifecycle import package_operations as ops, migration_diagnostics as diagnostic
+    from lifecycle import migration_commands as commands
+    lock = diagnostic.lock_runtime if lock is None else lock
+    run = commands.invoke if run is None else run
     if apply and not interactive:
         raise Error("Interactive operator approval required")
     def current():

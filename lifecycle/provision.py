@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Operator-only standard provisioning; no deployment or cache lifecycle."""
+import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
+import stat
 import sys
 import tempfile
 
@@ -39,7 +42,8 @@ def inspect_base_plan(components, inspect, exists):
             local = artifacts.verify_base(component, ref, inspect) if exists(ref) else None
             rows.append({"component": component, "reference": ref, "local": local})
     return {"operation": "provision", "components": list(components), "bases": rows,
-            "downloads": True, "build_network": "none", "deployment_changes": False}
+            "downloads": False, "acquisition_requires_approval": True,
+            "build_network": "none", "deployment_changes": False}
 
 
 def prepare(component, inspect):
@@ -120,6 +124,78 @@ def containers(host):
                            "--format", "{{.ID}}").splitlines())
 
 
+def stage_unmounted(host, stage, ids):
+    # No speculative cleanup: a mount inspection failure leaves this stage.
+    for identity in ids:
+        mounts = json.loads(host.podman("container", "inspect", "--format",
+                                       "{{json .Mounts}}", identity))
+        if mounts is None:
+            mounts = []
+        if not isinstance(mounts, list):
+            return False
+        for mount in mounts:
+            if not isinstance(mount, dict):
+                return False
+            if mount.get("Type") == "tmpfs":
+                continue
+            source = mount.get("Source")
+            if not isinstance(source, str) or not Path(source).is_absolute():
+                return False
+            source = Path(source).resolve()
+            if source == stage or source in stage.parents or stage in source.parents:
+                return False
+    # A same-filesystem bind mount is not reliably detected by ismount().
+    for line in Path("/proc/self/mountinfo").read_text().splitlines():
+        field = line.split()[4]
+        mount = Path(re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), field))
+        if mount == stage or stage in mount.parents:
+            return False
+    return True
+
+
+def dispose(host, stage, original, before, pending, plans, prepared, build, counter):
+    """Only dispose the current successful operation's known verified files."""
+    residue = sorted(containers(host)-before)
+    current = stage.lstat()
+    if (residue or stage.is_symlink() or stage.resolve() != stage
+            or (current.st_dev, current.st_ino) != (original.st_dev, original.st_ino)
+            or not shutil.rmtree.avoids_symlink_attacks):
+        return residue, "Uncertain temporary directory or new engine resources"
+    try:
+        if not stage_unmounted(host, stage, before):
+            return residue, "Temporary inputs may still be mounted"
+        expected = set(pending) | {"step-"+str(n)+".log" for n in range(1,counter+1)}
+        if "execution" in build:
+            expected |= {"context", "image-id"}
+        if {x.name for x in stage.iterdir()} != expected:
+            return residue, "Unexpected temporary directory entries"
+        for c in pending:
+            plan = plans[c]
+            if c == "execution":
+                if execution.verify_bundle(stage/c, prepared[c][1]) != plan["bundle"]:
+                    return residue, "Execution bundle changed"
+            else:
+                (core.verify_bundle if c == "inference" else webui.verify_bundle)(stage/c, plan)
+        if "execution" in build:
+            context = prepared["execution"][2]
+            execution.directory(stage/"context")
+            if {x.name for x in (stage/"context").iterdir()} != set(context):
+                return residue, "Unexpected build context entries"
+            if any(execution.regular(stage/"context"/name, 1024**2) != data
+                   for name, data in context.items()):
+                return residue, "Build context changed"
+            execution.regular(stage/"image-id", 256)
+        for n in range(1,counter+1):
+            info = (stage/("step-"+str(n)+".log")).lstat()
+            if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                    or info.st_uid != os.getuid() or info.st_mode & 0o077):
+                return residue, "Unexpected diagnostic file"
+    except (OSError, ValueError, HostError, IndexError):
+        return residue, "Could not verify temporary inputs for disposal"
+    shutil.rmtree(stage)
+    return residue, None
+
+
 def provision(host, components, *, apply, ask, show, exists=image_exists,
               lock=core_build.lock_runtime, staging=temporary_root):
     host.host_check()
@@ -160,6 +236,10 @@ def provision(host, components, *, apply, ask, show, exists=image_exists,
         before = containers(host)
         stage = Path(tempfile.mkdtemp(prefix="stage-", dir=staging()))
         original = stage.stat()
+        prior = sorted(x.name for x in stage.parent.iterdir() if x != stage)
+        if prior:
+            show({"operation": "temporary-inputs", "retained_existing_entries": prior,
+                  "adopted": False, "deleted": False})
         counter = 0
 
         def execute(*args):
@@ -212,18 +292,13 @@ def provision(host, components, *, apply, ask, show, exists=image_exists,
                 records[c] = record
                 show({"operation": "built", "component": c,
                       "image_id": record["output_image_id"], "deployment_authorized": False})
-            # Never clean a prior stage or any Podman resource. Keep this stage
-            # if the engine has new containers or its directory identity changed.
-            residue = sorted(containers(host)-before)
-            current = stage.lstat()
-            if (not residue and not stage.is_symlink()
-                    and (current.st_dev, current.st_ino) == (original.st_dev, original.st_ino)
-                    and shutil.rmtree.avoids_symlink_attacks):
-                shutil.rmtree(stage)
+            residue, retention = dispose(host, stage, original, before, pending,
+                                         plans, prepared, build, counter)
             return {"operation": "provision", "images": {
                 c: records[c]["output_image_id"] for c in components},
                 "built": build, "temporary_inputs_retained": str(stage) if stage.exists() else None,
-                "new_container_residue": residue, "deployment_changes": False}
+                "new_container_residue": residue, "retention_reason": retention,
+                "deployment_changes": False}
         finally:
             if stage.exists():
                 print("Temporary provisioning inputs retained: "+str(stage),
