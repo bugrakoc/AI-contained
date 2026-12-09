@@ -50,7 +50,7 @@ def credential_id(host):
     return ident
 
 
-def foreign_consumers(host, value):
+def foreign_consumers(host, value, *, check_secrets=True):
     """Conservative metadata check; never request or print secret values.
 
     Podman secret rm itself permits removing in-use secrets. CLI provenance
@@ -61,19 +61,21 @@ def foreign_consumers(host, value):
     ipc = host.runtime / IPC_PATH
     selected = {c.PREFIX+k for k in value["images"]}
     for name in sorted(host.names("container") - selected):
-        args = decode(host.podman("container", "inspect", "--format",
-                                 "{{json .Config.CreateCommand}}", name))
+        if check_secrets:
+            args = decode(host.podman("container", "inspect", "--format",
+                                     "{{json .Config.CreateCommand}}", name))
         mounts = decode(host.podman("container", "inspect", "--format",
                                    "{{json .Mounts}}", name))
-        mounted = decode(host.podman("container", "inspect", "--format",
-                                    "{{json .Config.Secrets}}", name))
-        if (not isinstance(args, list) or not args
-                or any(not isinstance(arg, str) for arg in args)
-                or Path(args[0]).name != "podman"
-                or not any(arg in ("run", "create") for arg in args[1:4])
-                or any(arg.startswith("--secret") for arg in args)
-                or mounted not in (None, [])):
-            raise HostError("Foreign container secret use cannot be ruled out")
+        if check_secrets:
+            mounted = decode(host.podman("container", "inspect", "--format",
+                                        "{{json .Config.Secrets}}", name))
+            if (not isinstance(args, list) or not args
+                    or any(not isinstance(arg, str) for arg in args)
+                    or Path(args[0]).name != "podman"
+                    or not any(arg in ("run", "create") for arg in args[1:4])
+                    or any(arg.startswith("--secret") for arg in args)
+                    or mounted not in (None, [])):
+                raise HostError("Foreign container secret use cannot be ruled out")
         if mounts is None:
             mounts = []
         if not isinstance(mounts, list):
