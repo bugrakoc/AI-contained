@@ -313,6 +313,11 @@ def parser():
     for operation in ("uninstall", "reinstall"):
         cmd = sub.add_parser(operation)
         cmd.add_argument("--apply", action="store_true")
+    provision = sub.add_parser("provision")
+    provision.add_argument("component", nargs="?", choices=tuple(c.MOUNTS))
+    provision.add_argument("--without-execution", action="store_true")
+    provision.add_argument("--apply", action="store_true")
+    sub.add_parser("artifacts")
     sub.add_parser("status")
     sub.add_parser("doctor")
     return p
@@ -323,6 +328,25 @@ def main(argv=None, *, host=None):
     host=Host() if host is None else host
     try:
         host.host_check()
+        if args.operation == "provision":
+            from lifecycle import provision
+            components = provision.select(args.component, args.without_execution)
+            result = provision.provision(host, components, apply=args.apply, ask=confirm,
+                show=lambda value: show(value, args.json, sys.stderr if args.apply else None))
+            if args.apply:
+                show(result, args.json)
+            return 0
+        if args.operation == "artifacts":
+            from lifecycle import artifacts
+            rows = artifacts.list_records(host.data, host.podman)
+            for row in rows:
+                try:
+                    artifacts.read(host.data, row["image_id"], row["component"], host.podman)
+                    row["local_verified"] = True
+                except (OSError, ValueError, HostError):
+                    row["local_verified"] = False
+            show({"artifacts": rows}, args.json)
+            return 0
         if args.operation in ("backup", "restore"):
             from lifecycle import s2_data as data
             token = data.new_token()

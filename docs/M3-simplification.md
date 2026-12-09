@@ -72,3 +72,8 @@ Both profiles passed fresh installation, routine lifecycle, independent repair, 
 ## S2 native qualification checkpoint — 2026-12-09
 
 S1 was subsequently accepted and S2 authorized. S2 tested lifecycle scope passed in both disposable CPU accounts; targeted diagnostic corrections and 666-test CI passed. See [S2 qualification](M3-S2-qualification.md) for exact revisions, test evidence and unresolved gates. The maintainer accepted S2 within its qualified scope on 2026-12-09 and explicitly instructed that S3 must not start yet. Main and the existing NVIDIA deployment remain untouched.
+
+
+## S3 authorization — 2026-12-09
+
+Maintainer approved the revised subtractive S3 plan, superseding the earlier five-checkpoint proposal. See [M3-S3](M3-S3.md). No managed acquisition cache, package lifecycle or image-removal interface. S3.1 standard provisioning, S3.2 image customization, S3.3 qualification. Main, physical NVIDIA deployment, S4 and S5 remain out of scope.
