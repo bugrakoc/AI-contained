@@ -1,6 +1,6 @@
 # Operator guide (S4)
 
-**Development only; scoped S4 native qualification complete; maintainer acceptance pending.** Use the checkout at an explicitly reviewed revision in a disposable Fedora x86-64 account. Run `./ai-contained` as the unprivileged local owner with SELinux enforcing. Do not run as root, connect to a remote engine, disable protections, or adopt an existing historical deployment.
+**Development only; S4 accepted within documented qualification scope on 2026-12-10; S5 not started.** Use the checkout at an explicitly reviewed revision in a disposable Fedora x86-64 account. Run `./ai-contained` as the unprivileged local owner with SELinux enforcing. Do not run as root, connect to a remote engine, disable protections, or adopt an existing historical deployment.
 
 ## Commands
 

@@ -1,6 +1,6 @@
 # M3 simplification — approved scope and S1 implementation plan
 
-Status: S0 scope approved; S1 accepted 2026-12-09 at 7ad238aa. S2 accepted 2026-12-09 within qualified scope; [qualification and remaining limits](M3-S2-qualification.md). S3 accepted 2026-12-09 within documented qualification scope; S4 implementation and planned native campaign complete; scoped qualification submitted, maintainer acceptance pending. Review baseline: [e1372f77](https://github.com/bugrakoc/AI-contained/commit/e1372f77c2f21ce15d603e97b74f847051357c66). Maintainer confirms in-flight M3.6 Execution qualification complete; A06–A09 and release gates remain open.
+Status: S0 scope approved; S1 accepted 2026-12-09 at 7ad238aa. S2 accepted 2026-12-09 within qualified scope; [qualification and remaining limits](M3-S2-qualification.md). S3 accepted 2026-12-09 within documented qualification scope; S4 accepted 2026-12-10 within documented qualification scope; S5 not started. Review baseline: [e1372f77](https://github.com/bugrakoc/AI-contained/commit/e1372f77c2f21ce15d603e97b74f847051357c66). Maintainer confirms in-flight M3.6 Execution qualification complete; A06–A09 and release gates remain open.
 
 ## Approved scope
 
@@ -113,3 +113,5 @@ S4.5 removes the obsolete parallel Core build workflow, historical preview rende
 ## S4.6 native qualification checkpoint — 2026-12-10
 
 Implementation at `4a98e6deb2327f44d337260d9c6aff49fb6fc9d8`; hosted regression passed (225 tests). Native batches 1–30, including fresh full/Core-only installations, are recorded in [S4 qualification evidence](M3-S4-qualification.md). Lifecycle Python source reduced by 74.2% to 22 modules. Actual coordinated multi-image replacement, failed image publication and NVIDIA paths remain unqualified natively; see the report for all limitations. S4 acceptance requires explicit maintainer decision. No S5 or existing deployment normalization authorized.
+
+**Maintainer disposition (2026-12-10):** S4 accepted at qualification revision `5556bac1708c19142aa92ca8ccca271f0182d98f` (native-tested implementation `4a98e6deb2327f44d337260d9c6aff49fb6fc9d8`). Documented limitations remain open. Explicit instruction: do not start S5 yet; prepare a handover for a new thread. No main merge, physical deployment normalization or release authorized.

@@ -1,6 +1,6 @@
 # M3-S4 qualification — 2026-12-10
 
-**Disposition: planned native test campaign complete; scoped qualification evidence submitted for maintainer review. S4 is not accepted yet.** No S5, main merge, physical NVIDIA deployment normalization, release or waiver of outstanding limitations is authorized.
+**Disposition: S4 accepted by the maintainer on 2026-12-10 within the documented qualification scope.** No S5, main merge, physical NVIDIA deployment normalization, release or waiver of outstanding limitations is authorized.
 
 ## Baseline and implementation
 
@@ -63,4 +63,4 @@ Image IDs below are immutable local image IDs, not published registry digests. P
 - Known operator limitations: customization preview's 'reuse local image' refers to the standard parent, not necessarily to the derivative; customization may require acquisition/build after the consolidated approval. The requested/previous package sets and exact resolution are available in structured diagnostics. Startup failure may report generic systemctl failure; inspect user journal and deployment state. Doctor's runtime_validated=false is structural metadata, not an assertion that an independently performed native test failed. Python additions live in an isolated venv. Documentation clarifies these points without changing the tested runtime.
 - Batch 30 collision account was cloned on the qualification branch, but its exact HEAD output was not returned; the branch head remained fixed throughout. All other qualification accounts reported exact HEAD. No additional host mutations are needed for this scope.
 
-S4.6 evidence is submitted for explicit maintainer acceptance within this scope; unresolved paths remain unresolved and should be revisited when materially differing inputs or separate S5/M7 authorization are available. No main merge, S5, physical deployment or release action follows automatically.
+The maintainer explicitly accepted S4 on 2026-12-10 at qualification revision `5556bac1708c19142aa92ca8ccca271f0182d98f` and instructed that S5 must not start yet. Unresolved paths remain unresolved and should be revisited when materially differing inputs or separate S5/M7 authorization are available. No main merge, S5, physical deployment or release action follows automatically.

@@ -2,7 +2,7 @@
 
 A simple, secure local AI agent deployment for Fedora Linux using rootless Podman and systemd Quadlet. Open WebUI communicates with guarded Ollama inference and, by default, network-isolated Open Terminal Execution. Execution is optional. No resident host management daemon, cloud service, telemetry or paid API is required.
 
-**Development status: M3-S4 implementation and scoped native qualification complete; maintainer acceptance pending. Not production-ready.** Use this branch only in a disposable development environment. Do not run historical mutating checkouts against an existing managed deployment. Existing physical NVIDIA deployment normalization is outside S4.
+**Development status: M3-S4 accepted 2026-12-10 within documented qualification scope; S5 not started. Not production-ready.** Use this branch only in a disposable development environment. Do not run historical mutating checkouts against an existing managed deployment. Existing physical NVIDIA deployment normalization is outside S4.
 
 ## Getting started
 
