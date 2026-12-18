@@ -221,6 +221,8 @@ def show(value, as_json=False, stream=None, *, verbose=False):
                 specs = [] if not req else [kind+":"+r["name"]+("="+r["version"] if r["version"] else "")
                          for kind,group in customize.selections(req).items() for r in group["packages"]]
                 line("  "+label+": "+(", ".join(specs) or "none (standard Execution)"))
+        if value.get("apt_dependency_scope"):
+            line("  "+value["apt_dependency_scope"]+".")
         if value["backup_before_switch"]:
             line("  If images change: back up data, stop stack, switch images, restore prior running state.")
             line("  Image rollback does not reverse application data migrations.")

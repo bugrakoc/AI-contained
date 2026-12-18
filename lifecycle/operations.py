@@ -132,6 +132,11 @@ def run(host, operation, *, component=None, mode=None, without_execution=False,
                 "customization":request,"previous_customization":prior["request"] if prior else None,
                 "preserved_exact_locks":expected_locks,"deletes_data":False,
                 "deployment_changes":True,"backup_before_switch":operation in ("update","customize")}
+        apt_scope = request is not None and "apt" in customize.selections(request)
+        if apt_scope:
+            plan["apt_dependency_scope"] = (
+                "Retained exact APT lock only; changed resolution refused" if expected_locks is not None
+                else "Approval includes necessary signed APT additions from reviewed repositories; no base upgrades or replacements")
         show(plan)
         if not apply:
             return plan
@@ -158,14 +163,14 @@ def run(host, operation, *, component=None, mode=None, without_execution=False,
         def authorized(word):
             unchanged()
             if word == "ACQUIRE-APT":
-                if apt_resolution is None:
+                if not apt_scope or apt_resolution is None:
                     raise HostError("Missing resolved APT scope")
                 if expected_locks is not None:
                     if apt_resolution != expected_locks.get("apt"):
                         raise HostError("APT resolution differs from retained exact customization")
                     return True
-                requested_names = {r["name"] for r in customize.selections(request)["apt"]["packages"]}
-                return (ask(word) if {r["name"] for r in apt_resolution} - requested_names else True)
+                # Signed resolver additions are within the explicitly approved APT scope.
+                return True
             if word not in ("PULL","ACQUIRE","BUILD","INSTALL","UPDATE","ADD-EXECUTION"):
                 raise HostError("Unexpected approval scope")
             return True

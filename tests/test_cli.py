@@ -42,6 +42,15 @@ class CLITests(unittest.TestCase):
                  "provisioning":{"reused_images":{"webui":"a"*64}},"backup_before_switch":False},stream=out)
         self.assertIn("webui: reuse local image",out.getvalue())
 
+    def test_apt_scope_is_shown_before_approval(self):
+        out=io.StringIO()
+        s1.show({"operation":"customize","profile":"local","mode":"cpu",
+                 "components":["execution"],"provisioning":{"reused_images":{}},
+                 "apt_dependency_scope":"Approval includes necessary signed APT additions from reviewed repositories; no base upgrades or replacements",
+                 "backup_before_switch":True},stream=out)
+        self.assertIn("Approval includes necessary signed APT additions",out.getvalue())
+        self.assertIn("no base upgrades or replacements",out.getvalue())
+
     def test_dry_run_and_json_one_result(self):
         host=Mock()
         with patch.object(operations,"run",return_value={"operation":"update"}) as run, \
